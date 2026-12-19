@@ -1,0 +1,52 @@
+// Production-style set-up: SOFR curve bootstrapped from deposits/swaps, Hull–White calibrated to ATM swaption
+// normal vols, mortgage rate = model 10y yield + spread, refinance model with burnout and seasonality,
+// UMBS payment delay, OAS solved from a market price, key-rate durations.
+// NOTE: all market levels below are ILLUSTRATIVE, not real quotes.
+{
+  "valuationDate": "2026-12-18",
+  "market": {
+    "curve": {
+      "quotes": [
+        { "type": "deposit", "tenor": "1M", "rate": 0.0390 },
+        { "type": "deposit", "tenor": "3M", "rate": 0.0385 },
+        { "type": "deposit", "tenor": "6M", "rate": 0.0378 },
+        { "type": "swap", "tenor": "1Y", "rate": 0.0368 },
+        { "type": "swap", "tenor": "2Y", "rate": 0.0352 },
+        { "type": "swap", "tenor": "3Y", "rate": 0.0349 },
+        { "type": "swap", "tenor": "5Y", "rate": 0.0353 },
+        { "type": "swap", "tenor": "7Y", "rate": 0.0362 },
+        { "type": "swap", "tenor": "10Y", "rate": 0.0375 },
+        { "type": "swap", "tenor": "15Y", "rate": 0.0388 },
+        { "type": "swap", "tenor": "20Y", "rate": 0.0392 },
+        { "type": "swap", "tenor": "30Y", "rate": 0.0385 }
+      ]
+    },
+    "rateModel": {
+      "type": "hullWhite",
+      "kappa": 0.03,
+      "sigma": 0.009,
+      "calibrate": {
+        "mode": "kappaSigma",
+        "swaptions": [
+          { "expiry": "1Y", "tenor": "10Y", "normalVolBp": 102 },
+          { "expiry": "2Y", "tenor": "10Y", "normalVolBp": 101 },
+          { "expiry": "3Y", "tenor": "10Y", "normalVolBp": 99 },
+          { "expiry": "5Y", "tenor": "10Y", "normalVolBp": 95 },
+          { "expiry": "7Y", "tenor": "10Y", "normalVolBp": 91 },
+          { "expiry": "10Y", "tenor": "10Y", "normalVolBp": 86 }
+        ]
+      }
+    },
+    "mortgageRate": { "kind": "tenorYield", "tenorYears": 10, "spread": 0.018 }
+  },
+  "collateral": { "id": "UMBS30-5.5", "balance": 10000000, "wac": 0.0625, "netCoupon": 0.055, "wam": 352, "wala": 8, "paymentDelayDays": 24 },
+  "structure": { "type": "passThrough" },
+  "prepayment": {
+    "type": "refinance",
+    "turnoverCpr": 0.065, "refiMaxCpr": 0.40, "refiMidpoint": 0.0075, "refiSlope": 180,
+    "rampMonths": 30, "burnoutBeta": 15, "seasonality": "typical"
+  },
+  "simulation": { "paths": 8192, "seed": 20261219, "antithetic": true, "discounting": "continuous" },
+  "risk": { "compute": true, "shiftBp": 25, "keyRateTenors": [2, 5, 10, 30] },
+  "marketPrices": { "UMBS30-5.5": 100.50 }
+}

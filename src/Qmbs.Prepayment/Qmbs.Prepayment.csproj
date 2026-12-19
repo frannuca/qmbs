@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Qmbs.Prepayment</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Qmbs.Core/Qmbs.Core.csproj" />
+    <ProjectReference Include="../Qmbs.Kernels/Qmbs.Kernels.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,33 @@
+// Prices a cohort of real agency loans straight from the local loan database (see 'qmbs data' and README):
+//   qmbs data init
+//   qmbs data import ~/Downloads/freddie/sample_2021.zip      # Freddie Mac / Fannie Mae downloads
+//   qmbs data fetch-market --from 2020-01-01                  # Treasury CMT curve + PMMS from FRED
+//   qmbs price examples/db_cohort.json
+// The curve is the Treasury CMT curve on the valuation date, the mortgage-rate spread is set so the model 10y rate
+// matches PMMS 30Y on that date, and the collateral is the cohort's balance-weighted WAC/WAM/WALA as of the latest
+// month not after the valuation date. Hull–White parameters are illustrative (no free swaption-vol source).
+{
+  "valuationDate": "2024-06-28",
+  "database": "../data/qmbs.db",
+  "market": {
+    "curve": { "fromDatabase": "treasury" },
+    "rateModel": { "type": "hullWhite", "kappa": 0.03, "sigma": 0.009 },
+    "mortgageRate": { "kind": "tenorYield", "tenorYears": 10, "spreadFromDatabase": "MORTGAGE30US" }
+  },
+  "collateral": {
+    "id": "FRE21-3.0",
+    "fromDatabase": {
+      "agency": "FRE", "vintage": 2021, "rateMin": 0.0275, "rateMax": 0.03125, "term": 360,
+      "feeStrip": 0.0075, "maxDelinquencyMonths": 3
+    }
+  },
+  "structure": { "type": "passThrough" },
+  "prepayment": {
+    "type": "refinance",
+    "turnoverCpr": 0.06, "refiMaxCpr": 0.40, "refiMidpoint": 0.0075, "refiSlope": 180,
+    "rampMonths": 30, "burnoutBeta": 15, "seasonality": "typical"
+  },
+  "simulation": { "paths": 8192, "seed": 20240628, "antithetic": true, "discounting": "continuous" },
+  "risk": { "compute": true, "shiftBp": 25, "keyRateTenors": [2, 5, 10, 30] },
+  "marketPrices": { "FRE21-3.0": 88.0 }
+}

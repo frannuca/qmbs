@@ -1,0 +1,1268 @@
+% qmbs — Code Guide
+% Build: scripts/docs.sh  (latexmk -lualatex; writes docs/qmbs_code_guide.pdf)
+% Code excerpts are pulled live from the repository with \lstinputlisting[firstline=..,lastline=..], so the
+% printed code is always the code in the tree. If you move code, update the line ranges (see \S\ref{sec:docs}).
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\usepackage{unicode-math}
+\setmainfont{TeX Gyre Pagella}
+\setmathfont{TeX Gyre Pagella Math}
+\setmonofont{DejaVu Sans Mono}[Scale=0.82]
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{booktabs,longtable,array,tabularx}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,shapes.geometric}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage[most]{tcolorbox}
+\usepackage{fancyhdr}
+\usepackage{amsmath,amsthm}
+\usepackage[hidelinks]{hyperref}
+\usepackage{bookmark}
+
+\definecolor{codebg}{HTML}{F7F7F5}
+\definecolor{codeframe}{HTML}{D9D9D4}
+\definecolor{kw}{HTML}{1F4E9C}
+\definecolor{cmt}{HTML}{5E7D5E}
+\definecolor{str}{HTML}{A0522D}
+\definecolor{accent}{HTML}{1F4E9C}
+\definecolor{notebg}{HTML}{EEF3FA}
+\definecolor{warnbg}{HTML}{FFF4E5}
+
+\hypersetup{colorlinks=true,linkcolor=accent,urlcolor=accent,citecolor=accent}
+
+\newcommand{\repo}{../..}
+% \src{path}{line}: file reference, breakable at / and . (raw underscores allowed in the path)
+\newcommand{\src}[2]{\mbox{}\nolinkurl{#1}\,:\,\texttt{#2}}
+% \code{...}: inline code; write \_ \{ \} \% as usual; a line may break after any underscore or dot-free hint \.
+\newcommand{\codeus}{\textunderscore\allowbreak}
+\newcommand{\code}[1]{\texttt{\let\_\codeus\hspace{0pt}#1}}
+\newcommand{\db}{.\allowbreak}   % breakable dot inside \code
+\newcommand{\slb}{/\allowbreak}   % breakable slash inside \code
+\setlength{\emergencystretch}{3em}
+\newcommand{\theory}[1]{\textsf{[Theory~#1]}}
+
+\newtheorem{proposition}{Proposition}
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+\lstdefinelanguage{json}{morestring=[b]", morecomment=[l]{//}, literate={:}{{\textcolor{kw}{:}}}1}
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{codeframe}, framesep=4pt,
+  numbers=left, numberstyle=\ttfamily\tiny\color{gray}, numbersep=6pt,
+  keywordstyle=\color{kw}\bfseries, commentstyle=\color{cmt}\itshape, stringstyle=\color{str},
+  breaklines=true, breakatwhitespace=false, postbreak=\mbox{\textcolor{gray}{$\hookrightarrow$}\space},
+  columns=fullflexible, keepspaces=true, showstringspaces=false, tabsize=4,
+  xleftmargin=1.6em, aboveskip=0.8em, belowskip=0.8em, upquote=true,
+}
+% \excerpt{language}{path relative to repo}{first}{last}{caption}
+% Lines first..last are copied by Lua into a temporary file which listings then reads in full. (Letting listings
+% skip lines itself with firstline= leaks multibyte UTF-8 characters from the skipped lines into the output.)
+\directlua{
+  function qmbs_extract(path, first, last, out)
+    local fin = assert(io.open(path, "r"))
+    local fout = assert(io.open(out, "w"))
+    local n = 0
+    for line in fin:lines() do
+      n = n + 1
+      if n >= first and n <= last then fout:write(line, "\string\n") end
+      if n > last then break end
+    end
+    fin:close(); fout:close()
+    if n < last then tex.error("excerpt " .. path .. " has only " .. n .. " lines (wanted " .. last .. ")") end
+  end
+}
+\newcommand{\excerpt}[5]{%
+  \directlua{qmbs_extract("\luaescapestring{\repo/#2}", #3, #4, "\jobname-excerpt.tmp")}%
+  \lstinputlisting[language={#1},firstnumber=#3,
+    title={\small\texttt{\detokenize{#2}}\,:\,#3--#4\quad\textrm{#5}}]{\jobname-excerpt.tmp}}
+
+\newtcolorbox{note}[1][Practical note]{colback=notebg,colframe=accent!60,fonttitle=\bfseries\small,title=#1,
+  boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{warn}[1][Pitfall]{colback=warnbg,colframe=orange!70!black,fonttitle=\bfseries\small,title=#1,
+  boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small qmbs — Code Guide}
+\fancyhead[R]{\small\nouppercase{\leftmark}}
+\fancyfoot[C]{\small\thepage}
+\setlength{\headheight}{14pt}
+\setlist{itemsep=2pt,topsep=4pt}
+
+\title{\textbf{qmbs}\\[4pt]\Large Code Guide to the Agency MBS Pricer\\[2pt]
+\large .NET 10 domain model · C++ compute kernel · Jupyter research layer}
+\author{Companion to \emph{Mortgage-Backed Securities: Payoff, Prepayment and Pricing}\\(\texttt{docs/MBS\_Theory.pdf})}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\begin{abstract}
+\noindent This guide explains how the \textbf{qmbs} repository implements the theory of
+\code{docs/MBS\_Theory.pdf}, and how to operate, test and extend it. It is written for a developer or quant who
+has the code open next to it: every section names the file and line where the logic lives
+(written \src{path}{line}), most algorithms are shown as \emph{live excerpts} pulled from the source tree at build
+time, and the non-obvious derivations (exact discrete curve fit, Jamshidian decomposition, antithetic standard
+errors, the CMO waterfall) are worked out in full. References of the form \theory{4.5} point to sections of the
+theory notes.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================================================
+\section{Orientation}
+%=====================================================================================================
+
+\subsection{What the system does}
+qmbs prices agency mortgage-backed securities by Monte Carlo under a risk-neutral one-factor Gaussian short-rate
+model \theory{6--8}. Given a pool (WAC, net coupon, WAM, WALA, payment delay), a prepayment model and a market
+(curve plus volatility), it produces for each security:
+model price with Monte Carlo standard error, OAS solved from a market price, Z-spread and option cost
+\theory{9}, effective duration and convexity \theory{8.3}, key-rate durations, weighted average life and path-mean
+cash-flow profiles. Securities are pass-throughs, IO/PO strips \theory{10} and CMOs with sequential, PAC and
+support tranches plus a residual \theory{11}.
+
+\subsection{Repository map}
+\begin{longtable}{>{\ttfamily\small}p{4.6cm}p{10.6cm}}
+\toprule
+\textrm{\textbf{Path}} & \textbf{Responsibility} \\
+\midrule
+Qmbs.slnx & .NET solution in XML \code{slnx} format; folders \code{/src/} and \code{/tests/}. \\
+Directory.Build.props & Common MSBuild settings: \code{net10.0}, nullable, warnings-as-errors, XML docs, invariant globalization, \code{QmbsNativeDir}. \\
+Directory.Packages.props & Central package versions. The only production dependency is \code{Microsoft.Data.Sqlite} (in \code{Qmbs.Data}), with \code{SQLitePCLRaw} pinned past a known advisory; the pricing stack itself has none. \\
+nuget.config & Single source (nuget.org) with source mapping, so builds do not depend on machine-wide feeds. \\
+global.json & SDK pin (\code{10.0.100}, roll forward to latest feature band). \\
+src/Qmbs.Core & Guards, exceptions, discount convention, normal distribution, RNG, day counts, tenors. \\
+src/Qmbs.Solvers & Brent, Newton (safeguarded), bisection, bracketing, Brent minimizer, Nelder--Mead. \\
+src/Qmbs.MarketData & \code{IDiscountCurve}, \code{ZeroCurve}, \code{ShiftedCurve}, \code{CurveBootstrapper}, \code{SwaptionQuote}. \\
+src/Qmbs.Models & \code{HullWhiteModel}, \code{VasicekToyModel}, \code{MortgageRateModel}, \code{Bachelier}, \code{HullWhiteCalibrator}. \\
+src/Qmbs.Prepayment & \code{PsaModel}, \code{ConstantCprModel}, \code{RefinanceModel}, \code{PrepaymentMath}. \\
+src/Qmbs.Kernels & Kernel contract and specs, \code{ManagedKernel}, \code{NativeKernel} (P/Invoke), \code{KernelFactory}. \\
+src/Qmbs.Instruments & \code{MortgagePool}, \code{StaticCashflowProjector}, \code{PassThrough}, \code{StrippedMbs}, \code{CmoDeal}. \\
+src/Qmbs.Pricing & \code{MonteCarloEngine}, \code{ValuationService}, \code{StaticAnalytics}, settings and environment records. \\
+src/Qmbs.Data & Loan data: Freddie Mac / Fannie Mae parsers, FRED collector, SQLite store, cohort pools, historical speeds, Treasury curve (§\ref{sec:data}). \\
+src/Qmbs.Cli & The \code{qmbs} executable, the JSON request schema and the \code{qmbs data} commands. \\
+tests/Qmbs.Tests & xUnit suite (98 tests): theorems as tests, numerics, models, kernel parity, pricing invariants. \\
+native/ & C++20 kernel: C ABI header, implementation, ctest unit tests, benchmark, \code{CMakeLists.txt}. \\
+notebooks/ & Five research notebooks, \code{qmbs\_nb.py} (CLI driver and \code{ctypes} kernel binding), requirements. \\
+examples/ & Request files; all market data in them is \textbf{illustrative} (\code{db\_cohort.json} reads real data from the loan database). \\
+data/ & Default location of the loan database \code{qmbs.db}; git-ignored (agency data may not be redistributed). \\
+scripts/ & \code{build.sh} (everything + tests), \code{notebooks.sh}, \code{docs.sh} (this PDF). \\
+docs/ & Theory notes, this guide (\code{latex/} source and compiled PDF), \code{ARCHITECTURE.md}. \\
+.github/workflows/ci.yml & CI: Linux + macOS build/test, CLI smoke test, notebook execution. \\
+\bottomrule
+\end{longtable}
+
+\subsection{Project dependency graph}
+Dependencies point strictly downward; there are no cycles and the compute kernels know nothing about curves,
+calibration or securities.
+
+\begin{center}
+\begin{tikzpicture}[
+  node distance=9mm and 6mm,
+  box/.style={draw=accent!70,fill=accent!6,rounded corners=2pt,minimum width=27mm,minimum height=7mm,font=\small\ttfamily},
+  nat/.style={box,draw=orange!70!black,fill=orange!8},
+  arr/.style={-{Stealth[length=2.2mm]},draw=gray!70}]
+\node[box] (core) {Qmbs.Core};
+\node[box,above left=of core,xshift=-4mm] (solv) {Qmbs.Solvers};
+\node[box,above right=of core,xshift=4mm] (kern) {Qmbs.Kernels};
+\node[box,above=of solv] (md) {Qmbs.MarketData};
+\node[box,above=of md] (models) {Qmbs.Models};
+\node[box,above=of kern] (prep) {Qmbs.Prepayment};
+\node[box,above=of prep] (inst) {Qmbs.Instruments};
+\node[box,above=12mm of $(models)!0.5!(inst)$] (pricing) {Qmbs.Pricing};
+\node[box,above=of pricing] (cli) {Qmbs.Cli};
+\node[box,right=of cli,xshift=8mm] (tests) {Qmbs.Tests};
+\node[box,draw=green!50!black,fill=green!6,left=of cli,xshift=-8mm] (data) {Qmbs.Data};
+\node[nat,right=14mm of kern] (native) {native/ (C++)};
+\draw[arr] (solv) -- (core); \draw[arr] (kern) -- (core);
+\draw[arr] (md) -- (solv); \draw[arr] (models) -- (md); \draw[arr] (models) -- (kern);
+\draw[arr] (prep) -- (kern); \draw[arr] (inst) -- (prep);
+\draw[arr] (pricing) -- (models); \draw[arr] (pricing) -- (inst);
+\draw[arr] (cli) -- (pricing); \draw[arr] (tests) -- (pricing);
+\draw[arr] (cli) -- (data); \draw[arr] (data) to[bend right=25] (md); \draw[arr] (data) to[bend left=12] (inst);
+\draw[arr,dashed,draw=orange!70!black] (kern) -- node[below=1pt,font=\scriptsize]{P/Invoke} (native);
+\end{tikzpicture}
+\end{center}
+
+\subsection{The valuation pipeline at a glance}
+\begin{center}
+\begin{tikzpicture}[
+  st/.style={draw=accent!70,fill=accent!6,rounded corners=2pt,text width=36mm,align=center,font=\small,minimum height=12mm},
+  arr/.style={-{Stealth[length=2.2mm]},draw=gray!70,thick}]
+\node[st] (a) {\textbf{1 Curve}\\\code{ZeroCurve} / \code{CurveBootstrapper}};
+\node[st,right=5mm of a] (b) {\textbf{2 Rate model}\\\code{HullWhiteModel} + calibration};
+\node[st,right=5mm of b] (c) {\textbf{3 Discretize}\\\code{BuildPathSpec} $\to$ \code{RatePathSpec}};
+\node[st,below=8mm of c] (d) {\textbf{4 Simulate}\\\code{IMbsKernel\db Simulate}\\$\to$ \code{PathSet}};
+\node[st,left=5mm of d] (e) {\textbf{5 Allocate}\\\code{ICashflowStructure}};
+\node[st,left=5mm of e] (f) {\textbf{6 Discount + solve}\\\code{PresentValues}, OAS, Z, risk};
+\draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d); \draw[arr] (d)--(e); \draw[arr] (e)--(f);
+\end{tikzpicture}
+\end{center}
+The orchestration lives in \code{ValuationService\db Value} (\src{src/Qmbs.Pricing/Valuation.cs}{56}); a single
+simulation (steps 3--5) is \code{MonteCarloEngine\db Simulate} (\src{src/Qmbs.Pricing/MonteCarloEngine.cs}{29}).
+
+%=====================================================================================================
+\section{Building, running and day-to-day operation}
+%=====================================================================================================
+
+\subsection{Prerequisites and one-command build}
+.NET SDK 10, CMake $\ge$ 3.20, a C++20 compiler; Python $\ge$ 3.12 for notebooks; LuaLaTeX (TeX Live) for this
+document. Then:
+\begin{lstlisting}[language=bash,numbers=none]
+scripts/build.sh                 # native (CMake+ctest) -> artifacts/native -> dotnet build -> dotnet test
+CONFIG=Debug scripts/build.sh    # debug build of both halves
+SKIP_TESTS=1 scripts/build.sh    # build only
+\end{lstlisting}
+\code{build.sh} configures \code{native/} into \code{native/build}, runs \code{ctest}, \emph{installs} the shared
+library into \code{artifacts/native/}, builds \code{Qmbs.slnx} and runs the .NET tests with
+\code{QMBS\_REQUIRE\_NATIVE=1} so native parity tests cannot be skipped silently.
+
+\begin{note}[macOS toolchain]
+If Xcode is installed but its license has not been accepted, the \code{/usr/bin} compiler shims refuse to run and
+CMake reports that the compiler ``is not able to compile a simple test program''. \code{build.sh} detects this
+(\code{xcrun clang --version} fails) and exports \code{DEVELOPER\_DIR=\slb Library\slb Developer\slb CommandLineTools}.
+To use Xcode instead, run \code{sudo xcodebuild -license} once.
+\end{note}
+
+\subsection{How the native library reaches the .NET process}
+\begin{enumerate}
+\item CMake installs \code{libqmbs\_kernel.\{dylib,so\}} / \code{qmbs\_kernel.dll} into \code{artifacts/native}
+      (install prefix set in \src{native/CMakeLists.txt}{19}).
+\item \code{Qmbs.Kernels.csproj} globs \code{\$(QmbsNativeDir)*qmbs\_kernel.*} and copies matches next to the
+      assemblies; if the library has not been built the glob is empty and the build still succeeds.
+\item At run time the DLL-import resolver (\src{src/Qmbs.Kernels/NativeMethods.cs}{100}) tries, in order: the
+      \code{QMBS\_NATIVE\_LIB} environment variable, the normal probing path (application directory), and finally
+      walks up the directory tree looking for \code{artifacts/native}.
+\item \code{NativeMethods.TryLoad} checks \code{qmbs\_abi\_version()} against \code{ExpectedAbiVersion}
+      (\src{src/Qmbs.Kernels/NativeMethods.cs}{58}). A mismatch is reported as ``unavailable'', never as a crash.
+\item \code{KernelFactory\db Create(Auto)} (\src{src/Qmbs.Kernels/KernelFactory.cs}{24}) returns the native kernel if it
+      loaded, otherwise the managed one. \code{--kernel native} on the CLI fails loudly instead of falling back.
+\end{enumerate}
+\excerpt{[Sharp]C}{src/Qmbs.Kernels/NativeMethods.cs}{100}{116}{library resolution order}
+
+\subsection{Command-line interface}
+The executable is \code{src\slb Qmbs\db Cli\slb bin\slb <Config>\slb net10.0\slb qmbs\db dll}; run it with \code{dotnet}. Every command
+takes a JSON request (§\ref{sec:schema}); \code{--json} switches to machine-readable output.
+\begin{longtable}{>{\ttfamily\small}p{3.0cm}p{12.2cm}}
+\toprule
+\textrm{\textbf{Command}} & \textbf{What it does / where} \\
+\midrule
+price & Full valuation via \code{ValuationService\db Value}. Options: \code{--kernel auto|native|managed},
+\code{--paths N} (override), \code{--cashflows} (include path-mean interest/principal vectors in JSON).
+\src{src/Qmbs.Cli/Program.cs}{73}. \\
+profile & Prices every security under parallel shifts at constant OAS (common random numbers):
+\code{--shifts -200:400:50} (bp). \src{src/Qmbs.Cli/Program.cs}{122}. \\
+cashflows & Deterministic projection (\code{StaticCashflowProjector}); \code{--psa S} or \code{--cpr C} override the
+model; \code{--price P} adds mortgage yield, BEY and static modified duration. Rate-dependent models are projected
+along the zero-volatility forward path. \src{src/Qmbs.Cli/Program.cs}{141}. \\
+calibrate & Hull--White calibration report (market vs model ATM normal vols). \src{src/Qmbs.Cli/Program.cs}{179}. \\
+bench & Simulates the same request with managed and native kernels, prints timings and the maximum absolute
+difference of rates and path PVs (expected: exactly 0). \src{src/Qmbs.Cli/Program.cs}{202}. \\
+data \textit{sub} & Loan database: \code{init}, \code{import}, \code{fetch-market}, \code{summary}, \code{pool},
+\code{speeds}, \code{curve} (§\ref{sec:data}). \src{src/Qmbs.Cli/DataCommands.cs}{26}. \\
+version & Assembly version and native kernel status/version. \\
+\bottomrule
+\end{longtable}
+Exit codes: 0 success, 1 usage shown, 2 validation/model/data error (message on stderr), 3 \code{data import}
+finished but rejected some lines. Example:
+\begin{lstlisting}[language=bash,numbers=none]
+Q="dotnet src/Qmbs.Cli/bin/Release/net10.0/qmbs.dll"
+$Q price examples/umbs30_hullwhite.json
+kernel=native  model=HullWhite1F  prepay=Refinance S-curve  paths=8192  time=635ms
+calibrated HW: kappa=0.0457 sigma=125.4bp rmse=0.39bp
+security                face       price     ±se   OAS bp    Z bp  optc bp  effDur   effCvx    WAL
+UMBS30-5.5     10,000,000.00    100.5000  0.0134    127.9   166.9     38.9    5.29    -6.96   6.30
+            KRD: 2Y=0.88  5Y=1.20  10Y=2.51  30Y=0.71
+\end{lstlisting}
+
+\subsection{Request schema}\label{sec:schema}
+The DTOs are in \src{src/Qmbs.Cli/RequestDto.cs}{8} and are mapped to domain objects, with validation, by
+\code{RequestMapper.Build} (\src{src/Qmbs.Cli/RequestMapper.cs}{182}). JSON is camelCase; comments and trailing
+commas are allowed. All rates are decimals unless a field name ends in \code{Bp}.
+
+\begin{longtable}{>{\ttfamily\small}p{5.2cm}p{10cm}}
+\toprule
+\textrm{\textbf{Field}} & \textbf{Meaning (defaults in brackets)} \\
+\midrule
+valuationDate & ISO date; also fixes the calendar month of the first period for seasonality. \\
+market.curve.flatRate & Flat continuously compounded curve. \emph{or} \\
+market.curve.zeroRates[] & \code{\{tenor, rate\}} continuously compounded zero rates. \emph{or} \\
+market.curve.quotes[] & \code{\{type: deposit|swap, tenor, rate, fixedFrequency[1]\}} bootstrapped. \\
+market.curve.fromDatabase & \code{"treasury"}: bootstrap the CMT curve stored in the loan database on \code{valuationDate}. \\
+market.curve.interpolation & \code{logLinearDiscount} [default] or \code{linearZeroRate}. \\
+market.rateModel.type & \code{hullWhite} [default] or \code{vasicekToy}. \\
+market.rateModel.kappa/sigma & Model parameters [0.03 / 0.009]; initial guesses when calibrating. \\
+market.rateModel.calibrate & \code{\{mode: sigma|kappaSigma, swaptions: [\{expiry, tenor, normalVolBp\}]\}}. \\
+market.mortgageRate & \code{\{kind: tenorYield|shortRateProxy, tenorYears[10], spread[0.017]\}}; \code{spreadFromDatabase: "MORTGAGE30US"} sets the spread from PMMS. \\
+collateral & \code{\{id, balance, wac, netCoupon, wam, wala, paymentDelayDays\}}. \emph{or} \\
+collateral.fromDatabase & Cohort aggregated from the loan database: \code{agency, vintage | vintageFrom/To, rateMin/Max, term, states[], purpose, minCreditScore, asOf, netCoupon | feeStrip[.0075], maxDelinquencyMonths[3], paymentDelayDays[24]}. \\
+database & Loan database path for the \code{fromDatabase} fields, relative to the request file (else \code{QMBS\_DB}). \\
+structure.type & \code{passThrough} | \code{strips} | \code{cmo}. \\
+structure.tranches[] & CMO: \code{\{name, balance, coupon, type: sequential|pac|support\}} in priority order. \\
+structure.pacBand & \code{\{lowPsa, highPsa\}}; required when a PAC exists. \\
+structure.autoPacSupport & \code{\{pacCoupon, supportCoupon\}}: size the largest PAC the band supports, rest in support. \\
+prepayment.type & \code{refinance} | \code{psa} (\code{speed}) | \code{cpr} (\code{cpr}). \\
+prepayment.* (refinance) & \code{turnoverCpr[.06] refiMaxCpr[.35] refiMidpoint[.0075] refiSlope[200] rampMonths[30] burnoutBeta[0]}, \code{seasonality: flat|typical} or \code{seasonalityValues[12]}. \\
+simulation & \code{\{paths[4096], seed, antithetic[true], threads[0=all], discounting: continuous|simple\}}. \\
+risk & \code{\{compute[true], shiftBp[25], keyRateTenors[] (years)\}}. \\
+marketPrices & Map security name $\to$ price per 100; triggers OAS solving for that security. \\
+oas & Spread used for securities without a market price [0]. \\
+\bottomrule
+\end{longtable}
+
+\begin{note}[Working with examples]
+\code{examples\slb toy\_vasicek\db json} reproduces \theory{12}; \code{umbs30\_hullwhite.json} is the production-style
+set-up (bootstrapped curve, calibrated HW, burnout, seasonality, OAS, KRDs); \code{strips.json},
+\code{cmo\_sequential.json} and \code{cmo\_pac.json} exercise the structures. In notebooks use
+\code{q.load\_example(name)} and \code{q.with\_changes(req, **\{"simulation.paths": 20000\})} rather than editing files.
+\end{note}
+
+%=====================================================================================================
+\section{Conventions that every module relies on}
+%=====================================================================================================
+
+\subsection{Time grid and timing of cash flows}
+The simulation grid is monthly, $t_i = i\,\Delta t$, $\Delta t = 1/12$, $i = 0,\dots,n$ with $n=\mathrm{WAM}$.
+\textbf{Period $i$} ($0$-based) covers $(t_i, t_{i+1}]$. Everything stored at index $i$ of a \code{PathSet} row
+refers to that period:
+
+\begin{center}
+\begin{tikzpicture}[x=17mm,font=\small]
+\draw[-{Stealth}] (0,0) -- (5.4,0);
+\foreach \i in {0,1,2,3,4} { \draw (\i,0.08) -- (\i,-0.08) node[below] {$t_{\i}$}; }
+\draw[decorate,decoration={brace,amplitude=4pt},thick,accent] (1.03,0.15) -- (1.97,0.15) node[midway,above=4pt,align=center]{period $i=1$};
+\node[align=left,anchor=west,font=\footnotesize] at (5.6,0.25) {\code{ShortRate[1]} $=r(t_1)$: discounts over $(t_1,t_2]$};
+\node[align=left,anchor=west,font=\footnotesize] at (5.6,-0.25) {\code{Interest[1]}, \code{...Principal[1]}: paid at $t_2$};
+\node[align=left,anchor=west,font=\footnotesize] at (5.6,-0.75) {mortgage rate $R(t_1)$ drives the CPR of period 1};
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}
+\item Discount factor to $t_{i+1}$ on a path: $D_{i+1}=\prod_{j\le i} d(r_j+s)$ with
+      $d(r)=e^{-r\Delta t}$ (\code{Continuous}) or $1/(1+r\Delta t)$ (\code{Simple}); see
+      \code{DiscountConvention} (\src{src/Qmbs.Core/DiscountConvention.cs}{4}).
+\item Payment delay $\delta$ (years) multiplies each payment by $d_\delta(r_i+s)$, i.e.\ the period's own rate is used
+      for the extra $\delta$ (\src{src/Qmbs.Kernels/ManagedKernel.cs}{106}).
+\item Loan age in period $i$ is $\mathrm{WALA}+i+1$ (seasoning ramp); calendar month is
+      $(\text{start}+i)\bmod 12$ with start $=$ \code{valuationDate\db Month \% 12}, i.e.\ the month \emph{after} the
+      valuation date (\src{src/Qmbs.Pricing/MonteCarloEngine.cs}{39}).
+\item Matrices are row-major \code{[path, step]}: element $(p,i)$ is at \code{p * Steps + i}.
+\end{itemize}
+
+\subsection{Units and quoting}
+Rates are decimals; curve rates continuously compounded; spreads decimals internally and \emph{bp} only in CLI
+output. Prices are per 100 of current face (IO: per 100 of notional = pool balance). A security with \code{Face = 0}
+(the CMO residual) is reported as a present value in currency. Valuation date equals settlement date: there is
+no accrued interest and prices are effectively full prices.
+
+\subsection{Validation policy}
+Every public entry point validates eagerly with \code{Guard} (\src{src/Qmbs.Core/Guard.cs}{6}), which uses
+\code{CallerArgumentExpression} so messages name the offending argument. Specs validate themselves
+(\code{PoolSpec.Validate}, \src{src/Qmbs.Kernels/Specs.cs}{13}); the native kernel re-validates in
+\code{valid()} (\src{native/src/kernel.cpp}{116}) and returns \code{QMBS\_INVALID\_ARGUMENT}, which the binding turns
+into a \code{QmbsException}. The managed kernel validates before calling native code, so the native check is a
+second line of defence for non-.NET callers (Python \code{ctypes}).
+
+%=====================================================================================================
+\section{Qmbs.Core — numerics and randomness}
+%=====================================================================================================
+
+\subsection{Normal distribution}
+\code{NormalDistribution} (\src{src/Qmbs.Core/Numerics/NormalDistribution.cs}{4}) provides:
+\begin{itemize}
+\item \code{Erfc} (line 14): W.\,J.~Cody's rational Chebyshev approximations on $|x|<0.5$, $0.5\le|x|<4$ and
+$|x|\ge 4$, accurate to double precision. .NET has no built-in \code{erf}; Cody's form is the standard choice.
+Tested against Python's \code{math.erfc} to $10^{-13}$ relative (\code{CoreTests\db Erfc\_matches\_reference\_values}).
+\item \code{Cdf} (line 11) $=\tfrac12\,\mathrm{erfc}(-x/\sqrt2)$, used by HW bond options and Bachelier.
+\item \code{InverseCdf} (line 55): Wichura's AS\,241 (PPND16), relative accuracy $\approx10^{-16}$.
+It is the \emph{only} way normals are generated in the kernels, chosen over Box--Muller because
+(i) it maps one uniform to one normal, which makes antithetic sampling exact ($Z\mapsto -Z$ is
+$u\mapsto 1-u$), (ii) it is a pure function, so the C++ copy (\src{native/src/numerics.hpp}{10}) reproduces it
+bit-for-bit, and (iii) it is compatible with quasi-random sequences should they be added later.
+\end{itemize}
+
+\subsection{Random number streams}
+\code{Xoshiro256StarStar} (\src{src/Qmbs.Core/Random/Xoshiro256StarStar.cs}{10}) is seeded per \emph{stream}:
+the 256-bit state is four SplitMix64 outputs of $\text{seed}\oplus(\phi\cdot(\text{stream}+1))$ with $\phi$ the
+64-bit golden ratio. Path $p$ uses stream $p$ (or $\lfloor p/2\rfloor$ with antithetics), so
+\begin{itemize}
+\item results do not depend on thread count or scheduling (\code{KernelTests\db Results\_do\_not\_depend\_on\_thread\_count}),
+\item any single path can be regenerated in isolation (useful for debugging a pathological path),
+\item adding paths never changes existing ones.
+\end{itemize}
+\code{NextOpenUniform} returns $((u \gg 11)+0.5)\,2^{-53}\in(0,1)$, never $0$ or $1$, so \code{InverseCdf} is
+always finite.
+
+\subsection{Time utilities}
+\code{Tenor.ToYears} parses \code{"3M"}, \code{"10Y"}, \code{"2W"}, \code{"30D"} (\src{src/Qmbs.Core/Time/Tenor.cs}{8});
+months map to exactly $n/12$ years so tenor pillars line up with the monthly grid.
+\code{DayCount.YearFraction} offers ACT/365F, ACT/360 and 30/360 (\src{src/Qmbs.Core/Time/DayCount.cs}{12}).
+The pricing grid itself is in model years (ACT/365F-equivalent) and does not use calendar dates beyond the
+seasonality month.
+
+%=====================================================================================================
+\section{Qmbs.Solvers — root finding and optimization}
+%=====================================================================================================
+All solvers return a \code{RootResult}/\code{MinimizationResult} with a \code{Converged} flag instead of throwing on
+non-convergence; callers decide (\src{src/Qmbs.Solvers/SolverResult.cs}{8}). Throwing is reserved for an
+unbracketed root.
+
+\begin{longtable}{>{\ttfamily\small}p{3.6cm}p{6.2cm}p{5.4cm}}
+\toprule
+\textrm{\textbf{Solver}} & \textbf{Algorithm} & \textbf{Used by} \\
+\midrule
+BrentRootFinder & Inverse quadratic / secant with bisection safeguard; tolerance $2\epsilon|b|+\tfrac12\text{tol}$. \src{src/Qmbs.Solvers/BrentRootFinder.cs}{15} & OAS and Z-spread (\code{SolveSpread}), Jamshidian $x^\ast$, curve bootstrap, static yield. \\
+NewtonRootFinder & Newton with bracket; falls back to bisection if a step leaves the bracket or is too slow. \src{src/Qmbs.Solvers/NewtonRootFinder.cs}{14} & Available for smooth problems with analytic derivatives. \\
+BisectionRootFinder & Plain bisection. \src{src/Qmbs.Solvers/BisectionRootFinder.cs}{10} & Reference implementation in tests. \\
+Bracketing.Expand & Geometric expansion of the side with the smaller $|f|$ until a sign change. \src{src/Qmbs.Solvers/Bracketing.cs}{10} & Before every Brent call whose bracket is not known a priori. \\
+BrentMinimizer & Golden section + parabolic interpolation. \src{src/Qmbs.Solvers/BrentMinimizer.cs}{8} & $\sigma$-only HW calibration. \\
+NelderMead & Simplex, reflection/expansion/contraction/shrink. \src{src/Qmbs.Solvers/NelderMead.cs}{6} & Joint $(\kappa,\sigma)$ calibration in log-space. \\
+\bottomrule
+\end{longtable}
+
+\begin{note}[Why Brent for OAS rather than Newton]
+$\hat P(s)$ is smooth and strictly decreasing \theory{Thm 9.6}, so Newton would also work, but its derivative costs
+another pass over all paths. Brent needs only function values, converges superlinearly, and each evaluation is just
+a discounting pass over cached cash flows (\S\ref{sec:oas}). Typical OAS solves take 8--12 evaluations.
+\end{note}
+
+%=====================================================================================================
+\section{Qmbs.MarketData — curves}
+%=====================================================================================================
+
+\subsection{The curve abstraction}
+The curve interface is \code{IDiscountCurve}, defined at \src{src/Qmbs.MarketData/IDiscountCurve.cs}{6}.
+It has a single primitive, \code{DiscountFactor(t)}; everything else is an extension method in
+\code{DiscountCurveExtensions} (line 14):
+\code{ZeroRate}, \code{ForwardRate}, \code{InstantaneousForward} (central difference, $h=10^{-4}$),
+\code{ParSwapRate} and \code{Annuity} (single-curve, fixed leg at a given frequency). Keeping the interface minimal
+makes wrappers such as \code{ShiftedCurve} trivial and guarantees consistency of derived quantities.
+
+\subsection{ZeroCurve and interpolation}
+\code{ZeroCurve} (\src{src/Qmbs.MarketData/ZeroCurve.cs}{18}) stores pillar times and $\ln P$, with an implicit
+pillar $(0, \ln P=0)$.
+\excerpt{[Sharp]C}{src/Qmbs.MarketData/ZeroCurve.cs}{80}{99}{interpolation and extrapolation}
+\begin{itemize}
+\item \code{LogLinearDiscount} (default): linear in $\ln P$, i.e.\ piecewise-flat instantaneous forwards.
+Positive discount factors by construction, local (a quote only moves neighbouring forwards), and the right choice for
+bootstrapping.
+\item \code{LinearZeroRate}: linear in zero rates; smoother-looking zero curve but forwards can oscillate.
+\item Beyond the last pillar the last forward is held flat (lines 84--89). WAM up to 600 months therefore never
+needs data beyond the longest quote.
+\end{itemize}
+
+\subsection{Bootstrapping}
+\code{CurveBootstrapper\db Bootstrap} (\src{src/Qmbs.MarketData/CurveBootstrapper.cs}{26}) sorts quotes by maturity
+and, for each, solves the new pillar's zero rate with Brent (line 53) so that the instrument reprices exactly
+\emph{given the pillars already built}: deposits via $P(T)=1/(1+rT)$, swaps via
+$\text{ParSwapRate}(0,T)=$ quote. Because intermediate coupon dates of a swap fall between pillars, their discount
+factors depend on the unknown pillar through interpolation; solving the full residual (rather than a closed-form
+``last DF'' formula) handles that exactly. Verified in \code{MarketDataTests\db Bootstrap\_reprices\_every\_quote}
+to $10^{-12}$.
+
+\subsection{Shifted curves for risk}
+\code{ShiftedCurve} (\src{src/Qmbs.MarketData/ShiftedCurve.cs}{7}) applies an additive zero-rate shift
+$P'(t)=P(t)e^{-\Delta(t)\,t}$.
+\code{Parallel} (line 22) uses a constant $\Delta$; \code{KeyRate} (line 28) uses triangular bumps on key tenors,
+flat beyond the first and last key, so the key-rate bumps \emph{sum to a parallel shift}
+(\code{MarketDataTests\db Key\_rate\_bumps\_sum\_to\_parallel\_shift}). This is why KRDs add up to effective duration up to
+Monte Carlo and non-linearity error.
+
+%=====================================================================================================
+\section{Qmbs.Models — short-rate models}
+%=====================================================================================================
+
+\subsection{The model contract}
+\code{IShortRateModel} (\src{src/Qmbs.Models/IShortRateModel.cs}{10}) exposes \code{Curve}, $\kappa$, $\sigma$,
+\code{BuildPathSpec} (compile to the kernel's affine representation), \code{WithCurve} (used for curve-shift
+risk) and \code{WithSigma} ($\sigma=0$ gives the forward path for the Z-spread). Any one-factor Gaussian model
+that can be written as $r_i=\alpha_i+x_i$, $R_i=c_i+b\,x_i$ with $x$ an OU process fits without kernel changes.
+
+\subsection{Hull--White: continuous-time formulas}
+$dr=(\theta(t)-\kappa r)\,dt+\sigma\,dW$ is written $r(t)=x(t)+\alpha(t)$ with $dx=-\kappa x\,dt+\sigma dW$,
+$x(0)=0$. With $B(t,T)=(1-e^{-\kappa(T-t)})/\kappa$ (\src{src/Qmbs.Models/HullWhiteModel.cs}{31}), zero-coupon bonds
+are log-affine in the state:
+\[
+\ln P(t,T)=\ln\frac{P(0,T)}{P(0,t)}-B\,x_t-B\,\frac{\sigma^2(1-e^{-\kappa t})^2}{2\kappa^2}-\frac{\sigma^2(1-e^{-2\kappa t})}{4\kappa}B^2 .
+\]
+This is Brigo--Mercurio (3.39) after substituting $r=x+\alpha$ with $\alpha(t)=f(0,t)+\frac{\sigma^2}{2\kappa^2}(1-e^{-\kappa t})^2$;
+the instantaneous forward cancels, so no numerical derivative of the curve is needed.
+\excerpt{[Sharp]C}{src/Qmbs.Models/HullWhiteModel.cs}{40}{48}{affine zero-bond representation}
+
+\subsection{Exact discrete curve fit}\label{sec:fit}
+The kernel discounts with $\prod_j e^{-r_j\Delta t}$ on a discrete grid. Using the continuous $\alpha(t)$ would
+leave an $O(\Delta t)$ bias in the model's own discount curve. Instead \code{BuildPathSpec} chooses $\alpha_i$ so
+the simulated model reprices $P(0,t_i)$ \emph{exactly} in discrete time.
+
+\begin{proposition}
+Let $x_0=0$, $x_{j+1}=\varphi x_j+s\,\varepsilon_j$ with $\varphi=e^{-\kappa\Delta t}$,
+$s=\sigma\sqrt{(1-\varphi^2)/(2\kappa)}$, $\varepsilon_j$ i.i.d.\ $\mathcal N(0,1)$. Define
+$S_i=\Delta t\sum_{j<i}x_j$, $V_i=\operatorname{Var}S_i$, $g_m=\sum_{l<m}\varphi^l$. Then
+\[ V_{i+1}=V_i+(\Delta t\, s)^2 g_i^2,\qquad V_0=V_1=0, \]
+and with $\alpha_i\Delta t=\ln\frac{P(0,t_i)}{P(0,t_{i+1})}+\tfrac12(V_{i+1}-V_i)$ one has
+$\mathbb E\big[e^{-\sum_{j<i}r_j\Delta t}\big]=P(0,t_i)$ for every $i$.
+\end{proposition}
+\begin{proof}
+Unrolling, $x_j=s\sum_{k<j}\varphi^{j-1-k}\varepsilon_k$, so the coefficient of $\varepsilon_k$ in $S_{i+1}$ is
+$\Delta t\,s\sum_{j=k+1}^{i}\varphi^{j-1-k}=\Delta t\,s\,g_{i-k}$ and $V_{i+1}=(\Delta t\,s)^2\sum_{m=1}^{i}g_m^2$,
+which gives the recursion. $S_i$ is Gaussian with mean $0$, so
+$\mathbb E[e^{-S_i}]=e^{V_i/2}$ and
+$\mathbb E[e^{-\sum_{j<i}r_j\Delta t}]=e^{-\sum_{j<i}\alpha_j\Delta t+V_i/2}$. The sum of the chosen
+$\alpha_j\Delta t$ telescopes to $-\ln P(0,t_i)+\tfrac12V_i$.
+\end{proof}
+
+\excerpt{[Sharp]C}{src/Qmbs.Models/HullWhiteModel.cs}{110}{138}{discretization (\code{g}, \code{v} implement the recursion)}
+
+\begin{itemize}
+\item With \code{DiscountConvention\db Simple} the fit is approximate: $\alpha_i$ is converted so that
+$1/(1+\alpha_i\Delta t)=e^{-a_i\Delta t}$ at $x=0$ (line 130). Use \code{Continuous} for production.
+\item The test \code{ModelTests\db Hull\_white\_reprices\_the\_initial\_curve} prices unit zero-coupon bonds at 1, 10 and
+30 years by Monte Carlo and requires agreement within 4 standard errors;
+\code{Zero\_vol\_path\_reproduces\_forwards\_exactly} checks the $\sigma=0$ limit to $10^{-13}$.
+\end{itemize}
+
+\subsection{Market mortgage rate}
+Refinancing responds to the primary mortgage rate, which tracks a long rate, not the short rate
+\theory{7.3}. \code{MortgageRateModel} (\src{src/Qmbs.Models/MortgageRateModel.cs}{15}) offers:
+\begin{itemize}
+\item \code{TenorYield} (production): $R_i=y_\tau(t_i)+\text{spread}$ where $y_\tau=-\ln P(t,t+\tau)/\tau$ is the
+model's $\tau$-year zero yield. By the affine formula $y_\tau(t_i)=c_i+\frac{B(\tau)}{\tau}x_i$, so the kernel only
+needs the intercept array and one slope (lines 131--133).
+\item \code{ShortRateProxy}: $R_i=r_i+\text{spread}$, the crude proxy of the notes, used by the toy model.
+\end{itemize}
+\begin{warn}
+The zero yield is used as a proxy for the 10-year swap/Treasury par rate. The difference (a few bp, roughly constant)
+is absorbed by \code{spread}; calibrate \code{spread} so that $R_0$ matches today's primary mortgage rate.
+\end{warn}
+
+\subsection{Swaptions: Jamshidian decomposition}
+\code{SwaptionPrice} (\src{src/Qmbs.Models/HullWhiteModel.cs}{70}) prices a payer swaption as a put on the fixed-rate
+coupon bond with coupons $c_k=K\tau+\mathbb 1_{k=n}$. Since every $P(T_0,T_k)$ is decreasing in $x$, there is a unique
+$x^\ast$ with $\sum_k c_kP(T_0,T_k\,|\,x^\ast)=1$ (found by bracketing and Brent, line 91), and the option on the sum
+equals the sum of options on zero-coupon bonds with strikes $X_k=P(T_0,T_k\,|\,x^\ast)$, each priced in closed form by
+\code{ZeroBondPut} (line 58, Brigo--Mercurio 3.41). Receivers follow from zero-bond put--call parity. Checks:
+put--call parity on swaptions to $10^{-12}$ and an independent forward-measure Monte Carlo
+(\code{ModelTests\db Jamshidian\_matches\_monte\_carlo}).
+
+\subsection{Calibration}
+\code{HullWhiteCalibrator} (\src{src/Qmbs.Models/HullWhiteCalibrator.cs}{14}) fits ATM swaption \emph{normal} vols,
+the market convention. For each quote the model price is converted to an ATM normal vol exactly via
+\code{Bachelier\db AtmImpliedVol} $=\text{price}/(A\sqrt{T/2\pi})$ (\src{src/Qmbs.Models/Bachelier.cs}{19}), and the
+objective (line 43) is the sum of squared vol errors. \code{CalibrateSigma} fixes $\kappa$ and uses the Brent
+minimizer; \code{CalibrateKappaSigma} runs Nelder--Mead on $(\ln\kappa,\ln\sigma)$, which keeps both positive.
+The result reports RMSE in bp and per-quote model vols.
+\begin{note}[Choosing calibration instruments]
+For MBS, use swaptions on the 10-year tail across expiries (1y--10y): the prepayment option is driven by the long rate
+over the life of the pool. $\kappa$ is only identified when several expiries are given; with one quote use
+\code{mode: sigma}. A failed or poor fit shows up as a large \code{rmseBp} in \code{qmbs calibrate}.
+\end{note}
+
+\subsection{Vasicek toy model}
+\code{VasicekToyModel} (\src{src/Qmbs.Models/VasicekToyModel.cs}{11}) is the model of \theory{12}: $\theta=r_0$, so
+$\alpha_i\equiv r_0$, with $r_0$ read from the curve's 1-month rate (so parallel curve shifts move $r_0$ and
+\code{qmbs profile} reproduces the paper's table). It supports only the short-rate mortgage proxy. The notes use an
+Euler step; qmbs uses the exact OU transition, which explains differences of a few hundredths in the table
+(\S\ref{sec:validation}).
+
+%=====================================================================================================
+\section{Qmbs.Prepayment — prepayment models}
+%=====================================================================================================
+All models compile to one parametric \code{PrepaymentSpec} (\src{src/Qmbs.Kernels/Specs.cs}{29}) evaluated in the
+kernel by \code{ManagedKernel.Cpr} / \code{cpr()} in C++:
+\[
+\begin{aligned}
+\mathrm{CPR}_i&=\min\!\Big(\tfrac{\mathrm{age}_i}{\text{ramp}},1\Big)\Big[\text{turnover}\cdot\text{season}_{m_i}
++\frac{\text{refiMax}}{1+e^{-\text{slope}\,(\mathrm{WAC}-R_i-\text{mid})}}\,e^{-\beta\,\text{burn}_i}\Big],\\
+\text{burn}_{i+1}&=\text{burn}_i+\max(\mathrm{WAC}-R_i,0)\,\Delta t,
+\end{aligned}
+\]
+clamped to $[0,0.9999]$, then $\mathrm{SMM}=1-(1-\mathrm{CPR})^{1/12}$ \theory{Prop 4.3}.
+
+\begin{longtable}{>{\ttfamily\small}p{3.2cm}p{12cm}}
+\toprule
+\textrm{\textbf{Model}} & \textbf{Mapping to the spec} \\
+\midrule
+ConstantCprModel & turnover $=$ CPR, ramp $=0$, refiMax $=0$. \src{src/Qmbs.Prepayment/Models.cs}{7} \\
+PsaModel & turnover $=6\%\times\text{speed}/100$, ramp $=30$, refiMax $=0$ \theory{4.3}. \src{src/Qmbs.Prepayment/Models.cs}{17} \\
+RefinanceModel & All fields; defaults reproduce \theory{12}. \code{TypicalSeasonality} gives slow winters / fast summers (mean 1). \code{CprAtIncentive} evaluates the S-curve for plotting. \src{src/Qmbs.Prepayment/Models.cs}{30} \\
+\bottomrule
+\end{longtable}
+
+\begin{itemize}
+\item \textbf{Path dependence.} Burnout makes CPR depend on the history of rates, which is why prepayment is
+evaluated \emph{inside} the path loop rather than as a function of the current rate. Notebook 04 shows the effect.
+\item \textbf{Rate dependence flag.} \code{IPrepaymentModel\db IsRateDependent} tells callers whether a deterministic
+projection needs a mortgage-rate path (e.g.\ \code{qmbs cashflows} uses the zero-vol path in that case).
+\item \textbf{Parameter units.} \code{refiSlope} is per unit of incentive in decimal (200 means the S-curve moves
+through most of its range over $\approx 1\%$ of incentive); \code{burnoutBeta} is per unit of accumulated in-the-money
+exposure in rate$\times$years (with $\beta=15$, two years at a 2\% incentive damps refinancing by $e^{-0.6}$).
+\end{itemize}
+\begin{warn}[Calibration of prepayment parameters]
+The S-curve parameters are \emph{inputs}. qmbs does not fit them to historical prepayment data. Before using model
+prices for risk, fit turnover, refiMax, midpoint, slope and burnout to the agency prepayment history for the
+relevant coupon/vintage cohort, and validate projected CPRs against recent speeds.
+\end{warn}
+
+%=====================================================================================================
+\section{Qmbs.Kernels — the compute boundary}\label{sec:kernels}
+%=====================================================================================================
+
+\subsection{Specs and the PathSet}
+The kernel interface (\src{src/Qmbs.Kernels/IMbsKernel.cs}{7}) takes four plain records from
+\src{src/Qmbs.Kernels/Specs.cs}{11}: \code{PoolSpec} (balance, WAC, net coupon, WAM, WALA), \code{PrepaymentSpec},
+\code{RatePathSpec} (steps, $\Delta t$, $\kappa$, $\sigma$, $\alpha_i$, $c_i$, $b$, discounting) and
+\code{SimulationSpec} (paths, seed, antithetic, threads). The output \code{PathSet}
+(\src{src/Qmbs.Kernels/PathSet.cs}{9}) holds four \code{[paths, WAM]} matrices: \code{ShortRate},
+\code{Interest} (net coupon $c/12\cdot B_i$), \code{ScheduledPrincipal}, \code{Prepayment}.
+
+\begin{note}[Memory sizing]
+A \code{PathSet} is $4\times 8\times N\times\mathrm{WAM}$ bytes: 8{,}192 paths $\times$ 360 months $\approx$ 94\,MB;
+the CMO allocation adds $2\times 8\times N\times\mathrm{WAM}$ per tranche. The risk pass re-simulates and drops each
+shifted scenario, so peak memory is roughly two scenarios. For 50k+ paths prefer fewer, larger runs over many
+concurrent ones; \code{PathSet} rejects sizes above \code{Array.MaxLength}.
+\end{note}
+
+\subsection{The managed reference kernel}
+\code{ManagedKernel\db SimulatePath} fuses the rate simulation with the pool recursion of \theory{4.5}: payment
+recomputed on the current balance with the \emph{remaining} term (Lemma 2.5), scheduled principal, prepayment as SMM
+times the post-scheduled balance, net interest, balance update, burnout update, then the OU step.
+\excerpt{[Sharp]C}{src/Qmbs.Kernels/ManagedKernel.cs}{33}{94}{path loop, annuity factor and CPR}
+
+Details worth knowing:
+\begin{itemize}
+\item \code{Math\db Min(payment - balance * grossMonthly, balance)} (line 56) guarantees the last period retires the
+balance exactly even with rounding.
+\item Balances below $10^{-12}B_0$ are snapped to zero (line 64) so later periods are exactly zero and do not
+accumulate floating-point dust.
+\item The random draw happens \emph{after} the cash flows of the period (line 71): $x_i$ is known at $t_i$, as it
+should be.
+\item \code{PresentValues} (line 96) is a straight loop; \code{PathPresentValue} (line 106) is static and shared with
+tests.
+\item Parallelism: \code{Parallel.For} over paths; each path writes only its own row, so no synchronization is needed.
+\end{itemize}
+
+\subsection{The native kernel}
+The C ABI is declared in \code{native\slb include\slb qmbs\slb kernel\db h}; structs mirror the C\# specs field by field.
+\excerpt{C}{native/include/qmbs/kernel.h}{40}{105}{ABI structs and entry points}
+
+\code{simulate\_path} in \code{native/src/kernel.cpp} is a statement-by-statement copy of the managed loop:
+\excerpt{[ISO]C++}{native/src/kernel.cpp}{44}{85}{native path loop}
+
+Threading is a small static-chunk \code{parallel\_for} over \code{std::thread} (\src{native/src/kernel.cpp}{88}); per-path
+work is uniform so static chunks balance well. Exceptions are captured per thread and mapped to
+\code{QMBS\_INTERNAL\_ERROR} at the ABI boundary — no C++ exception ever crosses into .NET or Python.
+
+\subsection{Bit-for-bit parity: how and why}
+Parity is a feature, not an accident. It makes the managed kernel a usable oracle for the native one, makes test
+failures reproducible across machines, and lets notebooks mix CLI and \code{ctypes} results. It rests on:
+\begin{enumerate}
+\item identical RNG construction and inverse normal (\src{native/src/numerics.hpp}{10}, line 54);
+\item identical expression order in every formula (both files carry a ``keep in sync'' header);
+\item \code{-ffp-contract=off -fno-fast-math} (\src{native/CMakeLists.txt}{36}): without it clang on ARM64 fuses
+\code{a*b+c} into FMA instructions, changing the last bit;
+\item the same libm (\code{exp}, \code{log}, \code{pow}) on a given platform; .NET calls the C runtime for these.
+\end{enumerate}
+Verified by \code{KernelTests\db Native\_and\_managed\_kernels\_agree\_bit\_for\_bit} (exact array equality) and by
+\code{qmbs bench}: \code{parity: max |Δrate|=0.00E+000  max |ΔPV|=0.00E+000}.
+
+\begin{warn}[Changing the kernel]
+Any change to the cash-flow recursion must be made in \emph{both} \code{ManagedKernel.cs} and \code{kernel.cpp}. Any
+change to a struct layout or signature must bump \code{QMBS\_ABI\_VERSION} (\src{native/include/qmbs/kernel.h}{22}),
+\code{NativeMethods\db ExpectedAbiVersion}, the blittable mirrors in \code{NativeMethods.cs}, and the \code{ctypes}
+structures in \code{notebooks/qmbs\_nb.py}. The parity test will fail if you forget the first; the ABI check makes the
+second fail safe (fallback to managed) rather than corrupting memory.
+\end{warn}
+
+\subsection{Performance}
+Measured on the development machine (Apple Silicon, all cores), 360-month pools:
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+& paths & simulate & discount \\
+\midrule
+managed (C\#) & 20{,}000 & 134\,ms & 131\,ms \\
+native (C++)  & 20{,}000 & 49\,ms  & 52\,ms \\
+native via ctypes & 64{,}000 & 150\,ms & 41\,ms \\
+\bottomrule
+\end{tabular}
+\end{center}
+About 150 million path-steps per second natively. A full \code{price} with OAS, Z-spread, effective risk and four
+key rates on 8{,}192 paths (11 simulations) takes $\approx 0.6$\,s.
+
+%=====================================================================================================
+\section{Qmbs.Instruments — pools and structures}
+%=====================================================================================================
+
+\subsection{MortgagePool}
+\code{MortgagePool} (\src{src/Qmbs.Instruments/MortgagePool.cs}{29}) is the representative-loan view of a pool
+\theory{3.2} plus \code{PaymentDelayDays}. \code{PaymentDelays} (line 7) gives the standard delays beyond month end:
+UMBS 24 (55-day stated delay), Ginnie I 14 (45), Ginnie II 19 (50). Validation enforces
+$0\le$ net coupon $\le$ WAC $\le 50\%$ and $1\le\mathrm{WAM}\le600$.
+
+\subsection{Deterministic projection}
+\code{StaticCashflowProjector\db Project} (\src{src/Qmbs.Instruments/StaticCashflowProjector.cs}{20}) runs the same
+recursion for one scenario (optionally with a mortgage-rate vector for rate-dependent models). It powers PSA tables,
+yields at a quoted speed, the PAC schedule and most of the theory tests. It reuses \code{ManagedKernel\db AnnuityFactor}
+and \code{ManagedKernel.Cpr}, so static and stochastic numbers cannot diverge.
+
+\subsection{Cash-flow structures}
+\code{ICashflowStructure} (\src{src/Qmbs.Instruments/TrancheCashflows.cs}{17}) turns a collateral \code{PathSet} into
+a list of \code{TrancheCashflows(Name, Face, Interest[], Principal[])}. Implementations:
+\code{PassThrough} (one security, \src{src/Qmbs.Instruments/PassThrough.cs}{6}),
+\code{StrippedMbs} (IO with the interest, PO with the principal, line 16) and \code{CmoDeal}.
+
+\subsection{CMO waterfall}
+\code{CmoDeal} (\src{src/Qmbs.Instruments/Cmo.cs}{35}) validates the deal (unique names, balances $\le$ collateral,
+PAC requires a band and fits within the band's capacity) and precomputes the \textbf{PAC target balance}: the PAC
+principal schedule is the per-period minimum of collateral principal at the low and high PSA speeds
+(\code{PacSchedule}, line 88); if the PAC is smaller than the schedule's capacity the schedule is scaled down; the
+target balance is the PAC balance minus the cumulative schedule (lines 68--75). Each month, on every path:
+
+\begin{center}
+\begin{tikzpicture}[
+  st/.style={draw=accent!70,fill=accent!6,rounded corners=2pt,text width=118mm,align=left,font=\small,inner sep=4pt},
+  arr/.style={-{Stealth[length=2mm]},draw=gray!70}]
+\node[st] (i) {\textbf{Interest.} Due$_j=c_j/12\cdot B_j$. If collateral interest is short, pay pro rata; the excess
+of collateral interest over tranche coupons goes to the residual \code{R}.};
+\node[st,below=3mm of i] (p1) {\textbf{Principal 1.} PAC tranches (in order) up to the amount needed to bring the PAC
+group down to its target balance.};
+\node[st,below=3mm of p1] (p2) {\textbf{Principal 2.} Remaining principal to sequential/support tranches in order.};
+\node[st,below=3mm of p2] (p3) {\textbf{Principal 3.} If supports are retired, remaining principal to PAC tranches beyond schedule (the PAC ``breaks'').};
+\node[st,below=3mm of p3] (p4) {\textbf{Residual.} Anything left (non-zero only if tranches total less than the collateral).};
+\draw[arr] (i)--(p1); \draw[arr] (p1)--(p2); \draw[arr] (p2)--(p3); \draw[arr] (p3)--(p4);
+\end{tikzpicture}
+\end{center}
+
+\excerpt{[Sharp]C}{src/Qmbs.Instruments/Cmo.cs}{124}{176}{per-path waterfall and the payment helper}
+
+A purely sequential deal is the special case with no PAC: step 1 does nothing. Because the target-balance form is
+used (rather than ``pay the scheduled amount''), a PAC that fell behind schedule catches up automatically when
+principal becomes available.
+
+\textbf{Invariants (tested).} Tranches $+$ residual equal collateral cash flows on every path and period
+(\code{PricingTests\db Cmo\_conserves\_cash\_flows}, \theory{Remark 11.1}); in a sequential deal no tranche receives
+principal before its predecessors are retired; for any constant PSA speed inside the band the PAC tracks its target
+balance exactly, and at 800\% PSA it breaks (\code{Pac\_schedule\_holds\_inside\_band}).
+
+%=====================================================================================================
+\section{Qmbs.Pricing — valuation, spreads and risk}
+%=====================================================================================================
+
+\subsection{MonteCarloEngine}
+\code{Simulate} (\src{src/Qmbs.Pricing/MonteCarloEngine.cs}{29}) builds the specs, runs the kernel and allocates
+cash flows, returning a \code{Scenario} (paths, rate spec, securities, delay). Simulation and discounting are
+deliberately separate: once a \code{Scenario} exists, pricing any security at any spread is a cheap discounting
+pass. This is what makes OAS solving, tranche pricing and profile generation fast.
+
+\subsection{Price estimate and standard error}
+\excerpt{[Sharp]C}{src/Qmbs.Pricing/MonteCarloEngine.cs}{59}{85}{estimator}
+With antithetics the $N$ path values are \emph{not} independent: paths $2k$ and $2k+1$ are driven by $Z$ and $-Z$.
+The correct standard error \theory{Prop 8.2} treats each pair average $\bar V_k$ as one independent draw:
+$\mathrm{se}=\sqrt{\widehat{\mathrm{Var}}(\bar V)/(N/2)}$, computed with Welford's update (lines 66--75). Using the
+naive formula over all $N$ values would overstate precision whenever $\rho<0$ is weak and understate the benefit
+otherwise. For MBS, $V$ is monotone in rates, $\rho<0$, and the standard error roughly halves at equal cost
+(notebook 02: 0.0168 vs 0.0357 at 8{,}000 paths).
+
+\subsection{OAS}\label{sec:oas}
+\excerpt{[Sharp]C}{src/Qmbs.Pricing/MonteCarloEngine.cs}{91}{107}{spread solver (used for OAS and Z-spread)}
+The cash flows are fixed while only the spread changes \theory{Assumption 9.5}, so $\hat P(s)$ is continuous and
+strictly decreasing and the root is unique \theory{Thm 9.6}. \code{Bracketing.Expand} widens the initial
+$[-200, 500]$\,bp bracket if needed. \code{PricingTests\db Oas\_round\_trip} recovers a known spread to $10^{-9}$.
+
+\subsection{Z-spread and option cost}
+The Z-spread \theory{Def 9.2} uses cash flows projected along a single path on which rates follow today's forward
+curve. qmbs obtains it consistently by re-simulating with \code{RateModel\db WithSigma(0)}, one path, no antithetics
+(\src{src/Qmbs.Pricing/Valuation.cs}{63}): with $\sigma=0$, $x\equiv0$, $r_i=\alpha_i$ are the discrete forwards and
+the mortgage rate is the forward 10-year yield plus spread, so the prepayment model sees the forward path. The same
+spread solver then finds $z$ (line 77). Option cost $=z-\text{OAS}$ \theory{Def 9.4}; it is positive for an MBS
+(\code{Option\_cost\_is\_positive}) and negative for an IO, whose holder is long the prepayment option's effect.
+
+When no market price is given, $z$ is solved against the \emph{model} price at the given OAS, so option cost is
+still meaningful.
+
+\subsection{Effective duration, convexity and key-rate durations}
+\code{AddRisk} (\src{src/Qmbs.Pricing/Valuation.cs}{92}) re-simulates with the curve shifted by $\pm h$
+(\code{RiskShiftBp}, default 25\,bp) and re-prices every security \emph{at its OAS}, using the same seed:
+\excerpt{[Sharp]C}{src/Qmbs.Pricing/Valuation.cs}{126}{137}{finite differences \theory{8.3}}
+\begin{itemize}
+\item \textbf{Common random numbers.} The same seed means the same normals, so most simulation noise cancels in
+$P_--P_+$; without it, effective convexity would be dominated by noise.
+\item \textbf{Re-calibration.} The shifted curve goes through \code{MarketEnvironment\db WithCurve}, so $\alpha$ is
+refitted to the shifted curve while $(\kappa,\sigma)$ stay fixed (sticky-normal-vol risk).
+\item \textbf{Key-rate durations} use \code{ShiftedCurve.KeyRate} with the same $h$ and sum to effective duration
+up to second-order and MC error (\code{Key\_rate\_durations\_sum\_to\_effective\_duration}, 5\% tolerance).
+\item \textbf{Choice of $h$.} 25\,bp balances truncation error ($O(h^2)$ \theory{Prop 8.3}) against noise in the
+convexity ($\propto 1/h^2$). For deep-discount or IO/PO securities consider 50\,bp.
+\end{itemize}
+
+\subsection{ValuationService}
+\code{Value} (\src{src/Qmbs.Pricing/Valuation.cs}{56}) orchestrates one valuation:
+\excerpt{[Sharp]C}{src/Qmbs.Pricing/Valuation.cs}{56}{90}{orchestration}
+Simulation count per request: 1 (base) $+$ 1 (zero-vol) $+$ 2 (effective risk) $+$ 2 per key rate.
+\code{Profile} (line 144) prices all securities under a list of parallel shifts at constant OAS, the basis of the
+negative-convexity plots.
+
+\subsection{Static analytics}
+\code{StaticAnalytics} (\src{src/Qmbs.Pricing/StaticAnalytics.cs}{8}) prices a deterministic cash-flow table at a
+monthly-compounded mortgage yield (payment delay in fractional months), inverts price to yield with Brent, converts
+to bond-equivalent yield $2[(1+y/12)^6-1]$ and computes static modified duration. These are the conventional
+``yield at a PSA speed'' numbers quoted on trading desks and are exposed through \code{qmbs cashflows --price}.
+
+%=====================================================================================================
+\section{Qmbs.Data — loan data collection and the SQLite store}\label{sec:data}
+%=====================================================================================================
+\code{Qmbs.Data} gets real agency data into the pricer. It parses the loan-level files that Freddie Mac and Fannie
+Mae publish and collects the Treasury curve and the primary mortgage rate from FRED. Everything is stored in one
+local SQLite file, and the stored data is turned back into the domain objects the pricer already understands:
+a \code{MortgagePool}, a \code{ZeroCurve} and a mortgage-rate spread. It is an \emph{input adapter}. Only the CLI
+and the tests reference it, so the valuation stack itself has no database dependency.
+
+\subsection{Sources and how to obtain them}
+\begin{longtable}{p{4.4cm}p{4.6cm}p{6.2cm}}
+\toprule
+\textbf{Source} & \textbf{Access} & \textbf{Parser / collector} \\
+\midrule
+Freddie Mac Single-Family Loan-Level Dataset: origination + monthly servicing, full or 50k-loan sample per year &
+Free registration (freddiemac.com, research datasets); download the zips & \code{FreddieMacLoanLevel}
+(\src{src/Qmbs.Data/Sources/FreddieMacLoanLevel.cs}{32}; \code{ParsePerformance} at line 57) \\
+Fannie Mae Single-Family Loan Performance Data: one file per acquisition quarter, \code{YYYYQn.csv} &
+Free registration (Fannie Mae Data Dynamics) & \code{FannieMaeLoanPerformance\db Parse}
+(\src{src/Qmbs.Data/Sources/FannieMaeLoanPerformance.cs}{25}) \\
+FRED: Treasury CMT \code{DGS1MO}\ldots\code{DGS30}; PMMS \code{MORTGAGE30US}, \code{MORTGAGE15US} &
+Public CSV, or the JSON API with a free key & \code{FredCollector} (\src{src/Qmbs.Data/Sources/FredCollector.cs}{45});
+a FRED CSV downloaded by hand can also be imported \\
+\bottomrule
+\end{longtable}
+Neither agency allows its data to be redistributed. The database therefore lives in \code{data/} (git-ignored) or
+wherever \code{--db} / \code{QMBS\_DB} points, and the tests use synthetic files written in the published layouts.
+
+\subsection{End-to-end workflow}
+\begin{lstlisting}[language=bash,numbers=none]
+Q="dotnet src/Qmbs.Cli/bin/Release/net10.0/qmbs.dll"
+$Q data init                                         # creates data/qmbs.db (schema v1)
+$Q data import ~/Downloads/sample_2021.zip ~/Downloads/fannie/   # files, folders, zips
+$Q data fetch-market --from 2020-01-01               # CMT curve + PMMS (FRED_API_KEY optional)
+$Q data summary
+$Q data pool   --agency FRE --vintage 2021 --rate 0.0275:0.03125 --as-of 2024-05
+$Q data speeds --agency FRE --vintage 2021 --rate 0.0275:0.03125 --from 2021-06
+$Q data curve  --date 2024-06-28
+$Q price examples/db_cohort.json                     # market + collateral from the DB
+\end{lstlisting}
+\code{data pool} prints a \code{collateral} JSON block that can be pasted into any request, which freezes a pool
+snapshot. Alternatively, \code{collateral.fromDatabase} in \code{examples/db\_cohort.json} re-aggregates the pool on
+every run (\code{RequestMapper.BuildCohortPool}, \src{src/Qmbs.Cli/RequestMapper.cs}{86}).
+
+\subsection{Import pipeline}
+\code{LoanDataCollector\db Import} (\src{src/Qmbs.Data/LoanDataCollector.cs}{43}) works in five steps.
+\begin{enumerate}
+\item \textbf{Expand inputs.} Directories are searched recursively, and \code{.zip} archives are read entry by entry
+without extracting them.
+\item \textbf{Classify each file by name} (\code{Classify}, line 31): \code{sample\_orig\_YYYY}, \code{historical\_data\_YYYYQn}
+for Freddie origination; \code{sample\_svcg\_}, \code{historical\_data\_time\_} for Freddie servicing;
+\code{YYYYQn.csv} for Fannie Mae. Any other CSV is probed for a FRED header (\code{observation\_date} or \code{DATE}).
+\item \textbf{Order by kind} (line 50). Freddie origination is imported before servicing, because estimating masked
+balances needs the origination terms.
+\item \textbf{Skip what is already loaded.} A file whose name and SHA-256 are already in \code{import\_log} is
+skipped unless \code{--force}. Re-running \code{import} on a growing downloads folder therefore loads only new files.
+\item \textbf{Stream lines into \code{LoanWriter}} (\src{src/Qmbs.Data/Storage/LoanWriter.cs}{53}).
+The writer uses prepared \code{INSERT OR REPLACE} statements and commits every 50{,}000 rows, so memory stays
+bounded and an interrupted import can be resumed with \code{--force}. A malformed line raises
+\code{FormatException} and is counted as \emph{rejected} (the first five are printed); it does not stop the file.
+\end{enumerate}
+Field positions are constants in nested \code{Origination}/\code{Performance}/\code{Layout} classes at the top of each
+parser. When an agency revises its data dictionary, that is the only place to change. Fields beyond the end of a
+record read as null, so columns the agencies append later do not break older code. Sentinels such as Freddie
+Mac's FICO 9999 or LTV 999 map to null.
+
+\subsection{Schema}
+The schema has four tables, defined in \src{src/Qmbs.Data/Storage/Schema.cs}{11}. \code{LoanDatabase\db Open}
+(line 30 of \code{LoanDatabase.cs}) creates them, enables WAL journaling and checks the schema version.
+\begin{longtable}{>{\ttfamily\small}p{3.0cm}p{12.2cm}}
+\toprule
+\textrm{\textbf{Table}} & \textbf{Content and key} \\
+\midrule
+loan & One row per loan, key \code{loan\_id} = \code{FRE:<sequence>} or \code{FNM:<id>}. Origination
+attributes: first payment, maturity, original UPB, rate (decimal) and term, LTV/CLTV/DTI (percent), FICO, purpose,
+occupancy, property type, units, channel, state, 3-digit ZIP, MSA, MI, seller, servicer. Index on
+(agency, first\_payment, orig\_rate) for cohort queries. \\
+loan\_month & One row per loan and month, key (\code{loan\_id}, \code{period}), \code{WITHOUT ROWID}. Columns:
+\code{upb}, \code{upb\_reported}, current \code{rate}, \code{loan\_age}, \code{remaining\_months}, \code{dlq} (months; 999 = REO),
+modification flag, zero-balance code and date, removal UPB. \\
+market\_series & (\code{series\_id}, \code{obs\_date}) $\to$ value in percent, with its source. \\
+import\_log & File name, kind, SHA-256, rows, rejected, timestamp. \\
+\bottomrule
+\end{longtable}
+Rates are stored as decimals, like everywhere else in the code base. Periods are integers \code{yyyymm}, which sort
+naturally; \code{YearMonth} (\src{src/Qmbs.Data/Records.cs}{58}) converts both agencies' formats (Freddie
+\code{yyyymm}, Fannie \code{mmyyyy}).
+
+\subsection{Masked balances}
+Both agencies withhold the current balance for roughly the first six months after origination. Fannie Mae leaves
+it blank and Freddie Mac reports zero. A loan without a zero-balance code cannot really have a zero balance, so
+\code{Balances.Resolve} substitutes the scheduled level-pay balance after $k = n - \text{remaining}$ payments
+\theory{Cor 2.3},
+\[
+B_k = B_0\,\frac{(1+i)^n - (1+i)^k}{(1+i)^n - 1},\qquad i = \text{rate}/12,
+\]
+and flags the row \code{upb\_reported = 0}:
+\excerpt{[Sharp]C}{src/Qmbs.Data/Sources/Fields.cs}{69}{78}{masked-balance rule}
+Pool statistics report the share of balance that was actually reported. Speeds treat an estimated month as paying
+exactly on schedule, i.e.\ no curtailment, so the estimate cannot create prepayments that did not happen.
+
+\subsection{From a cohort to a pool}
+\code{CohortFilter} (\src{src/Qmbs.Data/Analytics/CohortFilter.cs}{41}) turns optional criteria into parameterized
+SQL. The criteria are agency, vintage (the year of the first payment date, the one origination date both agencies
+publish), note-rate range, term, states, purpose and minimum FICO. \code{CohortPoolBuilder\db Build} then aggregates
+the cohort's \emph{active} loans at the as-of month into the representative loan of \theory{3.2}:
+\[
+\text{balance}=\sum_j B_j,\quad
+\text{WAC}=\frac{\sum_j B_j r_j}{\sum_j B_j},\quad
+\text{WAM}=\Big[\frac{\sum_j B_j m_j}{\sum_j B_j}\Big],\quad
+\text{WALA}=\Big[\frac{\sum_j B_j a_j}{\sum_j B_j}\Big].
+\]
+\excerpt{SQL}{src/Qmbs.Data/Analytics/CohortPoolBuilder.cs}{39}{44}{one aggregate query}
+Practical defaults, all overridable through \code{PoolOptions}:
+\begin{itemize}
+\item \textbf{As-of month.} The latest month in the database that is not after the valuation date.
+\item \textbf{Delinquency.} Loans more than 3 months delinquent are excluded, because agencies buy loans out of
+pools at 120 days.
+\item \textbf{Net coupon.} WAC minus a 75\,bp fee strip unless \code{netCoupon} is given. For a specific pool, use its
+actual pass-through rate.
+\item \textbf{Payment delay.} The UMBS delay of 24 days.
+\end{itemize}
+
+\subsection{Historical prepayment speeds}
+\code{PrepaymentSpeeds\db Compute} (\src{src/Qmbs.Data/Analytics/PrepaymentSpeeds.cs}{28}) measures what the
+model's S-curve is supposed to reproduce. A window function pairs each loan-month with the previous one, and
+for every consecutive pair it computes scheduled principal $P^{s}$ from the previous balance, rate and remaining
+term. For month $t$ of the cohort,
+\[
+\text{SMM}_t = \frac{\sum_{\text{payoffs}} (B_{t-1}-P^{s}) + \sum_{\text{active}} \max\!\big(0,\,B_{t-1}-P^{s}-B_t\big)}
+{\sum (B_{t-1}-P^{s})},\qquad \text{CPR}_t = 1-(1-\text{SMM}_t)^{12}
+\]
+\theory{Prop 4.3}. The two parts of the numerator are full payoffs (zero-balance code 01) and curtailments.
+Involuntary exits (default, short sale, REO, repurchase) are removed from both numerator and denominator, consistent
+with agency speed reporting. Each month also carries the balance-weighted WAC, WALA, the monthly-average PMMS rate
+and the incentive $\text{WAC}-\text{PMMS}$. Plotting CPR against incentive by WALA bucket is the empirical version
+of \code{RefinanceModel}'s S-curve and seasoning ramp.
+\excerpt{[Sharp]C}{src/Qmbs.Data/Analytics/PrepaymentSpeeds.cs}{55}{65}{scheduled vs unscheduled principal}
+
+\subsection{Market data from the database}
+\code{DatabaseMarket} (\src{src/Qmbs.Data/Analytics/DatabaseMarket.cs}{32}) builds the remaining pricing inputs.
+\begin{itemize}
+\item \textbf{Curve.} For each CMT tenor it takes the latest print on or before the valuation date, at most 10 days
+old (weekends, holidays). Tenors up to 1Y become money-market quotes; longer ones become semiannual par bonds
+(\code{RateQuote} with \code{FixedFrequency = 2}). These are bootstrapped by the existing \code{CurveBootstrapper},
+so OAS from such a request is a spread to Treasuries, the usual agency MBS convention.
+\item \textbf{Mortgage-rate spread.} \code{MortgageSpread} (line 57) is $s = \text{PMMS}_{30} - y_{10}(0)$, where
+$y_{10}(0)$ is the curve's 10-year zero yield. With $x_0=0$ this is exactly the model's 10-year yield in
+\code{MortgageRateModel} (§\ref{sec:fit}), so today's simulated mortgage rate equals the observed PMMS rate.
+\item \textbf{Volatility.} No free source of swaption volatilities exists, so $\kappa,\sigma$ (or calibration
+quotes) still come from the request.
+\end{itemize}
+
+\subsection{Performance and operations}
+\begin{itemize}
+\item \textbf{Import speed.} About 270k rows/s on a laptop (single-threaded parsing; SQLite in WAL mode with batched
+transactions). A 50k-loan Freddie sample year is $\approx$3M servicing rows and imports in about 10\,s.
+\item \textbf{Full datasets.} These hold hundreds of millions of rows; import only the vintages you need.
+\item \textbf{Database size.} Roughly 90 bytes per loan-month.
+\item \textbf{Query speed.} \code{speeds} and \code{pool} answer in well under a second on millions of rows thanks to
+the cohort and period indexes.
+\item \textbf{Concurrency.} Readers (\code{pool}, \code{speeds}, \code{price}) open the database read-only and can run
+while an import is writing (WAL). A \code{LoanDatabase} instance is not thread-safe; open one per thread.
+\item \textbf{Extending.} To add a source, write a parser that returns \code{LoanRecord}/\code{LoanMonthRecord}
+(\src{src/Qmbs.Data/Records.cs}{28}), add a \code{LoanFileKind} and a filename pattern in \code{LoanDataCollector},
+and add a synthetic-file test to \code{DataTests}. Ginnie Mae loan-level disclosure files are the obvious next source.
+\end{itemize}
+
+%=====================================================================================================
+\section{Testing and validation}\label{sec:validation}
+%=====================================================================================================
+
+\subsection{Layers}
+\begin{longtable}{>{\ttfamily\small}p{3.8cm}p{11.4cm}}
+\toprule
+\textrm{\textbf{Suite}} & \textbf{Content} \\
+\midrule
+CoreTests & erfc and $\Phi$ against reference values, inverse-CDF round trips, RNG determinism and moments, tenors, 30/360. \\
+SolverTests & All root finders on $x^3-2x-5$, unbracketed error, minimizers (Rosenbrock for Nelder--Mead). \\
+MarketDataTests & Flat curve, pillar hits, flat-forward extrapolation, bootstrap repricing, parallel and key-rate shifts. \\
+TheoryTests & The notes' results as executable statements: Thm 2.2, Cor 2.3, Prop 2.4, Lemma 2.5, Prop 4.3, PSA, Thm 4.4, Prop 4.6, Prop 4.8, Prop 1.6, Prop 10.1. \\
+KernelTests & Principal conservation on every path, thread independence, antithetic mirroring, native/managed bit parity, invalid input, closed-form PV. \\
+ModelTests & OU moments, exact curve fit, zero-vol forwards, swaption parity, Jamshidian vs MC, calibration round trip, Bachelier inversion. \\
+PricingTests & Section 12 table, option value sign and monotonicity, negative convexity, OAS round trip, option cost $>0$, antithetic variance reduction, IO+PO=PT, CMO conservation, PAC band, static yield, profile monotonicity, KRD sum, invalid inputs. \\
+DataTests & Synthetic files in the published Freddie Mac / Fannie Mae layouts: field mapping and sentinels, zip import in dependency order, masked-balance estimation, idempotent re-import, rejected lines; cohort pool weights; SMM with payoffs and curtailments; CMT curve repricing and mortgage spread; FRED CSV/JSON parsing and a stubbed HTTP collector; pricing a cohort end to end. \\
+native ctest & Inverse normal, principal conservation, thread independence, antithetic mirror, level payment, discounting, invalid arguments. \\
+\bottomrule
+\end{longtable}
+
+\subsection{Tolerance policy}
+Deterministic quantities are tested to $10^{-9}$--$10^{-15}$. Monte Carlo quantities are tested against a multiple
+of the \emph{estimator's own} standard error (e.g.\ 4\,se for the curve fit; for the OU variance the effective
+sample size is $N/2$ because antithetic pairs share $x^2$). The Section 12 reproduction allows 0.2 points because the
+notes use an Euler scheme and an unspecified seed.
+
+\subsection{Reproduction of the worked example}
+\begin{center}
+\begin{tabular}{r|rrr|rrr|r}
+\toprule
+$r_0$ (\%) & qmbs MBS & paper & $\Delta$ & qmbs bond & paper & $\Delta$ & option value \\
+\midrule
+2.0 & 112.39 & 112.41 & $-0.02$ & 140.75 & 140.82 & $-0.07$ & 28.35 \\
+3.0 & 109.77 & 109.77 & $-0.00$ & 128.59 & 128.66 & $-0.07$ & 18.82 \\
+4.0 & 107.03 & 107.01 & $+0.02$ & 118.05 & 118.11 & $-0.06$ & 11.02 \\
+5.0 & 103.49 & 103.45 & $+0.04$ & 108.85 & 108.91 & $-0.06$ & 5.37 \\
+6.0 & 98.75 & 98.74 & $+0.01$ & 100.79 & 100.85 & $-0.06$ & 2.04 \\
+6.5 & 96.02 & 96.02 & $-0.00$ & 97.13 & 97.18 & $-0.05$ & 1.11 \\
+7.0 & 93.15 & 93.17 & $-0.02$ & 93.69 & 93.74 & $-0.05$ & 0.53 \\
+8.0 & 87.35 & 87.38 & $-0.03$ & 87.40 & 87.44 & $-0.04$ & 0.05 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\noindent(20{,}000 antithetic paths, seed 7; full table in notebook 02; ``bond'' is the same pool with turnover-only
+prepayment, 100\% PSA.) MBS prices agree to within $\pm0.04$. The no-option bond is systematically $\approx0.06$
+lower than the paper at every rate level; since that bond has rate-independent cash flows, the offset comes from the
+discount factors, i.e.\ from the exact OU transition used here versus the Euler step of the notes (slightly different
+variance of $\sum r\Delta t$), not from Monte Carlo noise. Both effects are inside the 0.2 tolerance of
+\code{PricingTests\db Reproduces\_worked\_example}.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=11.5cm,height=6cm,xlabel={short rate $r_0$ (\%)},ylabel={price per 100},grid=major,
+  grid style={gray!20},legend pos=north east,legend style={font=\footnotesize},tick label style={font=\footnotesize}]
+\addplot[accent,thick,mark=*,mark size=1.3pt] coordinates {(2,112.39)(2.5,111.06)(3,109.77)(3.5,108.45)(4,107.03)(4.5,105.40)(5,103.49)(5.5,101.26)(6,98.75)(6.5,96.02)(7,93.15)(7.5,90.24)(8,87.35)};
+\addplot[orange!80!black,thick,dashed,mark=o,mark size=1.3pt] coordinates {(2,140.75)(2.5,134.45)(3,128.59)(3.5,123.13)(4,118.05)(4.5,113.29)(5,108.85)(5.5,104.69)(6,100.79)(6.5,97.13)(7,93.69)(7.5,90.45)(8,87.40)};
+\addplot[gray,thin] coordinates {(2,100)(8,100)};
+\legend{MBS,no-option bond (turnover only),par}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\subsection{Running tests}
+\begin{lstlisting}[language=bash,numbers=none]
+QMBS_REQUIRE_NATIVE=1 dotnet test Qmbs.slnx            # all .NET tests, native must load
+dotnet test Qmbs.slnx --filter FullyQualifiedName~TheoryTests
+ctest --test-dir native/build --output-on-failure      # native unit tests
+native/build/qmbs_kernel_bench 50000 8                 # native throughput, 8 threads
+\end{lstlisting}
+Native-dependent tests call \code{Fixtures\db NativeOrSkip()} (\src{tests/Qmbs.Tests/Fixtures.cs}{35}): they return
+early when the library is absent, unless \code{QMBS\_REQUIRE\_NATIVE=1}, in which case they fail.
+
+%=====================================================================================================
+\section{Notebooks}
+%=====================================================================================================
+\subsection{The helper module}
+\code{notebooks/qmbs\_nb.py} gives two routes into the pricer:
+\begin{itemize}
+\item \code{run(command, request, *args)} (\src{notebooks/qmbs_nb.py}{49}) writes a dict to a temporary JSON file,
+calls the Release CLI with \code{--json} and returns parsed output. \code{ensure\_built()} builds the CLI once.
+Combine with \code{load\_example} and \code{with\_changes} (line 71) for scenario sweeps.
+\item \code{NativeKernel} (line 113) binds \code{qmbs\_simulate} / \code{qmbs\_present\_values} through \code{ctypes}
+with numpy buffers. Parameters are keyword arguments; \code{alpha} and \code{mortgage\_intercept} accept scalars or
+arrays. \code{implied\_cpr} (line 173) recovers path CPRs from the cash flows.
+\item \code{data(subcommand, *args, db=None)} runs \code{qmbs data \ldots{} --json} against the loan database, e.g.\
+\code{pd.DataFrame(q.data("speeds", "--vintage", "2021"))} for an empirical S-curve (§\ref{sec:data}).
+\end{itemize}
+\begin{lstlisting}[language=Python,numbers=none]
+import qmbs_nb as q
+req = q.load_example("umbs30_hullwhite")
+res = q.run("price", q.with_changes(req, **{"simulation.paths": 16384}), "--cashflows")
+k = q.NativeKernel()
+sim = k.simulate(alpha=0.04, mortgage_intercept=0.057, paths=20000, seed=7)
+k.price(sim)              # identical to the CLI price of examples/toy_vasicek.json
+\end{lstlisting}
+
+\subsection{Contents}
+\begin{longtable}{>{\ttfamily\small}p{4.6cm}p{10.6cm}}
+\toprule
+\textrm{\textbf{Notebook}} & \textbf{Purpose} \\
+\midrule
+01\_cashflows\_prepayment & PSA and S-curve shapes; static cash flows vs speed; total principal and interest; yield/duration grid. \\
+02\_negative\_convexity & Reproduces \theory{12} against the paper's table; effective duration/convexity vs $r_0$; MC error vs paths with and without antithetics. \\
+03\_oas\_and\_risk & Calibration fit; OAS, Z, option cost; KRDs; OAS vs market price; vol sensitivity at constant OAS; constant-OAS price profile. \\
+04\_native\_kernel & ctypes parity with the CLI; path fans; throughput; S-curve parameter heatmap; burnout. \\
+05\_cmo\_structures & Sequential paydown; PAC WAL stability across PSA; where the negative convexity goes. \\
+\bottomrule
+\end{longtable}
+\code{scripts/notebooks.sh} launches JupyterLab; \code{scripts\slb notebooks\db sh --execute} re-runs all notebooks headless
+and stores outputs (also done in CI).
+
+%=====================================================================================================
+\section{Extending the system — recipes}
+%=====================================================================================================
+
+\subsection{Add a parameter to the prepayment model (e.g.\ a loan-size multiplier)}
+\begin{enumerate}
+\item Add the field to \code{PrepaymentSpec} and its \code{Validate} (\src{src/Qmbs.Kernels/Specs.cs}{29}).
+\item Use it in \code{ManagedKernel.Cpr} (\src{src/Qmbs.Kernels/ManagedKernel.cs}{86}).
+\item Mirror it in \code{qmbs\_prepay\_spec} (\code{kernel.h}), \code{cpr()} in \code{kernel.cpp}, \code{NativePrepaySpec}
+and the copy in \code{NativeKernel.Simulate}; bump \code{QMBS\_ABI\_VERSION} and \code{ExpectedAbiVersion}.
+\item Update \code{\_PrepaySpec} in \code{qmbs\_nb.py}.
+\item Expose it on \code{RefinanceModel} and in \code{PrepaymentDto}/\code{RequestMapper\db BuildPrepayment}.
+\item Run \code{scripts/build.sh}; the parity test proves both kernels agree.
+\end{enumerate}
+
+\subsection{Add a new rate model}
+Implement \code{IShortRateModel}. If the model is one-factor Gaussian, \code{BuildPathSpec} just returns new
+$\alpha_i$, intercepts and slope and \emph{no kernel change is needed}. Register a \code{type} string in
+\code{RequestMapper\db BuildRateModel}. For a two-factor model (G2++) extend \code{RatePathSpec} with a second state
+and correlation, and update both kernels and the ABI.
+
+\subsection{Add a tranche type (e.g.\ Z-accrual)}
+Add the enum value in \src{src/Qmbs.Instruments/Cmo.cs}{7}. In \code{Allocate}: for a Z tranche, do not pay its
+coupon in cash; instead add it to the Z balance and add the same amount to the principal cash available to earlier
+tranches (accretion-directed). Extend the conservation test; it must still hold exactly.
+
+\subsection{Add a new security type}
+Implement \code{ICashflowStructure}: given a collateral \code{PathSet}, return \code{TrancheCashflows} with a face for
+quoting. Everything downstream (OAS, Z, risk, profile, CLI) works unchanged. Add a \code{structure.type} in
+\code{RequestMapper\db BuildStructure}.
+
+\subsection{Use the library from another .NET service}
+Reference \code{Qmbs.Pricing} and call:
+\begin{lstlisting}[language={[Sharp]C},numbers=none]
+var curve  = CurveBootstrapper.Bootstrap(date, quotes);
+var cal    = HullWhiteCalibrator.CalibrateKappaSigma(curve, swaptions);
+var market = new MarketEnvironment(date, new HullWhiteModel(curve, cal.Kappa, cal.Sigma),
+                                   new MortgageRateModel(MortgageRateKind.TenorYield, 10, 0.018));
+var pool   = new MortgagePool("UMBS30-5.5", 10_000_000, 0.0625, 0.055, 352, 8, PaymentDelays.Umbs);
+var req    = new ValuationRequest(new PassThrough(pool), new RefinanceModel { BurnoutBeta = 15 }, market,
+                 new PricingSettings(new SimulationSpec(8192, Seed: 42)),
+                 new Dictionary<string, double> { [pool.Id] = 100.5 });
+var report = new ValuationService(new MonteCarloEngine(KernelFactory.Create())).Value(req);
+\end{lstlisting}
+All types are immutable records or stateless services and are safe to share across threads; \code{ValuationService}
+can be a singleton. Reuse the curve and calibration across securities priced off the same market.
+
+%=====================================================================================================
+\section{Troubleshooting}
+%=====================================================================================================
+\begin{longtable}{p{5.2cm}p{10cm}}
+\toprule
+\textbf{Symptom} & \textbf{Cause and fix} \\
+\midrule
+\code{kernel=managed} in output when native expected & Library not built or not found. Run \code{qmbs version}; it prints the loader's reason. Build with \code{scripts/build.sh} or set \code{QMBS\_NATIVE\_LIB}. \\
+``ABI ... does not match'' & Stale library in \code{artifacts/native}. Rebuild native and .NET together. \\
+CMake: compiler cannot compile a simple test program (macOS) & Xcode license not accepted; use \code{build.sh} or \code{DEVELOPER\_DIR=\slb Library\slb Developer\slb CommandLineTools}. \\
+NU1507 during restore & Multiple machine-wide NuGet sources with central package management; the repo's \code{nuget.config} must be present. \\
+``Root is not bracketed'' in OAS & Market price outside the attainable range (e.g.\ above the zero-spread price of a PO under extreme inputs) or a typo in the price. Check the model price at OAS 0. \\
+Noisy effective convexity & Too few paths or too small \code{shiftBp}. Increase paths (convexity error $\propto 1/(\sqrt N h^2)$) or use 50\,bp. \\
+Parity test fails after a kernel edit & The two kernels differ in expression order, or FMA contraction was re-enabled. Diff \code{simulate\_path} against \code{SimulatePath}. \\
+\code{data import}: ``balance \ldots{} is masked and its origination record is unknown'' & A Freddie servicing file was imported without its origination file. Import both (a folder or the agency zip does this in the right order), then re-run with \code{--force}. \\
+\code{data import} reports many rejected lines & The file layout differs from the one in \code{FreddieMacLoanLevel} / \code{FannieMaeLoanPerformance} (e.g.\ a pre-2020 Fannie Mae acquisition/performance pair). Compare the field positions with the agency's current data dictionary and adjust the \code{Layout} constants. \\
+\code{fetch-market}: FRED returned 403/429 & The public CSV endpoint is rate-limited or blocked from your network. Use a free API key (\code{--api-key} or \code{FRED\_API\_KEY}), or download the CSV in a browser and \code{qmbs data import} it. \\
+``Only $n$ Treasury tenors on or before \ldots'' & No market data around the valuation date; run \code{fetch-market} with an earlier \code{--from}. \\
+Calibration RMSE large & $\kappa$ not identifiable from the quotes (single expiry) or vols inconsistent with a one-factor model; use \code{mode: sigma} or fewer tenors. \\
+\bottomrule
+\end{longtable}
+
+%=====================================================================================================
+\section{Limitations and roadmap}
+%=====================================================================================================
+\begin{itemize}
+\item \textbf{Settlement and accrued interest.} Valuation date $=$ settlement; add accrued interest and clean/dirty
+conversion, and TBA settlement calendars, before quoting against the market.
+\item \textbf{Prepayment calibration.} Parameters are inputs. Historical speeds and incentives are available from
+\code{PrepaymentSpeeds} (§\ref{sec:data}); a least-squares fit of the S-curve to them is the natural next module.
+Loan-level or multi-cohort pools (several WAC/age buckets) would also capture burnout heterogeneity better.
+\item \textbf{Rate model.} One factor cannot decorrelate the short and long ends; a two-factor Gaussian model (G2++)
+fits into the same kernel pattern with a second state. Volatility smile is not modelled.
+\item \textbf{Mortgage-rate map.} Uses a zero yield proxy and a constant spread; a primary/secondary spread model
+would improve refinancing timing.
+\item \textbf{Structures.} Z-accrual, floater/inverse-floater, IO/PO of tranches and NAS tranches are not yet
+implemented (see recipes).
+\item \textbf{Variance reduction.} Antithetics only; Sobol sequences with Brownian bridge (compatible with the
+inverse-CDF design) and control variates (e.g.\ the no-option bond) are natural next steps.
+\item \textbf{Credit.} Agency only; defaults are treated as prepayments \theory{Remark 3.1}.
+\item \textbf{Data coverage.} Freddie Mac and Fannie Mae loan-level files and FRED series are collected. Ginnie Mae
+disclosure files, agency pool-level (PoolTalk) data and HMDA are not. There is no free source of swaption
+volatilities, so Hull--White parameters remain inputs when pricing from the database.
+\end{itemize}
+
+%=====================================================================================================
+\section{Maintaining this document}\label{sec:docs}
+%=====================================================================================================
+Source: \code{docs/latex/qmbs\_code\_guide.tex}; build with \code{scripts/docs.sh}, which runs
+\code{latexmk -lualatex} (output in \code{docs/latex/build}, ignored by git) and copies the result to
+\code{docs/qmbs\_code\_guide.pdf}. Code excerpts use the macro \code{\textbackslash excerpt} with five arguments
+(language, path, first line, last line, caption). A small Lua function in the preamble copies exactly those lines to a
+temporary file that \code{listings} then typesets with \code{firstnumber} set, so the printed line numbers are the real
+ones. The build stops with an error if a range runs past the end of a file. After refactoring, regenerate the PDF and
+check that every excerpt still starts and ends on the intended lines; references made with \code{\textbackslash src}
+(path, line) are plain text and should be updated alongside.
+
+%=====================================================================================================
+\appendix
+\section{Theory-to-code map}
+%=====================================================================================================
+\begin{longtable}{p{3.8cm}p{6.2cm}p{5.2cm}}
+\toprule
+\textbf{Theory notes} & \textbf{Implementation} & \textbf{Verified by} \\
+\midrule
+Def 1.2, Sec 1.3 discounting & \code{ManagedKernel\db PathPresentValue} (\code{ManagedKernel.cs}:106), \code{qmbs\_present\_values} & \code{KernelTests\db Present\_value\_…}, ctest \\
+Prop 1.6 option-free convexity & — & \code{TheoryTests\db Option\_free\_bond\_…} \\
+Thm 2.2 level payment & \code{ManagedKernel\db AnnuityFactor} (:82) & \code{Level\_payment\_amortizes\_…} \\
+Cor 2.3 remaining balance & recursion in \code{SimulatePath} (:52--66) & \code{Remaining\_balance\_closed\_form} \\
+Prop 2.4, Lemma 2.5 & payment recomputed on current balance (:55) & \code{Scheduled\_principal\_grows…}, \code{Annuity\_factor\_…} \\
+Sec 3.2--3.3 pool, net coupon, delay & \code{MortgagePool}, \code{PaymentDelays} & \code{Invalid\_inputs\_are\_rejected} \\
+Sec 3.2 representative loan from data & \code{CohortPoolBuilder\db Build} & \code{CohortPoolIs\-Balance\-Weighted…} \\
+Prop 4.3 SMM/CPR & \code{PrepaymentMath}, kernel line 60 & \code{Smm\_cpr\_conversion} \\
+Prop 4.3 observed SMM & \code{PrepaymentSpeeds\db Compute} & \code{SpeedsCountPayoffs…} \\
+Sec 4.3 PSA & \code{PsaModel}, \code{PrepaymentMath.PsaCpr} & \code{Psa\_ramp} \\
+Sec 4.4 S-curve, burnout, seasonality & \code{RefinanceModel}, \code{ManagedKernel.Cpr} (:86), \code{cpr()} & notebooks 01, 04 \\
+Sec 4.5 recursion & \code{SimulatePath} (:33), \code{simulate\_path} (kernel.cpp:44), \code{StaticCashflowProjector} & \code{KernelTests}, ctest \\
+Thm 4.4 survival factor & — & \code{Survival\_factor\_representation} \\
+Prop 4.6 principal fixed & — & \code{Total\_principal\_is\_fixed}, \code{Managed\_kernel\_conserves\_…}, ctest \\
+Def 4.7, Prop 4.8 WAL & \code{StaticCashflowProjector\db WeightedAverageLife}, \code{MonteCarloEngine\db WeightedAverageLife} & \code{Wal\_identity\_and\_monotonicity} \\
+Sec 5 negative convexity & \code{ValuationService\db AddRisk}, \code{Profile} & \code{Mbs\_is\_negatively\_convex…}, notebook 02 \\
+Thm 6.1, Eq 2 & \code{MonteCarloEngine} & \code{Reproduces\_worked\_example} \\
+Def 7.1, Prop 7.2 & \code{VasicekToyModel}, \code{HullWhiteModel}, \code{OuStdDev} & \code{Simulated\_state\_matches\_ou\_moments} \\
+Remark 7.3 HW curve fit & \code{HullWhiteModel\db BuildPathSpec} (:110) & \code{Hull\_white\_reprices\_the\_initial\_curve} \\
+Sec 7.3 mortgage rate & \code{MortgageRateModel}, intercepts (:131) & \code{Zero\_vol\_path\_reproduces\_forwards\_exactly} \\
+Sec 8.1 algorithm & \code{MonteCarloEngine\db Simulate\slb Price} & \code{PricingTests} \\
+Prop 8.1, 8.2 error, antithetics & \code{MonteCarloEngine\db Estimate} (:59) & \code{Antithetic\_sampling\_reduces\_…}, notebook 02 \\
+Sec 8.3, Prop 8.3 eff. risk & \code{ValuationService\db AddRisk} (:92) & \code{Key\_rate\_durations\_sum\_…} \\
+Def 9.2 Z-spread & zero-vol scenario (\code{Valuation.cs}:63) & \code{Option\_cost\_is\_positive} \\
+Def 9.3, Thm 9.6 OAS & \code{MonteCarloEngine\db SolveSpread} (:91) & \code{Oas\_round\_trip} \\
+Def 9.4 option cost & \code{SecurityValuation\db OptionCost} & \code{Option\_cost\_is\_positive} \\
+Sec 10, Prop 10.1 IO/PO & \code{StrippedMbs} & \code{Po\_gains\_and\_io\_loses…}, \code{Strips\_sum\_to\_pass\_through} \\
+Sec 11, Remark 11.1 CMOs & \code{CmoDeal} & \code{Cmo\_conserves\_cash\_flows}, \code{Pac\_schedule\_holds\_inside\_band} \\
+Sec 12 worked example & \code{examples\slb toy\_vasicek\db json} & \code{Reproduces\_worked\_example}, notebook 02 \\
+\bottomrule
+\end{longtable}
+
+\section{Glossary of code identifiers}
+\begin{longtable}{>{\ttfamily\small}p{4.2cm}p{11cm}}
+\toprule
+\textrm{\textbf{Identifier}} & \textbf{Meaning} \\
+\midrule
+Alpha[i] & Deterministic shift: $r_i=\alpha_i+x_i$. \\
+MortgageIntercept[i], MortgageSlope & Affine map $R_i=c_i+b\,x_i$ to the market mortgage rate. \\
+GrossRate / WAC & Rate paid by borrowers; drives amortization and refinancing incentive. \\
+NetCoupon & Pass-through rate paid to investors. \\
+RemainingTerm / WAM & Months left; number of simulated steps. \\
+Age / WALA & Months since origination; seasoning ramp uses Age $+i+1$. \\
+burn & Accumulated in-the-money exposure $\sum\max(\mathrm{WAC}-R,0)\Delta t$. \\
+Scenario & Simulated collateral paths plus allocated securities; re-priceable at any spread. \\
+TrancheCashflows.Face & Quoting face; 0 for the residual (priced in currency). \\
+PacTargetBalance[i] & Scheduled PAC group balance after period $i$. \\
+loan\_id & Agency-prefixed loan key in the database: \code{FRE:\ldots} or \code{FNM:\ldots}. \\
+period / yyyymm & Year-month stored as an integer (202406); see \code{YearMonth}. \\
+upb\_reported & 0 when the agency masked the balance and it was replaced by the scheduled balance. \\
+zero\_balance\_code & Why a loan left: 01 payoff (voluntary); 02, 03, 09, 15, 16, 96 \ldots{} involuntary or repurchase. \\
+\bottomrule
+\end{longtable}
+
+\end{document}

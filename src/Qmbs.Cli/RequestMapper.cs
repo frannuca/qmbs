@@ -1,0 +1,192 @@
+using Qmbs.Core;
+using Qmbs.Core.Time;
+using Qmbs.Data;
+using Qmbs.Data.Analytics;
+using Qmbs.Data.Storage;
+using Qmbs.Instruments;
+using Qmbs.Kernels;
+using Qmbs.MarketData;
+using Qmbs.Models;
+using Qmbs.Prepayment;
+using Qmbs.Pricing;
+
+namespace Qmbs.Cli;
+
+/// <summary>Turns the JSON request into domain objects, with validation and clear error messages.</summary>
+public static class RequestMapper
+{
+    public static IDiscountCurve BuildCurve(RequestDto dto)
+    {
+        var c = dto.Market.Curve;
+        var interp = c.Interpolation.Equals("linearZeroRate", StringComparison.OrdinalIgnoreCase)
+            ? CurveInterpolation.LinearZeroRate : CurveInterpolation.LogLinearDiscount;
+        if (c.FromDatabase is { } source)
+        {
+            if (!source.Equals("treasury", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"market.curve.fromDatabase '{source}' is not supported; use \"treasury\".");
+            using var db = OpenDatabase(dto);
+            return new DatabaseMarket(db).TreasuryCurve(dto.ValuationDate, interp);
+        }
+        if (c.FlatRate is double flat) return ZeroCurve.Flat(dto.ValuationDate, flat);
+        if (c.ZeroRates is { Count: > 0 } zr)
+        {
+            var ordered = zr.Select(z => (T: Tenor.ToYears(z.Tenor), z.Rate)).OrderBy(z => z.T).ToList();
+            return ZeroCurve.FromZeroRates(dto.ValuationDate, ordered.Select(z => z.T).ToList(), ordered.Select(z => z.Rate).ToList(), interp);
+        }
+        if (c.Quotes is { Count: > 0 } quotes)
+        {
+            var rq = quotes.Select(q => new RateQuote(
+                q.Type.Equals("deposit", StringComparison.OrdinalIgnoreCase) ? RateInstrumentKind.Deposit : RateInstrumentKind.Swap,
+                Tenor.ToYears(q.Tenor), q.Rate, q.FixedFrequency));
+            return CurveBootstrapper.Bootstrap(dto.ValuationDate, rq, interp);
+        }
+        throw new InvalidDataException("market.curve needs flatRate, zeroRates or quotes.");
+    }
+
+    public static (IShortRateModel Model, HullWhiteCalibration? Calibration) BuildRateModel(RequestDto dto, IDiscountCurve curve)
+    {
+        var m = dto.Market.RateModel;
+        switch (m.Type.ToLowerInvariant())
+        {
+            case "vasicektoy":
+                return (new VasicekToyModel(curve, m.Kappa, m.Sigma), null);
+            case "hullwhite":
+                if (m.Calibrate is { Swaptions.Count: > 0 } cal)
+                {
+                    var quotes = cal.Swaptions.Select(s => new SwaptionQuote(Tenor.ToYears(s.Expiry), Tenor.ToYears(s.Tenor), s.NormalVolBp * 1e-4)).ToList();
+                    var result = cal.Mode.Equals("kappaSigma", StringComparison.OrdinalIgnoreCase)
+                        ? HullWhiteCalibrator.CalibrateKappaSigma(curve, quotes, m.Kappa, m.Sigma)
+                        : HullWhiteCalibrator.CalibrateSigma(curve, m.Kappa, quotes);
+                    return (new HullWhiteModel(curve, result.Kappa, result.Sigma), result);
+                }
+                return (new HullWhiteModel(curve, m.Kappa, m.Sigma), null);
+            default:
+                throw new InvalidDataException($"Unknown rateModel.type '{m.Type}'. Use hullWhite or vasicekToy.");
+        }
+    }
+
+    public static MortgageRateModel BuildMortgageRate(RequestDto dto, IDiscountCurve curve)
+    {
+        var m = dto.Market.MortgageRate;
+        var kind = m.Kind.Equals("shortRateProxy", StringComparison.OrdinalIgnoreCase) ? MortgageRateKind.ShortRateProxy : MortgageRateKind.TenorYield;
+        double spread = m.Spread;
+        if (m.SpreadFromDatabase is { } series)
+        {
+            if (kind != MortgageRateKind.TenorYield) throw new InvalidDataException("spreadFromDatabase requires kind tenorYield.");
+            using var db = OpenDatabase(dto);
+            spread = new DatabaseMarket(db).MortgageSpread(curve, dto.ValuationDate, m.TenorYears, series);
+        }
+        return new MortgageRateModel(kind, m.TenorYears, spread);
+    }
+
+    public static MortgagePool BuildPool(RequestDto dto) =>
+        dto.Collateral.FromDatabase is not null ? BuildCohortPool(dto).Pool : BuildExplicitPool(dto);
+
+    /// <summary>Aggregates collateral.fromDatabase into a pool (see <see cref="CohortPoolBuilder"/>).</summary>
+    public static CohortPool BuildCohortPool(RequestDto dto)
+    {
+        var c = dto.Collateral.FromDatabase ?? throw new InvalidDataException("collateral.fromDatabase is not set.");
+        var filter = new CohortFilter
+        {
+            Agency = c.Agency, VintageFrom = c.VintageFrom ?? c.Vintage, VintageTo = c.VintageTo ?? c.Vintage,
+            RateMin = c.RateMin, RateMax = c.RateMax, Term = c.Term, States = c.States, Purpose = c.Purpose,
+            MinCreditScore = c.MinCreditScore,
+        };
+        var options = new PoolOptions(
+            AsOf: c.AsOf is null ? null : YearMonth.Parse(c.AsOf), NotAfter: YearMonth.Of(dto.ValuationDate),
+            NetCoupon: c.NetCoupon, FeeStrip: c.FeeStrip, MaxDelinquencyMonths: c.MaxDelinquencyMonths,
+            PaymentDelayDays: c.PaymentDelayDays, Id: dto.Collateral.Id == new CollateralDto().Id ? null : dto.Collateral.Id);
+        using var db = OpenDatabase(dto);
+        return CohortPoolBuilder.Build(db, filter, options);
+    }
+
+    public static LoanDatabase OpenDatabase(RequestDto dto)
+    {
+        string path = dto.Database ?? Environment.GetEnvironmentVariable("QMBS_DB")
+            ?? throw new InvalidDataException("The request uses fromDatabase but sets no \"database\" path (or QMBS_DB).");
+        return LoanDatabase.Open(Path.IsPathRooted(path) ? path : Path.Combine(dto.BaseDirectory, path), readOnly: true);
+    }
+
+    private static MortgagePool BuildExplicitPool(RequestDto dto)
+    {
+        var c = dto.Collateral;
+        var pool = new MortgagePool(c.Id, c.Balance, c.Wac, c.NetCoupon, c.Wam, c.Wala, c.PaymentDelayDays);
+        pool.Validate();
+        return pool;
+    }
+
+    public static ICashflowStructure BuildStructure(RequestDto dto, MortgagePool pool)
+    {
+        var s = dto.Structure;
+        switch (s.Type.ToLowerInvariant())
+        {
+            case "passthrough":
+                return new PassThrough(pool);
+            case "strips":
+                return new StrippedMbs(pool);
+            case "cmo":
+                var band = s.PacBand is null ? null : new PacBand(s.PacBand.LowPsa, s.PacBand.HighPsa);
+                string name = s.Name ?? $"{pool.Id} CMO";
+                if (s.AutoPacSupport is { } auto)
+                {
+                    if (band is null) throw new InvalidDataException("autoPacSupport requires pacBand.");
+                    return CmoDeal.StructurePacSupport(name, pool, band, auto.PacCoupon, auto.SupportCoupon);
+                }
+                if (s.Tranches is not { Count: > 0 }) throw new InvalidDataException("A cmo structure needs tranches or autoPacSupport.");
+                var tranches = s.Tranches.Select(t => new TrancheDefinition(t.Name, t.Balance, t.Coupon,
+                    Enum.Parse<TrancheType>(t.Type, ignoreCase: true))).ToList();
+                return new CmoDeal(name, pool, tranches, band);
+            default:
+                throw new InvalidDataException($"Unknown structure.type '{s.Type}'. Use passThrough, strips or cmo.");
+        }
+    }
+
+    public static IPrepaymentModel BuildPrepayment(RequestDto dto)
+    {
+        var p = dto.Prepayment;
+        switch (p.Type.ToLowerInvariant())
+        {
+            case "psa":
+                return new PsaModel(p.Speed ?? 100);
+            case "cpr":
+                return new ConstantCprModel(p.Cpr ?? throw new InvalidDataException("prepayment.cpr is required for type cpr."));
+            case "refinance":
+                var d = new RefinanceModel();
+                return d with
+                {
+                    TurnoverCpr = p.TurnoverCpr ?? d.TurnoverCpr,
+                    RefiMaxCpr = p.RefiMaxCpr ?? d.RefiMaxCpr,
+                    RefiMidpoint = p.RefiMidpoint ?? d.RefiMidpoint,
+                    RefiSlope = p.RefiSlope ?? d.RefiSlope,
+                    RampMonths = p.RampMonths ?? d.RampMonths,
+                    BurnoutBeta = p.BurnoutBeta ?? d.BurnoutBeta,
+                    Seasonality = p.SeasonalityValues
+                        ?? (string.Equals(p.Seasonality, "typical", StringComparison.OrdinalIgnoreCase) ? RefinanceModel.TypicalSeasonality : d.Seasonality),
+                };
+            default:
+                throw new InvalidDataException($"Unknown prepayment.type '{p.Type}'. Use refinance, psa or cpr.");
+        }
+    }
+
+    public static PricingSettings BuildSettings(RequestDto dto, int? pathsOverride = null)
+    {
+        var s = dto.Simulation;
+        var discounting = s.Discounting.Equals("simple", StringComparison.OrdinalIgnoreCase) ? DiscountConvention.Simple : DiscountConvention.Continuous;
+        var settings = new PricingSettings(
+            new SimulationSpec(pathsOverride ?? s.Paths, s.Seed, s.Antithetic, s.Threads),
+            discounting, dto.Risk.ShiftBp, dto.Risk.Compute, dto.Risk.KeyRateTenors);
+        settings.Validate();
+        return settings;
+    }
+
+    public static (ValuationRequest Request, HullWhiteCalibration? Calibration) Build(RequestDto dto, int? pathsOverride = null)
+    {
+        var curve = BuildCurve(dto);
+        var (model, calibration) = BuildRateModel(dto, curve);
+        var market = new MarketEnvironment(dto.ValuationDate, model, BuildMortgageRate(dto, curve));
+        var pool = BuildPool(dto);
+        var request = new ValuationRequest(BuildStructure(dto, pool), BuildPrepayment(dto), market,
+            BuildSettings(dto, pathsOverride), dto.MarketPrices, dto.Oas);
+        return (request, calibration);
+    }
+}

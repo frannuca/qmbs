@@ -1,0 +1,18 @@
+bin/
+obj/
+artifacts/
+native/build/
+.venv/
+.ipynb_checkpoints/
+*.user
+.vs/
+.idea/
+.DS_Store
+__pycache__/
+docs/latex/build/
+
+# Local loan database and agency downloads (licensed data: do not commit)
+data/
+*.db
+*.db-wal
+*.db-shm

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Qmbs.Cli</RootNamespace>
+    <AssemblyName>qmbs</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Qmbs.Pricing/Qmbs.Pricing.csproj" />
+    <ProjectReference Include="../Qmbs.Data/Qmbs.Data.csproj" />
+  </ItemGroup>
+</Project>

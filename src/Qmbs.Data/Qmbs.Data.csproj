@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Qmbs.Data</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Qmbs.Core/Qmbs.Core.csproj" />
+    <ProjectReference Include="../Qmbs.MarketData/Qmbs.MarketData.csproj" />
+    <ProjectReference Include="../Qmbs.Instruments/Qmbs.Instruments.csproj" />
+  </ItemGroup>
+</Project>

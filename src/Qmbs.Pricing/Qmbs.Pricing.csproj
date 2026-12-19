@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Qmbs.Pricing</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Qmbs.Core/Qmbs.Core.csproj" />
+    <ProjectReference Include="../Qmbs.Solvers/Qmbs.Solvers.csproj" />
+    <ProjectReference Include="../Qmbs.MarketData/Qmbs.MarketData.csproj" />
+    <ProjectReference Include="../Qmbs.Models/Qmbs.Models.csproj" />
+    <ProjectReference Include="../Qmbs.Prepayment/Qmbs.Prepayment.csproj" />
+    <ProjectReference Include="../Qmbs.Kernels/Qmbs.Kernels.csproj" />
+    <ProjectReference Include="../Qmbs.Instruments/Qmbs.Instruments.csproj" />
+  </ItemGroup>
+</Project>

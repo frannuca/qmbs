@@ -1,0 +1,24 @@
+// Sequential-pay CMO (Section 11) on a 6% pool. Residual "R" receives excess interest. ILLUSTRATIVE data.
+{
+  "valuationDate": "2026-12-18",
+  "market": {
+    "curve": { "zeroRates": [ { "tenor": "1M", "rate": 0.038 }, { "tenor": "2Y", "rate": 0.035 }, { "tenor": "5Y", "rate": 0.0355 },
+                              { "tenor": "10Y", "rate": 0.0375 }, { "tenor": "30Y", "rate": 0.039 } ] },
+    "rateModel": { "type": "hullWhite", "kappa": 0.03, "sigma": 0.0095 },
+    "mortgageRate": { "kind": "tenorYield", "tenorYears": 10, "spread": 0.018 }
+  },
+  "collateral": { "id": "FN-6.0", "balance": 100000000, "wac": 0.0675, "netCoupon": 0.06, "wam": 356, "wala": 4, "paymentDelayDays": 24 },
+  "structure": {
+    "type": "cmo",
+    "name": "SEQ-2026-1",
+    "tranches": [
+      { "name": "A", "balance": 40000000, "coupon": 0.050 },
+      { "name": "B", "balance": 30000000, "coupon": 0.055 },
+      { "name": "C", "balance": 20000000, "coupon": 0.060 },
+      { "name": "D", "balance": 10000000, "coupon": 0.060 }
+    ]
+  },
+  "prepayment": { "type": "refinance", "burnoutBeta": 10 },
+  "simulation": { "paths": 4096, "seed": 3 },
+  "risk": { "compute": true, "shiftBp": 25 }
+}

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Qmbs.Kernels</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Qmbs.Core/Qmbs.Core.csproj" />
+  </ItemGroup>
+  <!-- Ship the native kernel next to the managed assemblies when it has been built (scripts/build.sh). -->
+  <ItemGroup>
+    <None Include="$(QmbsNativeDir)*qmbs_kernel.*" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+</Project>

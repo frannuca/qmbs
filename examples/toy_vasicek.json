@@ -1,0 +1,16 @@
+// Worked example of Section 12 of the theory notes: Vasicek toy model (theta = r0), mortgage rate = r + 1.7%,
+// 6% turnover + 35% refinancing S-curve centred on a 0.75% incentive, simple discounting, no payment delay.
+// Profile over r0 = 2%..8% with:  qmbs profile examples/toy_vasicek.json --shifts -200:400:50
+{
+  "valuationDate": "2026-12-18",
+  "market": {
+    "curve": { "flatRate": 0.04 },
+    "rateModel": { "type": "vasicekToy", "kappa": 0.15, "sigma": 0.012 },
+    "mortgageRate": { "kind": "shortRateProxy", "spread": 0.017 }
+  },
+  "collateral": { "id": "TOY", "balance": 100, "wac": 0.065, "netCoupon": 0.06, "wam": 360, "wala": 0, "paymentDelayDays": 0 },
+  "structure": { "type": "passThrough" },
+  "prepayment": { "type": "refinance", "turnoverCpr": 0.06, "refiMaxCpr": 0.35, "refiMidpoint": 0.0075, "refiSlope": 200, "rampMonths": 30 },
+  "simulation": { "paths": 20000, "seed": 7, "antithetic": true, "discounting": "simple" },
+  "risk": { "compute": true, "shiftBp": 25 }
+}

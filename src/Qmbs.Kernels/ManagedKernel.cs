@@ -1,0 +1,121 @@
+using System.Runtime.CompilerServices;
+using Qmbs.Core;
+using Qmbs.Core.Numerics;
+using Qmbs.Core.Random;
+
+namespace Qmbs.Kernels;
+
+/// <summary>
+/// Reference C# implementation of <see cref="IMbsKernel"/>. The native kernel (native/src/kernel.cpp) mirrors
+/// this code line by line; keep them in sync.
+/// </summary>
+public sealed class ManagedKernel : IMbsKernel
+{
+    public static ManagedKernel Instance { get; } = new();
+
+    public string Name => "managed";
+
+    public PathSet Simulate(PoolSpec pool, RatePathSpec rates, PrepaymentSpec prepayment, SimulationSpec simulation)
+    {
+        pool.Validate();
+        rates.Validate();
+        prepayment.Validate();
+        simulation.Validate();
+        if (rates.Steps < pool.RemainingTerm) throw new ArgumentException("Rate grid is shorter than the pool's remaining term.");
+
+        int steps = pool.RemainingTerm;
+        var set = new PathSet(simulation.Paths, steps, rates.Dt, rates.Discounting);
+        var options = new ParallelOptions { MaxDegreeOfParallelism = simulation.EffectiveThreads };
+        Parallel.For(0, simulation.Paths, options, p => SimulatePath(p, steps, pool, rates, prepayment, simulation, set));
+        return set;
+    }
+
+    private static void SimulatePath(int path, int steps, in PoolSpec pool, RatePathSpec rates, PrepaymentSpec pp, SimulationSpec sim, PathSet set)
+    {
+        ulong stream = sim.Antithetic ? (ulong)(path / 2) : (ulong)path;
+        double sign = sim.Antithetic && (path & 1) == 1 ? -1.0 : 1.0;
+        var rng = new Xoshiro256StarStar(sim.Seed, stream);
+
+        double phi = Math.Exp(-rates.Kappa * rates.Dt);
+        double stdev = OuStdDev(rates.Kappa, rates.Sigma, rates.Dt);
+        double grossMonthly = pool.GrossRate / 12.0, netMonthly = pool.NetCoupon / 12.0;
+
+        int offset = path * steps;
+        double x = 0, balance = pool.Balance, burn = 0;
+        for (int i = 0; i < steps; i++)
+        {
+            double r = rates.Alpha[i] + x;
+            double mortgageRate = rates.MortgageIntercept[i] + rates.MortgageSlope * x;
+            set.ShortRate[offset + i] = r;
+
+            double interest = 0, scheduled = 0, prepaid = 0;
+            if (balance > 0)
+            {
+                int remaining = pool.RemainingTerm - i;
+                double payment = balance * AnnuityFactor(grossMonthly, remaining);
+                scheduled = Math.Min(payment - balance * grossMonthly, balance);
+
+                double incentive = pool.GrossRate - mortgageRate;
+                double cpr = Cpr(pp, pool.Age + i + 1, (pp.StartCalendarMonth + i) % 12, incentive, burn);
+                double smm = 1.0 - Math.Pow(1.0 - cpr, 1.0 / 12.0);
+                prepaid = smm * (balance - scheduled);
+                interest = balance * netMonthly;
+                balance -= scheduled + prepaid;
+                if (balance < 1e-12 * pool.Balance) balance = 0;
+                burn += Math.Max(incentive, 0.0) * rates.Dt;
+            }
+            set.Interest[offset + i] = interest;
+            set.ScheduledPrincipal[offset + i] = scheduled;
+            set.Prepayment[offset + i] = prepaid;
+
+            double z = sign * NormalDistribution.InverseCdf(rng.NextOpenUniform());
+            x = phi * x + stdev * z;
+        }
+    }
+
+    /// <summary>Exact one-step standard deviation of the OU state (σ√Δt as κ → 0).</summary>
+    public static double OuStdDev(double kappa, double sigma, double dt)
+        => kappa > 1e-10 ? sigma * Math.Sqrt((1.0 - Math.Exp(-2.0 * kappa * dt)) / (2.0 * kappa)) : sigma * Math.Sqrt(dt);
+
+    /// <summary>a_m = r / (1 − (1+r)^−m), the level payment per unit balance (Lemma 2.5).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double AnnuityFactor(double monthlyRate, int remainingMonths)
+        => monthlyRate > 0 ? monthlyRate / (1.0 - Math.Pow(1.0 + monthlyRate, -remainingMonths)) : 1.0 / remainingMonths;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double Cpr(PrepaymentSpec pp, int ageMonths, int calendarMonth, double incentive, double burn)
+    {
+        double ramp = pp.RampMonths > 0 ? Math.Min(ageMonths / pp.RampMonths, 1.0) : 1.0;
+        double refi = 0;
+        if (pp.RefiMaxCpr > 0)
+            refi = pp.RefiMaxCpr / (1.0 + Math.Exp(-pp.RefiSlope * (incentive - pp.RefiMidpoint))) * Math.Exp(-pp.BurnoutBeta * burn);
+        double cpr = ramp * (pp.TurnoverCpr * pp.Seasonality[calendarMonth] + refi);
+        return Math.Clamp(cpr, 0.0, 0.9999);
+    }
+
+    public void PresentValues(PathSet paths, ReadOnlySpan<double> cashflows, double spread, double paymentDelayYears, Span<double> pvOut)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        int n = paths.Paths, steps = paths.Steps;
+        if (cashflows.Length != n * steps) throw new ArgumentException("Cash-flow matrix does not match the path set.");
+        if (pvOut.Length != n) throw new ArgumentException("Output length must equal the number of paths.");
+        for (int p = 0; p < n; p++)
+            pvOut[p] = PathPresentValue(paths.ShortRate.AsSpan(p * steps, steps), cashflows.Slice(p * steps, steps), paths.Dt, paths.Discounting, spread, paymentDelayYears);
+    }
+
+    public static double PathPresentValue(ReadOnlySpan<double> shortRate, ReadOnlySpan<double> cashflows, double dt, DiscountConvention discounting, double spread, double delayYears)
+    {
+        double df = 1.0, pv = 0.0;
+        for (int i = 0; i < shortRate.Length; i++)
+        {
+            double r = shortRate[i] + spread;
+            df *= discounting == DiscountConvention.Continuous ? Math.Exp(-r * dt) : 1.0 / (1.0 + r * dt);
+            if (cashflows[i] == 0) continue;
+            double delay = delayYears > 0
+                ? (discounting == DiscountConvention.Continuous ? Math.Exp(-r * delayYears) : 1.0 / (1.0 + r * delayYears))
+                : 1.0;
+            pv += cashflows[i] * df * delay;
+        }
+        return pv;
+    }
+}

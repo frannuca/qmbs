@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Qmbs.Models</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Qmbs.Core/Qmbs.Core.csproj" />
+    <ProjectReference Include="../Qmbs.Solvers/Qmbs.Solvers.csproj" />
+    <ProjectReference Include="../Qmbs.MarketData/Qmbs.MarketData.csproj" />
+    <ProjectReference Include="../Qmbs.Kernels/Qmbs.Kernels.csproj" />
+  </ItemGroup>
+</Project>
