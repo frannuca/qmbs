@@ -32,9 +32,17 @@ NATIVE_DIR = ROOT / "artifacts" / "native"
 
 # --------------------------------------------------------------------------------------------- CLI
 
+def _sources_newer_than(target: Path) -> bool:
+    """True when any C# source or project file under src/ changed after ``target`` was built."""
+    built = target.stat().st_mtime
+    return any(p.stat().st_mtime > built
+               for pattern in ("*.cs", "*.csproj") for p in (ROOT / "src").rglob(pattern)
+               if "/bin/" not in p.as_posix() and "/obj/" not in p.as_posix())
+
+
 def ensure_built(force: bool = False) -> Path:
-    """Builds the CLI in Release once (or when forced) and returns the path to qmbs.dll."""
-    if force or not CLI_DLL.exists():
+    """Builds the CLI in Release when missing, out of date with src/, or forced; returns the path to qmbs.dll."""
+    if force or not CLI_DLL.exists() or _sources_newer_than(CLI_DLL):
         subprocess.run(["dotnet", "build", str(CLI_PROJECT), "-c", "Release", "-nologo", "-v", "q"],
                        check=True, cwd=ROOT)
     return CLI_DLL

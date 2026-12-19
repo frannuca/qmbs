@@ -87,6 +87,22 @@ are hundreds of millions of rows; import only the vintages you need.
 
 ## Notebooks
 
+1. **Build once.** Run `scripts/build.sh`.
+2. **Launch.** Run `scripts/notebooks.sh`. It creates `.venv/`, installs the requirements, builds the CLI and opens
+   JupyterLab. In VS Code, pick `.venv/bin/python` as the kernel instead.
+3. **Import the helper** in the first cell: `import qmbs_nb as q`. It gives you three routes:
+   - `q.run("price", req)`: the full pricer through the CLI.
+   - `q.data("speeds", ...)`: queries against the loan database.
+   - `q.NativeKernel()`: the C++ kernel directly, on numpy arrays.
+4. **After code changes.**
+   - C# edits are picked up automatically: `q.run` rebuilds the CLI when sources change.
+   - C++ edits need a rebuild (`scripts/build.sh`), and then a Jupyter kernel restart before using
+     `q.NativeKernel`.
+
+Section 2 of the [code guide](docs/qmbs_code_guide.pdf) walks through compiling, using the notebooks and how the
+pieces connect, including a file-by-file trace of one valuation.
+
+
 | Notebook | Content |
 |---|---|
 | `01_cashflows_prepayment` | PSA, S-curve, static cash flows vs speed, WAL/interest checks, yield & duration |

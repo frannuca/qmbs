@@ -213,6 +213,217 @@ The orchestration lives in \code{ValuationService\db Value} (\src{src/Qmbs.Prici
 simulation (steps 3--5) is \code{MonteCarloEngine\db Simulate} (\src{src/Qmbs.Pricing/MonteCarloEngine.cs}{29}).
 
 %=====================================================================================================
+\section{Getting started: compile, explore, and how it all connects}\label{sec:start}
+%=====================================================================================================
+This section is the hands-on companion to the rest of the guide. It shows how the pieces fit together at build time
+and at run time, takes you through compiling everything by hand, explains how to work with the notebooks, and
+traces one valuation call through every file it touches. The sections after it explain each module in depth.
+
+\subsection{Build time: what produces what}
+\begin{center}
+\begin{tikzpicture}[
+  src/.style={draw=gray!60,fill=gray!5,rounded corners=2pt,text width=32mm,align=center,font=\footnotesize,minimum height=10mm},
+  res/.style={draw=accent!70,fill=accent!6,rounded corners=2pt,text width=44mm,align=center,font=\footnotesize,minimum height=10mm},
+  arr/.style={-{Stealth[length=2.2mm]},draw=gray!70,thick},
+  lab/.style={font=\scriptsize\ttfamily,fill=white,inner sep=1pt}]
+\node[src] (cpp) {\code{native/}\\C++20 kernel};
+\node[res,text width=30mm,right=18mm of cpp] (nb) {\code{native/build/}\\library + \code{kernel\_tests}};
+\node[res,right=10mm of nb] (art) {\code{artifacts/native/}\\\code{libqmbs\_kernel.\{dylib,so,dll\}}};
+\node[src,below=12mm of cpp] (cs) {\code{src/*}, \code{tests/*}\\C\# projects\\(\code{Qmbs.slnx})};
+\node[res,below=12mm of art] (bin) {\code{src/*/bin/Release/net10.0/}\\\code{qmbs.dll}, \code{Qmbs.*.dll}\\+ copy of the native library};
+\node[src,below=10mm of cs] (tex) {\code{docs/latex/*.tex}\\+ live source lines};
+\node[res,below=8mm of bin] (pdf) {\code{docs/qmbs\_code\_guide.pdf}};
+\draw[arr] (cpp) -- node[lab,above]{cmake --build} (nb);
+\draw[arr] (nb) -- node[lab,above]{install} (art);
+\draw[arr] (cs) -- node[lab,above]{dotnet build Qmbs.slnx} (cs-|bin.west);
+\draw[arr,dashed] (art) -- node[lab,right]{MSBuild glob copy} (bin);
+\draw[arr] (tex) -- node[lab,above]{scripts/docs.sh (LuaLaTeX)} (tex-|pdf.west);
+\end{tikzpicture}
+\end{center}
+The two halves are built by different tools and meet in exactly one place. CMake \emph{installs} the shared library
+into \code{artifacts/native/}, and \code{Qmbs.Kernels.csproj} copies whatever it finds there next to the .NET
+assemblies. \code{scripts/build.sh} does all of it in the right order. Generated folders (\code{native/build},
+\code{artifacts}, \code{bin}, \code{obj}, \code{docs/latex/build}) are git-ignored and safe to delete.
+
+\subsection{Run time: the entry points and where they lead}
+\begin{center}
+\begin{tikzpicture}[
+  ent/.style={draw=orange!70!black,fill=orange!8,rounded corners=2pt,text width=25mm,align=center,font=\footnotesize,minimum height=11mm},
+  box/.style={draw=accent!70,fill=accent!6,rounded corners=2pt,align=center,font=\small,minimum height=9mm},
+  dat/.style={draw=green!50!black,fill=green!6,rounded corners=2pt,align=center,font=\small,minimum height=9mm,text width=28mm},
+  arr/.style={-{Stealth[length=2.2mm]},draw=gray!70,thick},
+  lab/.style={font=\scriptsize,fill=white,inner sep=1pt}]
+\node[ent] (term) {Terminal\\\code{qmbs price req.json}};
+\node[ent,right=4mm of term] (nbrun) {Notebook\\\code{q.run}, \code{q.data}};
+\node[ent,right=4mm of nbrun] (host) {Your .NET service\\(references \code{Qmbs.Pricing})};
+\node[ent,right=4mm of host] (nbk) {Notebook\\\code{q.NativeKernel}};
+\node[box,text width=66mm,below=10mm of $(term)!0.5!(nbrun)$] (cli) {\code{Qmbs.Cli}: \code{Program} $\to$ \code{RequestDto.Load} $\to$ \code{RequestMapper.Build}};
+\node[dat,below left=6mm and 6mm of cli.south west,anchor=north east,font=\footnotesize] (db) {\code{Qmbs.Data}\\SQLite \code{qmbs.db}\\(filled by \code{qmbs data import})};
+\node[box,text width=96mm,below=8mm of cli.south west,anchor=north west] (val) {\code{Qmbs.Pricing}: \code{ValuationService.Value} $\to$ \code{MonteCarloEngine} (simulate, discount, OAS, risk)};
+\node[box,text width=96mm,below=6mm of val] (mod) {\code{Qmbs.Models} / \code{Prepayment} / \code{Instruments}: compile to specs; allocate cash flows};
+\node[box,text width=96mm,below=6mm of mod] (ker) {\code{Qmbs.Kernels}: \code{KernelFactory} $\to$ \code{NativeKernel} (P/Invoke) \emph{or} \code{ManagedKernel}};
+\node[box,draw=orange!70!black,fill=orange!8,text width=60mm,below=8mm of ker.south east,anchor=north east] (lib) {\code{libqmbs\_kernel} (C ABI, \code{kernel.h})};
+\draw[arr] (term) -- (term|-cli.north);
+\draw[arr] (nbrun) -- node[lab,right]{subprocess \code{--json}} (nbrun|-cli.north);
+\draw[arr] (cli) -- (cli|-val.north);
+\draw[arr] (host) -- (host|-val.north);
+\draw[arr] (val) -- (mod); \draw[arr] (mod) -- (ker);
+\draw[arr] (ker.south-|lib.north) ++(-18mm,0) -- ++(0,-8mm) node[lab,midway,left]{P/Invoke};
+\draw[arr] (nbk) |- node[lab,pos=0.25,right]{ctypes} (lib.east);
+\draw[arr,draw=green!50!black] (cli.west) -| node[lab,pos=0.25,above]{\code{fromDatabase}} (db.north);
+\end{tikzpicture}
+\end{center}
+\begin{itemize}
+\item \textbf{The CLI and the notebooks' \code{q.run}/\code{q.data} take the same path.} The notebook helper writes the
+request to a temporary JSON file and runs \code{dotnet qmbs.dll \ldots{} --json} in a new process, so notebooks
+exercise exactly the production code.
+\item \textbf{A .NET service skips the CLI} and builds a \code{ValuationRequest} itself (§\ref{sec:schema} shows the
+fields; recipe in the extensions section).
+\item \textbf{\code{q.NativeKernel} bypasses .NET altogether} and calls the C ABI with numpy buffers. This is for
+fast, low-level experiments on paths. It does not do curve fitting, OAS or structures; you pass the already-fitted
+\code{alpha} and mortgage intercepts yourself.
+\item \textbf{The database is optional.} Only requests that use \code{fromDatabase} touch it (§\ref{sec:data}).
+\end{itemize}
+
+\subsection{Compiling step by step}
+\code{scripts/build.sh} is the normal way. These are the same steps by hand, which helps when one of them fails
+or when you only need part of the build:
+\begin{lstlisting}[language=bash,numbers=none]
+# 0. toolchain check
+dotnet --version            # 10.0.x   (global.json pins the 10.0.100 band)
+cmake --version             # >= 3.20
+c++ --version               # clang/gcc with C++20
+
+# 1. native kernel: configure, build, unit-test, install into artifacts/native
+cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
+cmake --build native/build --parallel
+ctest --test-dir native/build --output-on-failure
+cmake --install native/build                 # -> artifacts/native/libqmbs_kernel.*
+
+# 2. .NET: restore + build every project (copies the native library into each bin/)
+dotnet build Qmbs.slnx -c Release
+
+# 3. tests (QMBS_REQUIRE_NATIVE=1 turns "native missing" into a failure)
+QMBS_REQUIRE_NATIVE=1 dotnet test Qmbs.slnx -c Release --no-build
+
+# 4. smoke test: both kernels present and identical
+Q="dotnet src/Qmbs.Cli/bin/Release/net10.0/qmbs.dll"
+$Q version                                   # "native kernel: ..." (not "unavailable")
+$Q bench examples/toy_vasicek.json --paths 4000   # parity: max |dRate| = 0
+\end{lstlisting}
+The C\# build succeeds without step 1: the pricer then runs on the managed kernel, and \code{qmbs version} says
+why the native one is unavailable. After a change, rebuild only what depends on it:
+\begin{longtable}{p{4.4cm}p{10.8cm}}
+\toprule
+\textbf{You changed} & \textbf{Do this} \\
+\midrule
+C\# under \code{src/} & \code{dotnet build Qmbs.slnx -c Release}. Notebooks do it automatically: \code{q.run}
+rebuilds the CLI when any \code{.cs}/\code{.csproj} file is newer than \code{qmbs.dll}. \\
+C++ under \code{native/src} & \code{cmake --build native/build \&\& cmake --install native/build}, then
+\code{dotnet build} to copy the new library into \code{bin/}. In Jupyter, restart the kernel before using
+\code{q.NativeKernel}: \code{ctypes} cannot unload a library. \code{q.run} picks the new library up on its next
+call, because every call is a new process. \\
+\code{native\slb include\slb qmbs\slb kernel\db h} (structs or signatures) & Update \code{NativeMethods.cs} and the
+\code{ctypes} structures in \code{qmbs\_nb.py} to match and bump \code{QMBS\_ABI\_VERSION} on both sides
+(§\ref{sec:kernels}). A stale library is then reported as ``unavailable'' instead of corrupting memory. \\
+\code{tests/} & \code{dotnet test Qmbs.slnx -c Release} (builds first). \\
+\code{docs/latex/*.tex} or code quoted in excerpts & \code{scripts/docs.sh}. \\
+\code{notebooks\slb requirements\db txt} & \code{scripts/notebooks.sh} (it re-runs \code{pip install}). \\
+\bottomrule
+\end{longtable}
+\textbf{IDEs.} Open \code{Qmbs.slnx} in Rider, Visual Studio 2022 ($\ge$\,17.13) or VS Code with C\# Dev Kit; all
+three read the \code{slnx} format. Open \code{native/} as a CMake project (CLion, or VS Code with CMake Tools) for
+the C++ side. To step from C\# into C++, build the native kernel with \code{-DCMAKE\_BUILD\_TYPE=Debug}, install it,
+and attach a native debugger (lldb/gdb) to the \code{dotnet} process.
+
+\subsection{Working with the notebooks}
+\begin{enumerate}
+\item \textbf{Build once} with \code{scripts/build.sh}. Notebooks need the CLI and, for \code{q.NativeKernel}, the
+installed native library.
+\item \textbf{Start JupyterLab} with \code{scripts/notebooks.sh}. It creates \code{.venv/} at the repository root
+(first run only), installs \code{notebooks/requirements.txt}, builds the CLI and opens JupyterLab in
+\code{notebooks/}. Start with \code{01\_cashflows\_prepayment.ipynb}.\\
+\emph{VS Code instead:} open the repository folder, open a notebook, choose \emph{Select Kernel} $\to$
+\emph{Python Environments} $\to$ \code{.venv/bin/python}.\\
+\emph{By hand:} \code{python3 -m venv .venv}, then \code{.venv\slb bin\slb pip install -r notebooks\slb requirements\db txt},
+then \code{.venv\slb bin\slb jupyter lab --notebook-dir=notebooks}.
+\item \textbf{Import the helper.} Every notebook starts with \code{import qmbs\_nb as q}. This works because
+Jupyter's working directory is \code{notebooks/}; from elsewhere, add that folder to \code{sys.path}.
+\item \textbf{Pick the route that fits the question:}
+\begin{longtable}{>{\ttfamily\small}p{3.6cm}p{11.6cm}}
+\toprule
+\textrm{\textbf{Call}} & \textbf{Use it for} \\
+\midrule
+q.run(cmd, req, *args) & Anything the CLI can do (\code{price}, \code{profile}, \code{cashflows}, \code{calibrate}):
+full stack, JSON in and out. Start from \code{q.load\_example(name)} and vary fields with
+\code{q.with\_changes(req, **\{"a.b.c": value\})}; a value of \code{None} removes a setting. \\
+q.data(sub, *args) & Loan database queries (\code{summary}, \code{pool}, \code{speeds}, \code{curve}) as lists or
+dicts, ready for \code{pandas.DataFrame}. \\
+q.NativeKernel() & Path-level work on numpy arrays: path fans, distributions, per-path CPR
+(\code{q.implied\_cpr}), millions of paths for parameter sweeps. \\
+\bottomrule
+\end{longtable}
+\item \textbf{Write the experiment.} For example, how the volatility input moves OAS and option cost for the
+production example:
+\begin{lstlisting}[language=Python,numbers=none]
+import pandas as pd, qmbs_nb as q
+base = q.load_example("umbs30_hullwhite")
+rows = []
+for sigma in [0.006, 0.009, 0.012]:
+    req = q.with_changes(base, **{"market.rateModel.sigma": sigma,
+                                  "market.rateModel.calibrate": None,   # use sigma as given
+                                  "risk.compute": False})
+    sec = q.run("price", req)["securities"][0]
+    rows.append({"sigma_bp": sigma * 1e4, "oas_bp": sec["oasBp"], "option_cost_bp": sec["optionCostBp"]})
+pd.DataFrame(rows)
+#    sigma_bp  oas_bp  option_cost_bp
+# 0      60.0   148.9            18.0
+# 1      90.0   137.0            29.8
+# 2     120.0   126.8            40.1
+\end{lstlisting}
+Higher volatility makes the borrowers' prepayment option more valuable, so at a fixed market price the OAS falls
+and the option cost rises. Every result is reproducible because the seed is part of the request.
+\item \textbf{Keep heavy work out of Python.} Notebooks should orchestrate and plot. If a loop over \code{q.run}
+gets slow, it usually belongs in the CLI (e.g.\ \code{profile} prices many shifts on one set of paths) or in the
+kernel.
+\item \textbf{Refresh and share.} \code{scripts\slb notebooks\db sh --execute} re-runs every \code{notebooks/0*.ipynb}
+headless and stores the outputs in place; CI does the same. Name new notebooks \code{06\_\ldots} so they are
+included.
+\end{enumerate}
+
+\subsection{Tracing one valuation through the code}
+\code{qmbs price examples/umbs30\_hullwhite.json} (or \code{q.run("price", \ldots)}) calls, in order:
+\begin{longtable}{r p{5.6cm} p{8.8cm}}
+\toprule
+& \textbf{Code} & \textbf{What happens} \\
+\midrule
+1 & \code{Price} \src{src/Qmbs.Cli/Program.cs}{73} & Parse options; load the JSON (\code{RequestDto.Load}). \\
+2 & \code{RequestMapper.Build} \src{src/Qmbs.Cli/RequestMapper.cs}{182} & Curve (quotes $\to$
+\code{CurveBootstrapper}, or the database), Hull--White model with optional calibration, mortgage-rate map, pool,
+structure, prepayment model and settings; all validated. Result: a \code{ValuationRequest}. \\
+3 & \code{ValuationService.Value} \src{src/Qmbs.Pricing/Valuation.cs}{56} & Simulates the base scenario and the
+zero-volatility scenario (line 62--63). \\
+4 & \code{MonteCarloEngine.Simulate} \src{src/Qmbs.Pricing/MonteCarloEngine.cs}{29} & \code{pool.ToSpec()},
+\code{RateModel.BuildPathSpec} (the exact curve fit, §\ref{sec:fit}), \code{prepayment.ToSpec}, then
+\code{Kernel.Simulate} (line 40). \\
+5 & \code{NativeKernel.Simulate} \src{src/Qmbs.Kernels/NativeKernel.cs}{27} & Pins the arrays and calls
+\code{qmbs\_simulate} (\src{native/src/kernel.cpp}{135}), which runs \code{simulate\_path} for every path in
+parallel. The result is a \code{PathSet}: short rates, interest, scheduled and prepaid principal per path and month. \\
+6 & \code{structure.Allocate} (e.g.\ \src{src/Qmbs.Instruments/Cmo.cs}{107}) & Splits collateral cash flows into
+securities: one for a pass-through, IO and PO for strips, tranches for a CMO. \\
+7 & \code{SolveSpread} \src{src/Qmbs.Pricing/MonteCarloEngine.cs}{91} & For securities with a market price: Brent on
+the spread, re-discounting the \emph{same} paths with \code{qmbs\_present\_values}. This gives the OAS, and on
+the zero-volatility scenario the Z-spread. \\
+8 & \code{AddRisk} \src{src/Qmbs.Pricing/Valuation.cs}{92} & Re-simulates on shifted curves with the same seed
+(parallel $\pm$ shift and key rates) at constant OAS. \\
+9 & back in \code{Price} & Prints the table or JSON. \\
+\bottomrule
+\end{longtable}
+Setting a breakpoint at step 3 in an IDE and stepping down is the fastest way to learn the code base. With
+\code{--kernel managed}, step 5 runs \code{ManagedKernel.SimulatePath} instead, which is plain C\# and easy to step
+through, and the result is bit-for-bit identical.
+
+%=====================================================================================================
 \section{Building, running and day-to-day operation}
 %=====================================================================================================
 
@@ -1066,12 +1277,12 @@ early when the library is absent, unless \code{QMBS\_REQUIRE\_NATIVE=1}, in whic
 \subsection{The helper module}
 \code{notebooks/qmbs\_nb.py} gives two routes into the pricer:
 \begin{itemize}
-\item \code{run(command, request, *args)} (\src{notebooks/qmbs_nb.py}{49}) writes a dict to a temporary JSON file,
-calls the Release CLI with \code{--json} and returns parsed output. \code{ensure\_built()} builds the CLI once.
-Combine with \code{load\_example} and \code{with\_changes} (line 71) for scenario sweeps.
-\item \code{NativeKernel} (line 113) binds \code{qmbs\_simulate} / \code{qmbs\_present\_values} through \code{ctypes}
+\item \code{run(command, request, *args)} (\src{notebooks/qmbs_nb.py}{58}) writes a dict to a temporary JSON file,
+calls the Release CLI with \code{--json} and returns parsed output. \code{ensure\_built()} (line 43) rebuilds the CLI when it is missing or older than any C\# source.
+Combine with \code{load\_example} and \code{with\_changes} (line 95) for scenario sweeps.
+\item \code{NativeKernel} (line 137) binds \code{qmbs\_simulate} / \code{qmbs\_present\_values} through \code{ctypes}
 with numpy buffers. Parameters are keyword arguments; \code{alpha} and \code{mortgage\_intercept} accept scalars or
-arrays. \code{implied\_cpr} (line 173) recovers path CPRs from the cash flows.
+arrays. \code{implied\_cpr} (line 197) recovers path CPRs from the cash flows.
 \item \code{data(subcommand, *args, db=None)} runs \code{qmbs data \ldots{} --json} against the loan database, e.g.\
 \code{pd.DataFrame(q.data("speeds", "--vintage", "2021"))} for an empirical S-curve (§\ref{sec:data}).
 \end{itemize}
