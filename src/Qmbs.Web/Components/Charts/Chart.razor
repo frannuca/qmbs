@@ -1,0 +1,216 @@
+@using System.Globalization
+@using System.Text
+
+<figure class="chart">
+    @if (Title is not null)
+    {
+        <figcaption>@Title</figcaption>
+    }
+    @if (_ok)
+    {
+        <div class="legend">
+            @foreach (var s in Series.Where(s => s.ShowInLegend))
+            {
+                <span class="key"><i style="background:@s.Color;@(s.Kind == SeriesKind.Band ? "opacity:.35" : "")"></i>@s.Name</span>
+            }
+        </div>
+        <svg viewBox="0 0 @W @Height" preserveAspectRatio="xMidYMid meet" role="img" aria-label="@(Title ?? "chart")">
+            @foreach (double t in _yTicks)
+            {
+                <line class="grid" x1="@F(L)" x2="@F(W - R)" y1="@F(Py(t))" y2="@F(Py(t))" />
+                @Text(L - 6, Py(t) + 4, "end", "tick", FormatY(t))
+            }
+            @foreach (double t in _xTicks)
+            {
+                <line class="grid" x1="@F(Px(t))" x2="@F(Px(t))" y1="@F(T)" y2="@F(Height - B)" />
+                @Text(Px(t), Height - B + 16, "middle", "tick", FormatX(t))
+            }
+            @if (_yMin < 0 && _yMax > 0)
+            {
+                <line class="zero" x1="@F(L)" x2="@F(W - R)" y1="@F(Py(0))" y2="@F(Py(0))" />
+            }
+            @foreach (double m in Markers ?? [])
+            {
+                if (m >= _xMin && m <= _xMax)
+                {
+                    <line class="marker" x1="@F(Px(m))" x2="@F(Px(m))" y1="@F(T)" y2="@F(Height - B)" />
+                }
+            }
+            @foreach (var s in Series)
+            {
+                switch (s.Kind)
+                {
+                    case SeriesKind.Band when s.Y2 is not null:
+                        <path d="@BandPath(s)" fill="@s.Color" fill-opacity="0.18" stroke="none" />
+                        break;
+                    case SeriesKind.Bars:
+                        double bw = BarWidth(s);
+                        for (int i = 0; i < s.X.Length; i++)
+                        {
+                            double y0 = Py(Math.Clamp(0, _yMin, _yMax)), y1 = Py(s.Y[i]);
+                            <rect x="@F(Px(s.X[i]) - bw / 2)" y="@F(Math.Min(y0, y1))" width="@F(bw)" height="@F(Math.Abs(y1 - y0))" fill="@s.Color" fill-opacity="0.85">
+                                <title>@s.Name @FormatX(s.X[i]): @FormatY(s.Y[i])</title>
+                            </rect>
+                        }
+                        break;
+                    default:
+                        <path d="@LinePath(s)" fill="none" stroke="@s.Color" stroke-width="@F(s.Width)" stroke-dasharray="@(s.Dashed ? "6 4" : null)" stroke-linejoin="round" />
+                        if (s.Markers)
+                        {
+                            for (int i = 0; i < s.X.Length; i++)
+                            {
+                                if (!double.IsFinite(s.Y[i])) continue;
+                                <circle cx="@F(Px(s.X[i]))" cy="@F(Py(s.Y[i]))" r="3.2" fill="@s.Color">
+                                    <title>@s.Name @FormatX(s.X[i]): @FormatY(s.Y[i])</title>
+                                </circle>
+                            }
+                        }
+                        break;
+                }
+            }
+            <line class="axis" x1="@F(L)" x2="@F(W - R)" y1="@F(Height - B)" y2="@F(Height - B)" />
+            <line class="axis" x1="@F(L)" x2="@F(L)" y1="@F(T)" y2="@F(Height - B)" />
+            @if (XLabel is not null)
+            {
+                @Text((L + W - R) / 2, Height - 4, "middle", "label", XLabel)
+            }
+            @if (YLabel is not null)
+            {
+                @Text(0, 0, "middle", "label", YLabel, $"translate(13 {F((T + Height - B) / 2)}) rotate(-90)")
+            }
+        </svg>
+    }
+    else
+    {
+        <div class="chart-empty">No data</div>
+    }
+</figure>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ChartSeries> Series { get; set; } = [];
+    [Parameter] public string? Title { get; set; }
+    [Parameter] public string? XLabel { get; set; }
+    [Parameter] public string? YLabel { get; set; }
+    [Parameter] public Func<double, string>? XFormat { get; set; }
+    [Parameter] public Func<double, string>? YFormat { get; set; }
+    [Parameter] public double Height { get; set; } = 260;
+    /// <summary>Vertical reference lines at these x values (e.g. today's rate).</summary>
+    [Parameter] public IReadOnlyList<double>? Markers { get; set; }
+    /// <summary>Include zero in the y range (bar charts, P&amp;L).</summary>
+    [Parameter] public bool IncludeZero { get; set; }
+    /// <summary>Drawing width in SVG units: 640 for a half-width card, about 1100 for a full-width one, so text keeps its size.</summary>
+    [Parameter] public double Width { get; set; } = 640;
+
+    private double W => Width;
+    private const double L = 58, R = 14, T = 10, B = 34;
+    private int _xDecimals, _yDecimals;
+    private double _xMin, _xMax, _yMin, _yMax;
+    private double[] _xTicks = [], _yTicks = [];
+    private bool _ok;
+
+    protected override void OnParametersSet()
+    {
+        var xs = Series.SelectMany(s => s.X).Where(double.IsFinite).ToList();
+        var ys = Series.SelectMany(s => s.Y.Concat(s.Y2 ?? [])).Where(double.IsFinite).ToList();
+        _ok = xs.Count > 0 && ys.Count > 0;
+        if (!_ok) return;
+        _xMin = xs.Min(); _xMax = xs.Max();
+        _yMin = ys.Min(); _yMax = ys.Max();
+        if (IncludeZero || Series.Any(s => s.Kind == SeriesKind.Bars)) { _yMin = Math.Min(_yMin, 0); _yMax = Math.Max(_yMax, 0); }
+        if (Series.Any(s => s.Kind == SeriesKind.Bars))
+        {
+            double half = Series.Where(s => s.Kind == SeriesKind.Bars).Select(MinSpacing).DefaultIfEmpty(1).Min() / 2;
+            _xMin -= half; _xMax += half;
+        }
+        if (_xMax - _xMin < 1e-12) { _xMin -= 1; _xMax += 1; }
+        if (_yMax - _yMin < 1e-12) { double pad = Math.Max(Math.Abs(_yMax) * 0.05, 1e-6); _yMin -= pad; _yMax += pad; }
+        else { double pad = (_yMax - _yMin) * 0.06; if (_yMin != 0) _yMin -= pad; if (_yMax != 0) _yMax += pad; }
+        // Never pad a one-signed series across zero.
+        if (ys.Min() >= 0 && _yMin < 0) _yMin = 0;
+        if (ys.Max() <= 0 && _yMax > 0) _yMax = 0;
+        _yTicks = NiceTicks(_yMin, _yMax, 5);
+        _yDecimals = Decimals(_yTicks);
+        var xt = NiceTicks(_xMin, _xMax, 7);
+        _xDecimals = Decimals(xt);
+        _xTicks = xt.Where(t => t >= _xMin - 1e-9 && t <= _xMax + 1e-9).ToArray();
+        _yMin = Math.Min(_yMin, _yTicks[0]); _yMax = Math.Max(_yMax, _yTicks[^1]);
+    }
+
+    private double Px(double x) => L + (x - _xMin) / (_xMax - _xMin) * (W - L - R);
+    private double Py(double y) => T + (_yMax - y) / (_yMax - _yMin) * (Height - T - B);
+    /// <summary>An SVG &lt;text&gt; element; Razor reserves the text tag, so it is emitted as escaped markup.</summary>
+    private static MarkupString Text(double x, double y, string anchor, string cls, string content, string? transform = null) =>
+        new($"<text class=\"{cls}\" text-anchor=\"{anchor}\" " +
+            (transform is null ? $"x=\"{F(x)}\" y=\"{F(y)}\"" : $"transform=\"{transform}\"") +
+            $">{System.Net.WebUtility.HtmlEncode(content)}</text>");
+
+    private static string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+    private string FormatX(double v) => XFormat?.Invoke(v) ?? Short(v, _xDecimals);
+    private string FormatY(double v) => YFormat?.Invoke(v) ?? Short(v, _yDecimals);
+
+    /// <summary>Decimals needed to tell neighbouring ticks apart.</summary>
+    private static int Decimals(double[] ticks)
+    {
+        if (ticks.Length < 2) return 0;
+        double step = Math.Abs(ticks[1] - ticks[0]);
+        for (int d = 0; d < 6; d++)
+            if (Math.Abs(step * Math.Pow(10, d) - Math.Round(step * Math.Pow(10, d))) < 1e-6) return d;
+        return 6;
+    }
+
+    private static string Short(double v, int decimals)
+    {
+        double a = Math.Abs(v);
+        return a >= 1e6 ? (v / 1e6).ToString("0.##", CultureInfo.InvariantCulture) + "M"
+            : a >= 1e4 ? (v / 1e3).ToString("0.#", CultureInfo.InvariantCulture) + "k"
+            : v.ToString("F" + decimals, CultureInfo.InvariantCulture);
+    }
+
+    private string LinePath(ChartSeries s)
+    {
+        var sb = new StringBuilder();
+        bool pen = false;
+        for (int i = 0; i < s.X.Length; i++)
+        {
+            if (!double.IsFinite(s.Y[i])) { pen = false; continue; }
+            sb.Append(pen ? 'L' : 'M').Append(F(Px(s.X[i]))).Append(',').Append(F(Py(s.Y[i]))).Append(' ');
+            pen = true;
+        }
+        return sb.ToString();
+    }
+
+    private string BandPath(ChartSeries s)
+    {
+        var sb = new StringBuilder();
+        for (int i = 0; i < s.X.Length; i++) sb.Append(i == 0 ? 'M' : 'L').Append(F(Px(s.X[i]))).Append(',').Append(F(Py(s.Y2![i]))).Append(' ');
+        for (int i = s.X.Length - 1; i >= 0; i--) sb.Append('L').Append(F(Px(s.X[i]))).Append(',').Append(F(Py(s.Y[i]))).Append(' ');
+        return sb.Append('Z').ToString();
+    }
+
+    private static double MinSpacing(ChartSeries s)
+    {
+        var x = s.X.Distinct().OrderBy(v => v).ToArray();
+        double m = double.MaxValue;
+        for (int i = 1; i < x.Length; i++) m = Math.Min(m, x[i] - x[i - 1]);
+        return m == double.MaxValue ? 1 : m;
+    }
+
+    private double BarWidth(ChartSeries s)
+    {
+        int groups = Math.Max(1, Series.Count(x => x.Kind == SeriesKind.Bars));
+        double px = MinSpacing(s) / (_xMax - _xMin) * (W - L - R);
+        return Math.Max(1.5, px * 0.8 / groups);
+    }
+
+    /// <summary>About <paramref name="count"/> round tick values covering [lo, hi] (1, 2, 2.5, 5 × 10^k steps).</summary>
+    private static double[] NiceTicks(double lo, double hi, int count)
+    {
+        double raw = (hi - lo) / Math.Max(count - 1, 1);
+        double mag = Math.Pow(10, Math.Floor(Math.Log10(raw)));
+        double step = new[] { 1, 2, 2.5, 5, 10 }.Select(m => m * mag).First(s => s >= raw);
+        double start = Math.Floor(lo / step) * step, end = Math.Ceiling(hi / step) * step;
+        var ticks = new List<double>();
+        for (double t = start; t <= end + step * 1e-6 && ticks.Count < 50; t += step) ticks.Add(Math.Round(t / step) * step);
+        return ticks.ToArray();
+    }
+}

@@ -9,6 +9,7 @@ Qmbs.Core ◄── Qmbs.Solvers ◄── Qmbs.MarketData ◄── Qmbs.Models
     │                 ▲   ▲                                       │
     │   Qmbs.Prepayment   Qmbs.Instruments ◄── Qmbs.Pricing ◄─────┘ ◄── Qmbs.Cli
     │                                                 (all)
+Qmbs.Requests (JSON schema + mapping) ◄── Qmbs.Cli, Qmbs.Desk ◄── Qmbs.Web (Blazor Server)
 notebooks/qmbs_nb.py ── CLI (--json) ──► Qmbs.Cli;  ── pythonnet (in-process) ──► Qmbs.Kernels.ManagedKernel
 
 Qmbs.Data (SQLite: loans, loan-months, market series) ──► Qmbs.MarketData, Qmbs.Instruments; used by Qmbs.Cli
@@ -30,6 +31,15 @@ reference it, so the pricer has no database dependency.
   SMM/CPR versus refinance incentive.
 
 Requests opt in with `"database"` and the `fromDatabase` fields (`examples/db_cohort.json`).
+
+## Front ends
+
+The CLI, the web app and the notebooks all go through `RequestMapper.Build` (`Qmbs.Requests`), so a request file
+means the same thing everywhere. `Qmbs.Desk` adds what a desk asks of a valued deal (`PricedDeal`): scenario scans
+that re-simulate with the deal's seed and hold each security at its base OAS, path statistics, the coupon stack, the
+price/yield table, hedge notionals, rule-based notes, and the empirical S-curve with a regularized least-squares fit
+to cohort history. `Qmbs.Web` is a thin Blazor Server UI over it: one `Workspace` per browser circuit holds the
+editable request, the last valuation and the analyses run on it; work runs on the thread pool; charts are inline SVG.
 
 ## Valuation pipeline
 

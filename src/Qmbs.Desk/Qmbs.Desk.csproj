@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Qmbs.Desk</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Qmbs.Requests/Qmbs.Requests.csproj" />
+  </ItemGroup>
+</Project>

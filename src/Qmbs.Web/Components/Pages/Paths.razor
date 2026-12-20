@@ -1,0 +1,102 @@
+@page "/paths"
+@implements IDisposable
+@inject Workspace Ws
+
+<PageTitle>Simulation paths · qmbs</PageTitle>
+
+<div class="page-head">
+    <h1>Simulation paths</h1>
+    <p>What the Monte Carlo actually simulates: the short rate, the mortgage rate that drives refinancing, the resulting speeds and the pool's paydown, path by path. Bands are the 5–95% and 25–75% ranges across paths, month by month.</p>
+</div>
+
+<NeedsDeal Context="deal">
+    <Card>
+        <div class="controls">
+            <label class="field"><span>Paths</span><input type="number" @bind="_paths" /></label>
+            <label class="field"><span>Horizon <em>years</em></span><input type="number" @bind="_years" /></label>
+            <button class="btn primary" @onclick="Run" disabled="@Ws.Busy">@(Ws.Busy ? "Simulating…" : "Simulate")</button>
+        </div>
+    </Card>
+
+    @if (Ws.Result<PathAnalysis>("paths") is { } a)
+    {
+        double[] prices = a.PathPrices.OrderBy(p => p).ToArray();
+        double mean = a.PathPrices.Average();
+        double sd = Math.Sqrt(a.PathPrices.Sum(p => (p - mean) * (p - mean)) / Math.Max(1, prices.Length - 1));
+        <div class="tiles">
+            <Tile Label="Paths" Value="@a.Paths.ToString("N0", CultureInfo.InvariantCulture)" Sub="@($"{a.Months} months")" />
+            <Tile Label="Mean path price" Value="@Fmt.Num(mean, 3)" Sub="@a.Security" />
+            <Tile Label="Path price st.dev." Value="@Fmt.Num(sd, 2)" Sub="dispersion across paths" />
+            <Tile Label="5% / 95% path price" Value="@($"{Fmt.Num(PathStatistics.Quantile(prices, 0.05), 1)} / {Fmt.Num(PathStatistics.Quantile(prices, 0.95), 1)}")" />
+            <Tile Label="Median 1y CPR" Value="@Fmt.Pct(a.Cpr.P50.Take(12).Average(), 1)" Sub="@($"5–95%: {Fmt.Pct(a.Cpr.P5.Take(12).Average(), 1)}–{Fmt.Pct(a.Cpr.P95.Take(12).Average(), 1)}")" />
+            <Tile Label="Median factor at 5y" Value="@Fmt.Num(a.BalanceFactor.P50[Math.Min(59, a.Months - 1)], 3)" Sub="remaining balance / today" />
+        </div>
+        <div class="grid-charts">
+            <Card Title="Short rate">
+                <Chart Series="Fan(a.ShortRate, a, true)" XLabel="years" YFormat="Pct" />
+            </Card>
+            <Card Title="Mortgage rate" Subtitle="@($"Dashed: pool WAC {Fmt.Pct(deal.Market.Pool.Wac)}; below it borrowers have a refinancing incentive")">
+                <Chart Series="@(Fan(a.MortgageRate, a, false).Append(Flat("WAC", deal.Market.Pool.Wac, a)).ToList())" XLabel="years" YFormat="Pct" />
+            </Card>
+            <Card Title="Prepayment speed (CPR)" Subtitle="Annualized monthly speed per path">
+                <Chart Series="Fan(a.Cpr, a, false)" XLabel="years" YFormat="Pct" />
+            </Card>
+            <Card Title="Pool factor" Subtitle="Remaining balance as a fraction of today's">
+                <Chart Series="Fan(a.BalanceFactor, a, false)" XLabel="years" />
+            </Card>
+            <Card Title="Distribution of path prices" Subtitle="@($"{a.Security}: the price each path implies on its own at the deal's OAS. The model price is their mean; the long left tail is the refinancing wave.")">
+                <Chart Series="Histogram(a)" XLabel="price" YLabel="paths" Markers="[mean]" />
+            </Card>
+        </div>
+    }
+</NeedsDeal>
+
+@code {
+    private int _paths = 4096;
+    private int _years = 30;
+
+    protected override void OnInitialized()
+    {
+        Ws.Changed += Refresh;
+        if (Ws.Deal is { } d) _paths = d.Request.Settings.Simulation.Paths;
+    }
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Ws.Changed -= Refresh;
+
+    private Task Run() => Ws.RunAsync("paths", (desk, d) => desk.Paths(d, _paths));
+
+    private static string Pct(double y) => (y * 100).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+
+    private int Months(PathAnalysis a) => Math.Clamp(_years * 12, 12, a.Months);
+
+    private List<ChartSeries> Fan(PercentileBand b, PathAnalysis a, bool samples)
+    {
+        int n = Months(a);
+        var x = Enumerable.Range(0, n).Select(i => i / 12.0).ToArray();
+        double[] Cut(double[] v) => v.Take(n).ToArray();
+        var list = new List<ChartSeries>
+        {
+            new("5–95%", x, Cut(b.P5), "var(--s1)", SeriesKind.Band) { Y2 = Cut(b.P95) },
+            new("25–75%", x, Cut(b.P25), "var(--s1)", SeriesKind.Band) { Y2 = Cut(b.P75), ShowInLegend = false },
+            new("median", x, Cut(b.P50), "var(--s1)"),
+            new("mean", x, Cut(b.Mean), "var(--s2)") { Dashed = true, Width = 1.5 },
+        };
+        if (samples)
+            list.AddRange(a.SampleShortRates.Take(3).Select((p, i) => new ChartSeries($"path {i + 1}", x, p.Take(n).ToArray(), "var(--s6)") { Width = 0.8, ShowInLegend = i == 0 }));
+        return list;
+    }
+
+    private ChartSeries Flat(string name, double level, PathAnalysis a)
+    {
+        double end = (Months(a) - 1) / 12.0;
+        return new ChartSeries(name, [0, end], [level, level], "var(--s4)") { Dashed = true };
+    }
+
+    private static IReadOnlyList<ChartSeries> Histogram(PathAnalysis a)
+    {
+        var h = a.PriceHistogram;
+        var mid = Enumerable.Range(0, h.Counts.Length).Select(i => (h.Edges[i] + h.Edges[i + 1]) / 2).ToArray();
+        return [new ChartSeries("paths", mid, h.Counts.Select(c => (double)c).ToArray(), "var(--s1)", SeriesKind.Bars)];
+    }
+}

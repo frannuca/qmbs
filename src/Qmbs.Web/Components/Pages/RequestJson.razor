@@ -1,0 +1,68 @@
+@page "/request"
+@implements IDisposable
+@inject Workspace Ws
+
+<PageTitle>Request JSON · qmbs</PageTitle>
+
+<div class="page-head">
+    <h1>Request JSON</h1>
+    <p>The deal as a <code>qmbs</code> request: the same file the CLI and the notebooks use. Edit structures (CMO tranches, PAC bands, strips), curves and calibration here; save it to run <code>qmbs price</code> on it.</p>
+</div>
+
+<Card>
+    <Actions>
+        <button class="btn primary" @onclick="Apply">Apply</button>
+        <button class="btn" @onclick="Reload">Revert to current</button>
+        <a class="btn" href="@DownloadHref" download="@($"{Ws.Dto.Collateral.Id}.json")">Download</a>
+    </Actions>
+    <ChildContent>
+        @if (_message is not null)
+        {
+            <p class="@(_ok ? "muted" : "error")">@_message</p>
+        }
+        <textarea rows="34" spellcheck="false" @bind="_json" @bind:event="oninput"></textarea>
+        <p class="card-sub">Schema: <code>src/Qmbs.Requests/RequestDto.cs</code> and section 4 of the code guide. Rates are decimals unless a field ends in Bp. Comments are allowed.</p>
+    </ChildContent>
+</Card>
+
+@code {
+    private string _json = "";
+    private string? _message;
+    private bool _ok;
+
+    protected override void OnInitialized()
+    {
+        Ws.Changed += Refresh;
+        _json = DealTemplates.ToJson(Ws.Dto);
+    }
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Ws.Changed -= Refresh;
+
+    private string DownloadHref => "data:application/json;charset=utf-8," + Uri.EscapeDataString(_json);
+
+    private void Reload()
+    {
+        _json = DealTemplates.ToJson(Ws.Dto);
+        _message = null;
+    }
+
+    private void Apply()
+    {
+        try
+        {
+            var dto = DealTemplates.FromJson(_json, Ws.Dto.BaseDirectory);
+            // Build it once so mistakes show here rather than on the next Price.
+            if (dto.Collateral.FromDatabase is null && dto.Market.Curve.FromDatabase is null && dto.Market.MortgageRate.SpreadFromDatabase is null)
+                RequestMapper.Build(dto, 2);
+            Ws.ReplaceRequest(dto);
+            _ok = true;
+            _message = "Applied. Re-price on the Pricer page.";
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException or ArgumentException or FormatException or Qmbs.Core.QmbsException)
+        {
+            _ok = false;
+            _message = ex.Message;
+        }
+    }
+}

@@ -151,12 +151,15 @@ src/Qmbs.Kernels & Kernel contract and specs, \code{ManagedKernel} (parallel sim
 src/Qmbs.Instruments & \code{MortgagePool}, \code{StaticCashflowProjector}, \code{PassThrough}, \code{StrippedMbs}, \code{CmoDeal}. \\
 src/Qmbs.Pricing & \code{MonteCarloEngine}, \code{ValuationService}, \code{StaticAnalytics}, settings and environment records. \\
 src/Qmbs.Data & Loan data: Freddie Mac / Fannie Mae parsers, FRED collector, SQLite store, cohort pools, historical speeds, Treasury curve (§\ref{sec:data}). \\
-src/Qmbs.Cli & The \code{qmbs} executable, the JSON request schema and the \code{qmbs data} commands. \\
-tests/Qmbs.Tests & xUnit suite (201 tests): theorems as tests, numerics, models, kernel determinism, pricing invariants; \code{Tutorial/} holds the 18-concept learning path (103 tests, §\ref{sec:tutorial}). \\
+src/Qmbs.Requests & The JSON request schema (\code{RequestDto}) and \code{RequestMapper}, shared by the CLI, the web app and (through the CLI) the notebooks. \\
+src/Qmbs.Desk & Desk analytics on a valued deal: scenario scans, path statistics, coupon stack, price/yield table, hedging, deal notes, empirical S-curve and its fit (§\ref{sec:web}). \\
+src/Qmbs.Web & Blazor Server front end (§\ref{sec:web}). \\
+src/Qmbs.Cli & The \code{qmbs} executable and the \code{qmbs data} commands. \\
+tests/Qmbs.Tests & xUnit suite (213 tests): theorems as tests, numerics, models, kernel determinism, pricing invariants; \code{Tutorial/} holds the 18-concept learning path (103 tests, §\ref{sec:tutorial}). \\
 notebooks/ & Five research notebooks, \code{qmbs\_nb.py} (CLI driver and in-process kernel binding via pythonnet), requirements. \\
 examples/ & Request files; all market data in them is \textbf{illustrative} (\code{db\_cohort.json} reads real data from the loan database). \\
 data/ & Default location of the loan database \code{qmbs.db}; git-ignored (agency data may not be redistributed). \\
-scripts/ & \code{build.sh} (build + tests), \code{notebooks.sh}, \code{docs.sh} (this PDF). \\
+scripts/ & \code{build.sh} (build + tests), \code{web.sh} (front end), \code{notebooks.sh}, \code{docs.sh} (this PDF). \\
 docs/ & Theory notes, this guide (\code{latex/} source and compiled PDF), \code{ARCHITECTURE.md}. \\
 .github/workflows/ci.yml & CI: Linux + macOS build/test, CLI smoke test, notebook execution. \\
 \bottomrule
@@ -269,6 +272,8 @@ fields; recipe in the extensions section).
 process with pythonnet and calls \code{ManagedKernel} directly, copying numpy buffers in and out. This is for
 fast, low-level experiments on paths. It does not do curve fitting, OAS or structures; you pass the already-fitted
 \code{alpha} and mortgage intercepts yourself.
+\item \textbf{The web app} (§\ref{sec:web}) is a fourth entry point: it builds a \code{ValuationRequest} with the same
+\code{RequestMapper} and calls \code{ValuationService} in process, like a .NET service would.
 \item \textbf{The database is optional.} Only requests that use \code{fromDatabase} touch it (§\ref{sec:data}).
 \end{itemize}
 
@@ -369,7 +374,7 @@ included.
 & \textbf{Code} & \textbf{What happens} \\
 \midrule
 1 & \code{Price} \src{src/Qmbs.Cli/Program.cs}{70} & Parse options; load the JSON (\code{RequestDto.Load}). \\
-2 & \code{RequestMapper.Build} \src{src/Qmbs.Cli/RequestMapper.cs}{182} & Curve (quotes $\to$
+2 & \code{RequestMapper.Build} \src{src/Qmbs.Requests/RequestMapper.cs}{182} & Curve (quotes $\to$
 \code{CurveBootstrapper}, or the database), Hull--White model with optional calibration, mortgage-rate map, pool,
 structure, prepayment model and settings; all validated. Result: a \code{ValuationRequest}. \\
 3 & \code{ValuationService.Value} \src{src/Qmbs.Pricing/Valuation.cs}{56} & Simulates the base scenario and the
@@ -481,8 +486,8 @@ UMBS30-5.5     10,000,000.00    100.5000  0.0134    127.9   166.9     38.9    5.
 \end{lstlisting}
 
 \subsection{Request schema}\label{sec:schema}
-The DTOs are in \src{src/Qmbs.Cli/RequestDto.cs}{8} and are mapped to domain objects, with validation, by
-\code{RequestMapper.Build} (\src{src/Qmbs.Cli/RequestMapper.cs}{182}). JSON is camelCase; comments and trailing
+The DTOs are in \src{src/Qmbs.Requests/RequestDto.cs}{8} and are mapped to domain objects, with validation, by
+\code{RequestMapper.Build} (\src{src/Qmbs.Requests/RequestMapper.cs}{182}). JSON is camelCase; comments and trailing
 commas are allowed. All rates are decimals unless a field name ends in \code{Bp}.
 
 \begin{longtable}{>{\ttfamily\small}p{5.2cm}p{10cm}}
@@ -1065,7 +1070,7 @@ $Q price examples/db_cohort.json                     # market + collateral from 
 \end{lstlisting}
 \code{data pool} prints a \code{collateral} JSON block that can be pasted into any request, which freezes a pool
 snapshot. Alternatively, \code{collateral.fromDatabase} in \code{examples/db\_cohort.json} re-aggregates the pool on
-every run (\code{RequestMapper.BuildCohortPool}, \src{src/Qmbs.Cli/RequestMapper.cs}{86}).
+every run (\code{RequestMapper.BuildCohortPool}, \src{src/Qmbs.Requests/RequestMapper.cs}{86}).
 
 \subsection{Import pipeline}
 \code{LoanDataCollector\db Import} (\src{src/Qmbs.Data/LoanDataCollector.cs}{43}) works in five steps.
@@ -1208,6 +1213,7 @@ KernelTests & Principal conservation on every path, thread independence of simul
 ModelTests & OU moments, exact curve fit, zero-vol forwards, swaption parity, Jamshidian vs MC, calibration round trip, Bachelier inversion. \\
 PricingTests & Section 12 table, option value sign and monotonicity, negative convexity, OAS round trip, option cost $>0$, antithetic variance reduction, IO+PO=PT, CMO conservation, PAC band, static yield, profile monotonicity, KRD sum, invalid inputs. \\
 DataTests & Synthetic files in the published Freddie Mac / Fannie Mae layouts: field mapping and sentinels, zip import in dependency order, masked-balance estimation, idempotent re-import, rejected lines; cohort pool weights; SMM with payoffs and curtailments; CMT curve repricing and mortgage spread; FRED CSV/JSON parsing and a stubbed HTTP collector; pricing a cohort end to end. \\
+DeskTests & Desk analytics: the zero shock reprices the base, rate/vol/speed scans move the right way, coupon stack ordering, path bands and per-path prices averaging to the price, price/yield table monotonicity, the S-curve fit recovering a known model and staying anchored on shallow history, hedge notionals, notes, cohort studies. \\
 Tutorial & The learning path of §\ref{sec:tutorial}: 18 concept classes (103 tests). Overlaps the suites above on purpose, written to be read in order. \\
 \bottomrule
 \end{longtable}
@@ -1256,11 +1262,66 @@ variance of $\sum r\Delta t$), not from Monte Carlo noise. Both effects are insi
 
 \subsection{Running tests}
 \begin{lstlisting}[language=bash,numbers=none]
-dotnet test Qmbs.slnx                                        # all 201 tests
+dotnet test Qmbs.slnx                                        # all 213 tests
 dotnet test Qmbs.slnx --filter FullyQualifiedName~TheoryTests
 dotnet test Qmbs.slnx --filter FullyQualifiedName~Tutorial   # the learning path
 $Q bench examples/umbs30_hullwhite.json --paths 64000        # kernel throughput + determinism
 \end{lstlisting}
+
+%=====================================================================================================
+\section{Web front end}\label{sec:web}
+%=====================================================================================================
+\code{scripts/web.sh} starts \code{src/Qmbs.Web}, an ASP.NET Core Blazor Server app, on
+\code{http://localhost:5285}. It needs no JavaScript libraries: pages are Razor components rendered on the server
+over a SignalR circuit, and charts are inline SVG drawn by \code{Components/Charts/Chart.razor}.
+
+\subsection{How it is put together}
+\begin{itemize}
+\item \textbf{\code{Workspace}} (\code{Services/Workspace.cs}, one per browser circuit) holds the editable
+\code{RequestDto}, the last \code{PricedDeal} and a cache of analyses run on it. Editing the request marks results
+stale instead of discarding them. Pricing and analyses run on the thread pool (\code{PriceAsync}, \code{RunAsync}), so
+the circuit stays responsive; every page re-renders on the workspace's \code{Changed} event.
+\item \textbf{\code{Qmbs.Desk}} holds everything the pages compute, so it can be tested without a browser.
+\code{DeskEngine\db Price} is exactly \code{qmbs price}: \code{RequestMapper.Build} then \code{ValuationService.Value}.
+\item \textbf{Paths.} \code{QmbsPaths} finds \code{examples/} and \code{data/qmbs.db} from the repository root, or
+takes \code{Qmbs:Examples}, \code{Qmbs:Database} (\code{appsettings.json}) or \code{QMBS\_DB}.
+\end{itemize}
+
+\subsection{Pages and the analytics behind them}
+\begin{longtable}{>{\raggedright}p{3.0cm}p{12.2cm}}
+\toprule
+\textbf{Page} & \textbf{What it shows / where} \\
+\midrule
+Pricer & The deal ticket bound to the request fields (scaled inputs show rates in \%, spreads and vols in bp) and the
+valuation: price with 32nds and standard error, OAS, Z-spread, option cost, effective duration and convexity, WAL,
+refinancing incentive (\code{DealTemplates.Summarize}), per-security table, KRDs, mean cash flows, curve, vol
+calibration fit, and \code{DealInsights} notes. \\
+Risk \& scenarios & \code{DeskEngine.RateShocks}, \code{VolScan}, \code{PrepaymentScan}. Every scenario re-simulates
+with the deal's seed and number of paths and holds each security at its base spread, so the zero-shock row equals the
+valuation and differences between rows are model effects. The volatility scan also solves the OAS that reproduces the
+market price under each vol. \\
+Simulation paths & \code{DeskEngine.Paths} / \code{PathStatistics}: monthly percentiles of short rate, mortgage rate
+($c_i+b(r-\alpha_i)$), CPR recovered from each path's cash flows, and pool factor; per-path prices, whose mean is the
+model price. \\
+Price / yield table & \code{PriceYieldTables.Build}: static projections (\code{StaticCashflowProjector}) for the
+deal's model on the forward path and for PSA speeds; BEY from \code{StaticAnalytics}, WAL, modified duration, I-spread
+against the zero rate at the WAL. \\
+Coupon stack & \code{DeskEngine.CouponStack}: pass-throughs at each coupon on the deal's market, model and OAS. \\
+Hedging & \code{Hedging.Build}: DV01 $=D\cdot MV\cdot 10^{-4}$, KR01 per key rate, pay-fixed par-swap notional
+$=\text{KR01}/(A(0,T)\cdot10^{-4})$, and the convexity P\&L left after a DV01 hedge. \\
+Loan data \& speeds & \code{LoanDataViews.Study} (cohort pool, \code{PrepaymentSpeeds}, empirical S-curve) and
+\code{Treasury}; \code{PrepaymentHistory.Fit} fits turnover, refinancing maximum, midpoint and slope by Nelder--Mead
+on balance-weighted CPR errors, with a weak quadratic pull toward the current model so that parameters the history
+cannot identify (typically the plateau, if the cohort was never deep in the money) stay put. Buttons write the pool,
+the fitted model or the database market into the request. \\
+Request JSON & The request as the CLI reads it; applying validates it with \code{RequestMapper.Build}. \\
+\bottomrule
+\end{longtable}
+
+\begin{note}[What the screens do not replace]
+The scenarios are model scenarios: constant OAS, a one-factor rate model and a parametric S-curve. The desk notes are
+rules of thumb written on top of the numbers. Market data in the examples is illustrative.
+\end{note}
 
 %=====================================================================================================
 \section{Notebooks}

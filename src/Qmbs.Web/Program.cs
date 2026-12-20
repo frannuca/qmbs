@@ -1,0 +1,25 @@
+using System.Globalization;
+using Qmbs.Desk;
+using Qmbs.Web.Components;
+using Qmbs.Web.Services;
+
+CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+builder.Services.AddSingleton(new DeskEngine());
+builder.Services.AddSingleton(sp => QmbsPaths.Resolve(builder.Configuration, builder.Environment.ContentRootPath));
+// One workspace per browser circuit: the deal being worked on and the last results, shared by every page.
+builder.Services.AddScoped<Workspace>();
+
+var app = builder.Build();
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler("/Error", createScopeForErrors: true);
+}
+app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+app.UseAntiforgery();
+app.MapStaticAssets();
+app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
+app.Run();

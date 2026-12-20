@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Qmbs.Cli;
+namespace Qmbs.Requests;
 
 // JSON request schema. See examples/*.json. All rates are decimals unless the field name says Bp.
 

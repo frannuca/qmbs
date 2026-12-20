@@ -1,0 +1,349 @@
+@page "/data"
+@using Qmbs.Data
+@using Qmbs.Data.Analytics
+@using Qmbs.Data.Storage
+@implements IDisposable
+@inject Workspace Ws
+
+<PageTitle>Loan data · qmbs</PageTitle>
+
+<div class="page-head">
+    <h1>Loan data &amp; speeds</h1>
+    <p>The agency loan-level history imported with <code>qmbs data import</code>: build a pool from a cohort, see how fast it has actually prepaid against its refinancing incentive, fit the S-curve to that history, and take today's Treasury curve and mortgage spread into the pricer.</p>
+</div>
+
+<Card Title="Database">
+    <div class="controls">
+        <label class="field" style="flex:1;min-width:320px"><span>SQLite file</span><input @bind="Ws.DatabasePath" /></label>
+        <button class="btn primary" @onclick="Open" disabled="@_busy">Open</button>
+    </div>
+    @if (_error is not null)
+    {
+        <p class="error">@_error</p>
+    }
+    @if (Ws.DataSummary is { } s)
+    {
+        <div class="tiles">
+            <Tile Label="Loans" Value="@s.Loans.ToString("N0", CultureInfo.InvariantCulture)" Sub="@string.Join(" · ", s.ByAgency.Select(a => $"{a.Agency} {a.Loans:N0}"))" />
+            <Tile Label="Loan-months" Value="@s.LoanMonths.ToString("N0", CultureInfo.InvariantCulture)" />
+            <Tile Label="Performance" Value="@(s.FirstPeriod is int f ? $"{YearMonth.Format(f)} → {YearMonth.Format(s.LastPeriod!.Value)}" : "–")" />
+            <Tile Label="Market series" Value="@s.MarketSeries.Count.ToString(CultureInfo.InvariantCulture)" Sub="@(s.MarketSeries.Count > 0 ? $"to {s.MarketSeries.Max(m => m.Last):yyyy-MM-dd}" : "run qmbs data fetch-market")" />
+        </div>
+    }
+    else if (!File.Exists(Ws.DatabasePath))
+    {
+        <div class="note">
+            No database at this path yet. Create and fill one from the command line (agency files need a free registration; they may not be redistributed):
+            <pre class="code">Q="dotnet src/Qmbs.Cli/bin/Release/net10.0/qmbs.dll"
+$Q data import ~/Downloads/sample_2021.zip      # Freddie Mac sample, or Fannie Mae quarters
+$Q data fetch-market --from 2018-01-01          # Treasury CMT curve and PMMS from FRED</pre>
+        </div>
+    }
+</Card>
+
+@if (Ws.DataSummary is not null)
+{
+    <Card Title="Cohort" Subtitle="Loans are grouped by origination attributes. Vintage = year of first payment; rate = original note rate.">
+        <div class="controls">
+            <label class="field">
+                <span>Agency</span>
+                <select @bind="_agency"><option value="">all</option><option value="FRE">Freddie Mac</option><option value="FNM">Fannie Mae</option></select>
+            </label>
+            <label class="field"><span>Vintage from</span><input type="number" @bind="_vintageFrom" /></label>
+            <label class="field"><span>Vintage to</span><input type="number" @bind="_vintageTo" /></label>
+            <ScaledInput Label="Note rate min" Unit="%" Scale="100" Value="_rateMin" ValueChanged="v => _rateMin = v" Nullable="true" />
+            <ScaledInput Label="Note rate max" Unit="%" Scale="100" Value="_rateMax" ValueChanged="v => _rateMax = v" Nullable="true" />
+            <label class="field"><span>States</span><input @bind="_states" placeholder="CA, TX" /></label>
+            <label class="field">
+                <span>Purpose</span>
+                <select @bind="_purpose"><option value="">all</option><option value="P">purchase</option><option value="C">cash-out refi</option><option value="N">no cash-out refi</option></select>
+            </label>
+            <label class="field"><span>Min FICO</span><input type="number" @bind="_minFico" /></label>
+            <label class="field"><span>Pool as of <em>yyyy-mm</em></span><input @bind="_asOf" placeholder="latest" /></label>
+            <button class="btn primary" @onclick="Analyze" disabled="@_busy">@(_busy ? "Working…" : "Analyze cohort")</button>
+        </div>
+    </Card>
+}
+
+@if (Ws.Study is { } st)
+{
+    @if (st.Pool is { } cp)
+    {
+        var p = cp.Pool;
+        <Card Title="@($"Pool: {cp.Description}")" Subtitle="@($"As of {YearMonth.Format(cp.AsOf)}; loans more than 3 months delinquent excluded (agencies buy them out of pools).")">
+            <Actions>
+                <button class="btn" @onclick="() => UsePool(cp)">Use as collateral in the pricer</button>
+            </Actions>
+            <ChildContent>
+                <div class="tiles">
+                    <Tile Label="Active loans" Value="@cp.Loans.ToString("N0", CultureInfo.InvariantCulture)" />
+                    <Tile Label="Balance" Value="@Fmt.Money(p.Balance)" Sub="@($"factor {p.Balance / cp.OriginalBalance:F4}")" />
+                    <Tile Label="WAC" Value="@Fmt.Pct(p.Wac, 3)" Sub="@($"net coupon {Fmt.Pct(p.NetCoupon, 3)}")" />
+                    <Tile Label="WAM / WALA" Value="@($"{p.Wam} / {p.Wala}")" Unit="months" />
+                    <Tile Label="WA FICO" Value="@Fmt.Num(cp.WaCreditScore, 0)" />
+                    <Tile Label="WA LTV" Value="@Fmt.Num(cp.WaLtv, 1)" />
+                </div>
+            </ChildContent>
+        </Card>
+    }
+    else if (st.PoolError is not null)
+    {
+        <div class="alert warn">No pool: @st.PoolError</div>
+    }
+
+    @if (st.Speeds.Count > 0)
+    {
+        var x = st.Speeds.Select(o => Years(o.Period)).ToArray();
+        <div class="grid-charts">
+            <Card Title="Speed history" Subtitle="Monthly CPR of the cohort (payoffs plus curtailments), and the refinancing incentive that drove it">
+                <Chart Series="@([new ChartSeries("CPR %", x, st.Speeds.Select(o => o.Cpr * 100).ToArray(), "var(--s1)"), new ChartSeries("incentive (bp / 10)", x, st.Speeds.Select(o => o.Incentive is double i ? i * 1e3 : double.NaN).ToArray(), "var(--s2)") { Dashed = true }])" XFormat="YearLabel" IncludeZero="true" />
+            </Card>
+            <Card Title="Rates" Subtitle="Cohort WAC against the 30-year primary mortgage rate (PMMS)">
+                <Chart Series="@([new ChartSeries("WAC", x, st.Speeds.Select(o => o.Wac * 100).ToArray(), "var(--s4)"), new ChartSeries("PMMS 30y", x, st.Speeds.Select(o => o.MarketRate is double m ? m * 100 : double.NaN).ToArray(), "var(--s3)")])" XFormat="YearLabel" YFormat="@(y => y.ToString("0.0", CultureInfo.InvariantCulture) + "%")" />
+            </Card>
+        </div>
+
+        <Card Title="S-curve: history vs model" Subtitle="Observed CPR by incentive bucket (balance-weighted) against the prepayment model's S-curve for a seasoned pool. Fitting adjusts turnover, refinancing maximum, midpoint and slope.">
+            <Actions>
+                <button class="btn" @onclick="Fit" disabled="@(_busy || st.Speeds.Count(o => o.Incentive is not null) < 4)">Fit S-curve to history</button>
+                @if (Ws.Fit is not null)
+                {
+                    <button class="btn primary" @onclick="ApplyFit">Use fitted model in the pricer</button>
+                }
+            </Actions>
+            <ChildContent>
+                <Chart Series="SCurveSeries(st)" XLabel="incentive: WAC − PMMS (bp)" YFormat="@(y => y.ToString("0", CultureInfo.InvariantCulture) + "%")" Markers="[0.0]" Height="320" Width="1100" />
+                @if (Ws.Fit is { } fit)
+                {
+                    var cur = CurrentModel();
+                    <table class="data">
+                        <thead><tr><th>Parameter</th><th>Pricer model</th><th>Fitted to history</th></tr></thead>
+                        <tbody>
+                            <tr><td>Turnover CPR</td><td>@Fmt.Pct(cur.TurnoverCpr, 1)</td><td>@Fmt.Pct(fit.Model.TurnoverCpr, 1)</td></tr>
+                            <tr><td>Refi max CPR</td><td>@Fmt.Pct(cur.RefiMaxCpr, 1)</td><td>@Fmt.Pct(fit.Model.RefiMaxCpr, 1)</td></tr>
+                            <tr><td>Midpoint (bp)</td><td>@Fmt.Bp(cur.RefiMidpoint)</td><td>@Fmt.Bp(fit.Model.RefiMidpoint)</td></tr>
+                            <tr><td>Slope</td><td>@Fmt.Num(cur.RefiSlope, 0)</td><td>@Fmt.Num(fit.Model.RefiSlope, 0)</td></tr>
+                        </tbody>
+                    </table>
+                    <p class="card-sub">Balance-weighted RMSE @Fmt.Pct(fit.RmseCpr, 2) CPR over @fit.Observations months@(fit.Converged ? "" : " (did not fully converge)"); observed incentives span @Fmt.Num(st.SCurve.Min(b => b.IncentiveBp), 0) to @Fmt.Num(st.SCurve.Max(b => b.IncentiveBp), 0)bp. Outside that range the data says nothing, so the fit is pulled gently toward the pricer model there. Ramp (@cur.RampMonths months), seasonality and burnout are kept from the pricer model.</p>
+                    <Chart Title="Observed vs fitted CPR" Series="@([new ChartSeries("observed", fit.Series.Select(s => Years(s.Period)).ToArray(), fit.Series.Select(s => s.Observed * 100).ToArray(), "var(--s1)"), new ChartSeries("fitted", fit.Series.Select(s => Years(s.Period)).ToArray(), fit.Series.Select(s => s.Fitted * 100).ToArray(), "var(--s2)") { Dashed = true }])" XFormat="YearLabel" Width="1100" Height="240" />
+                }
+            </ChildContent>
+        </Card>
+
+        <Card Title="Monthly speeds" Subtitle="Most recent 24 months">
+            <div class="table-wrap">
+                <table class="data">
+                    <thead><tr><th>Month</th><th>Loans</th><th>Balance</th><th>CPR</th><th>Payoffs</th><th>Curtail.</th><th>WAC</th><th>WALA</th><th>PMMS</th><th>Incentive bp</th></tr></thead>
+                    <tbody>
+                        @foreach (var o in st.Speeds.TakeLast(24).Reverse())
+                        {
+                            <tr><td>@YearMonth.Format(o.Period)</td><td>@o.Loans.ToString("N0", CultureInfo.InvariantCulture)</td><td>@Fmt.Money(o.StartBalance)</td><td>@Fmt.Pct(o.Cpr, 1)</td><td>@o.Payoffs</td><td>@Fmt.Money(o.Curtailments)</td><td>@Fmt.Pct(o.Wac, 3)</td><td>@Fmt.Num(o.Wala, 0)</td><td>@Fmt.Pct(o.MarketRate)</td><td>@Fmt.Bp(o.Incentive)</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </Card>
+    }
+}
+
+@if (Ws.DataSummary is not null)
+{
+    <Card Title="Treasury curve and mortgage spread" Subtitle="Constant-maturity Treasury yields from FRED, bootstrapped to zero rates; spread = PMMS 30y − 10y zero.">
+        <Actions>
+            <input type="date" value="@_curveDate.ToString("yyyy-MM-dd")" @onchange="SetCurveDate" style="width:auto" />
+            <button class="btn" @onclick="LoadCurve" disabled="@_busy">Load</button>
+            @if (Ws.Treasury is not null)
+            {
+                <button class="btn primary" @onclick="UseMarket">Use this market in the pricer</button>
+            }
+        </Actions>
+        <ChildContent>
+            @if (Ws.Treasury is { } t)
+            {
+                <div class="tiles">
+                    <Tile Label="Date" Value="@t.Date.ToString("yyyy-MM-dd")" />
+                    <Tile Label="10y zero" Value="@Fmt.Pct(t.Zero.First(z => z.Tenor == 10).ZeroRate)" />
+                    <Tile Label="PMMS 30y" Value="@Fmt.Pct(t.Mortgage30)" Sub="@(t.MortgageDate is DateOnly d ? $"observed {d:yyyy-MM-dd}" : "not available")" />
+                    <Tile Label="Mortgage spread" Value="@Fmt.Bp(t.Spread10Y)" Unit="bp" Sub="over the 10y zero" />
+                </div>
+                <Chart Series="@([new ChartSeries("CMT yield", t.Points.Select(p => p.TenorYears).ToArray(), t.Points.Select(p => p.Yield).ToArray(), "var(--s2)") { Markers = true }, new ChartSeries("zero (cc)", t.Zero.Select(z => z.Tenor).ToArray(), t.Zero.Select(z => z.ZeroRate).ToArray(), "var(--s1)")])" XLabel="years" YFormat="@(y => (y * 100).ToString("0.00", CultureInfo.InvariantCulture) + "%")" Width="1100" Height="240" />
+                <p class="card-sub">Using this market sets the valuation date, reads the curve and the spread from the database at pricing time, and keeps the rate model's vol inputs (swaption vols are not in the database).</p>
+            }
+        </ChildContent>
+    </Card>
+}
+
+@code {
+    private bool _busy;
+    private string? _error;
+    private string _agency = "";
+    private int? _vintageFrom, _vintageTo, _minFico;
+    private double? _rateMin, _rateMax;
+    private string? _states, _purpose = "", _asOf;
+    private DateOnly _curveDate;
+
+    protected override void OnInitialized()
+    {
+        Ws.Changed += Refresh;
+        _curveDate = Ws.Treasury?.Date ?? Ws.Dto.ValuationDate;
+        if (Ws.Study?.Filter is { } f)
+        {
+            _agency = f.Agency ?? ""; _vintageFrom = f.VintageFrom; _vintageTo = f.VintageTo; _rateMin = f.RateMin; _rateMax = f.RateMax;
+            _states = f.States is null ? null : string.Join(", ", f.States); _purpose = f.Purpose ?? ""; _minFico = f.MinCreditScore;
+        }
+        if (Ws.DataSummary is null && File.Exists(Ws.DatabasePath)) _ = Open();
+    }
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Ws.Changed -= Refresh;
+
+    private static double Years(int period) => YearMonth.Year(period) + (YearMonth.Month(period) - 1) / 12.0;
+    private static string YearLabel(double x) => Math.Floor(x + 1e-9).ToString("0", CultureInfo.InvariantCulture);
+
+    private async Task WithDb(Action<LoanDatabase> action)
+    {
+        _busy = true;
+        _error = null;
+        StateHasChanged();
+        try
+        {
+            string path = Ws.DatabasePath;
+            if (!File.Exists(path)) throw new FileNotFoundException($"No database at {path}.");
+            await Task.Run(() =>
+            {
+                using var db = LoanDatabase.Open(path, readOnly: true);
+                action(db);
+            });
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task Open()
+    {
+        await WithDb(db =>
+        {
+            Ws.DataSummary = db.Summary();
+            Ws.Study = null;
+            Ws.Fit = null;
+            Ws.Treasury = null;
+        });
+        if (Ws.DataSummary is { } s && s.MarketSeries.FirstOrDefault(m => m.Series == "DGS10") is { Series: not null } dgs && _curveDate > dgs.Last)
+            _curveDate = dgs.Last;
+    }
+
+    private CohortFilter Filter() => new()
+    {
+        Agency = string.IsNullOrEmpty(_agency) ? null : _agency,
+        VintageFrom = _vintageFrom, VintageTo = _vintageTo ?? _vintageFrom,
+        RateMin = _rateMin, RateMax = _rateMax,
+        States = string.IsNullOrWhiteSpace(_states) ? null : _states.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => x.ToUpperInvariant()).ToList(),
+        Purpose = string.IsNullOrEmpty(_purpose) ? null : _purpose,
+        MinCreditScore = _minFico,
+    };
+
+    private Task Analyze()
+    {
+        var filter = Filter();
+        int? asOf = null;
+        if (!string.IsNullOrWhiteSpace(_asOf))
+        {
+            try { asOf = YearMonth.Parse(_asOf.Trim()); }
+            catch (FormatException) { _error = $"'{_asOf}' is not a month (yyyy-mm)."; return Task.CompletedTask; }
+        }
+        return WithDb(db =>
+        {
+            Ws.Study = LoanDataViews.Study(db, filter, poolOptions: new PoolOptions(AsOf: asOf));
+            Ws.Fit = null;
+        });
+    }
+
+    private Qmbs.Prepayment.RefinanceModel CurrentModel() =>
+        Ws.Dto.Prepayment.Type.Equals("refinance", StringComparison.OrdinalIgnoreCase)
+            ? (Qmbs.Prepayment.RefinanceModel)RequestMapper.BuildPrepayment(Ws.Dto)
+            : new Qmbs.Prepayment.RefinanceModel();
+
+    private async Task Fit()
+    {
+        if (Ws.Study is not { } st) return;
+        _busy = true;
+        _error = null;
+        var start = CurrentModel();
+        try { Ws.Fit = await Task.Run(() => PrepaymentHistory.Fit(st.Speeds, start)); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private void ApplyFit()
+    {
+        if (Ws.Fit is not { } f) return;
+        var p = Ws.Dto.Prepayment;
+        if (!p.Type.Equals("refinance", StringComparison.OrdinalIgnoreCase))
+        {
+            p.Type = "refinance";
+            p.RampMonths = f.Model.RampMonths;
+        }
+        p.TurnoverCpr = Math.Round(f.Model.TurnoverCpr, 4);
+        p.RefiMaxCpr = Math.Round(f.Model.RefiMaxCpr, 4);
+        p.RefiMidpoint = Math.Round(f.Model.RefiMidpoint, 5);
+        p.RefiSlope = Math.Round(f.Model.RefiSlope, 1);
+        Ws.MarkEdited();
+    }
+
+    private void UsePool(CohortPool cp)
+    {
+        var c = Ws.Dto.Collateral;
+        var p = cp.Pool;
+        string old = c.Id;
+        c.FromDatabase = null;
+        c.Id = p.Id; c.Balance = Math.Round(p.Balance, 2); c.Wac = Math.Round(p.Wac, 6); c.NetCoupon = Math.Round(p.NetCoupon, 6);
+        c.Wam = p.Wam; c.Wala = p.Wala; c.PaymentDelayDays = p.PaymentDelayDays;
+        // The old quote belonged to another pool: price the cohort at the current OAS instead.
+        Ws.Dto.MarketPrices?.Remove(old);
+        if (Ws.Deal?.Quoted.FirstOrDefault()?.Oas is double oas) Ws.Dto.Oas = Math.Round(oas, 6);
+        Ws.Dto.Structure = new StructureDto { Type = "passThrough" };
+        Ws.MarkEdited();
+    }
+
+    private void SetCurveDate(ChangeEventArgs e)
+    {
+        if (DateOnly.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var d)) _curveDate = d;
+    }
+
+    private Task LoadCurve() => WithDb(db => Ws.Treasury = LoanDataViews.Treasury(db, _curveDate));
+
+    private void UseMarket()
+    {
+        if (Ws.Treasury is not { } t) return;
+        var dto = Ws.Dto;
+        dto.ValuationDate = t.Date;
+        dto.Database = Path.GetFullPath(Ws.DatabasePath);
+        dto.Market.Curve = new CurveDto { FromDatabase = "treasury" };
+        dto.Market.MortgageRate.Kind = "tenorYield";
+        dto.Market.MortgageRate.TenorYears = 10;
+        dto.Market.MortgageRate.SpreadFromDatabase = t.Mortgage30 is null ? null : "MORTGAGE30US";
+        Ws.MarkEdited();
+    }
+
+    private IReadOnlyList<ChartSeries> SCurveSeries(CohortStudy st)
+    {
+        var list = new List<ChartSeries>();
+        if (st.SCurve.Count == 0) return list;
+        list.Add(new ChartSeries("observed", st.SCurve.Select(b => b.IncentiveBp).ToArray(), st.SCurve.Select(b => b.Cpr * 100).ToArray(), "var(--s1)") { Markers = true, Width = 0 });
+        double lo = Math.Min(-150, st.SCurve.Min(b => b.IncentiveBp)), hi = Math.Max(250, st.SCurve.Max(b => b.IncentiveBp));
+        var grid = Enumerable.Range(0, 81).Select(i => lo + (hi - lo) * i / 80).ToArray();
+        var model = CurrentModel();
+        list.Add(new ChartSeries("pricer model", grid, grid.Select(x => model.CprAtIncentive(x * 1e-4) * 100).ToArray(), "var(--s2)"));
+        if (Ws.Fit is { } f)
+            list.Add(new ChartSeries("fitted", grid, grid.Select(x => f.Model.CprAtIncentive(x * 1e-4) * 100).ToArray(), "var(--s3)") { Dashed = true });
+        return list;
+    }
+}

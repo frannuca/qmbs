@@ -1,0 +1,97 @@
+@page "/stack"
+@implements IDisposable
+@inject Workspace Ws
+
+<PageTitle>Coupon stack · qmbs</PageTitle>
+
+<div class="page-head">
+    <h1>Coupon stack</h1>
+    <p>Pass-throughs at each coupon on the deal's market and prepayment model, all at one OAS. Shows where on the stack the negative convexity and the option cost sit relative to the current mortgage rate: the usual starting point for choosing a coupon or a swap between coupons.</p>
+</div>
+
+<NeedsDeal Context="deal">
+    <Card>
+        <div class="controls">
+            <label class="field"><span>Coupons <em>%, from:to:step</em></span><input @bind="_coupons" /></label>
+            <ScaledInput Label="OAS" Unit="bp" Scale="10000" Value="Oas(deal)" ValueChanged="v => _oas = v" />
+            <ScaledInput Label="WAC − coupon" Unit="bp" Scale="10000" Value="Gross(deal)" ValueChanged="v => _gross = v" />
+            <label class="field"><span>Paths</span><input type="number" @bind="_paths" /></label>
+            <button class="btn primary" @onclick="() => Run(deal)" disabled="@Ws.Busy">@(Ws.Busy ? "Pricing…" : "Price the stack")</button>
+        </div>
+        <p class="card-sub">Current mortgage rate @Fmt.Pct(deal.Market.MortgageRate): a coupon is roughly at the money when its WAC is near that rate.</p>
+    </Card>
+
+    @if (Ws.Result<IReadOnlyList<StackRow>>("stack") is { } rows && rows.Count > 0)
+    {
+        var x = rows.Select(r => r.Coupon * 100).ToArray();
+        double atm = (deal.Market.MortgageRate - Gross(deal)) * 100;
+        <Card Title="Stack" Subtitle="@($"All at OAS {Fmt.Bp(rows[0].Oas)}bp; incentive = WAC − current mortgage rate")">
+            <div class="table-wrap">
+                <table class="data">
+                    <thead><tr><th>Coupon</th><th>WAC</th><th>Incentive bp</th><th>Price</th><th>32nds</th><th>Z bp</th><th>OptC bp</th><th>Eff dur</th><th>Eff cvx</th><th>WAL</th><th>1y CPR</th><th>Px Δ vs next lower</th></tr></thead>
+                    <tbody>
+                        @for (int i = 0; i < rows.Count; i++)
+                        {
+                            var r = rows[i];
+                            <tr>
+                                <td>@Fmt.Pct(r.Coupon, 2)</td><td>@Fmt.Pct(r.Wac, 2)</td><td>@Fmt.Bp(r.Incentive)</td>
+                                <td>@Fmt.Num(r.Price, 3)</td><td>@Fmt.Ticks(r.Price)</td><td>@Fmt.Bp(r.ZSpread, 1)</td><td>@Fmt.Bp(r.OptionCost, 1)</td>
+                                <td>@Fmt.Num(r.EffectiveDuration)</td><td class="@(r.EffectiveConvexity < 0 ? "neg" : "pos")">@Fmt.Num(r.EffectiveConvexity)</td>
+                                <td>@Fmt.Num(r.Wal)</td><td>@Fmt.Pct(r.Cpr1y, 1)</td>
+                                <td>@(i == 0 ? "–" : Fmt.Signed(r.Price - rows[i - 1].Price, 3))</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <p class="card-sub">The price step between coupons shrinks as coupons move into the money: higher coupons are capped by refinancing ("price compression").</p>
+        </Card>
+        <div class="grid-charts">
+            <Card Title="Price" Subtitle="Dashed: the at-the-money coupon">
+                <Chart Series="@([new ChartSeries("price", x, rows.Select(r => r.Price).ToArray(), "var(--s1)") { Markers = true }])" XLabel="coupon %" Markers="[atm]" />
+            </Card>
+            <Card Title="Duration and convexity" Subtitle="Convexity is most negative around the money, where the S-curve is steepest">
+                <Chart Series="@([new ChartSeries("eff. duration", x, rows.Select(r => r.EffectiveDuration ?? double.NaN).ToArray(), "var(--s1)") { Markers = true }])" XLabel="coupon %" Markers="[atm]" Height="170" />
+                <Chart Series="@([new ChartSeries("eff. convexity", x, rows.Select(r => r.EffectiveConvexity ?? double.NaN).ToArray(), "var(--s4)") { Markers = true }])" XLabel="coupon %" Markers="[atm]" IncludeZero="true" Height="170" />
+            </Card>
+            <Card Title="Spreads" Subtitle="Same OAS everywhere; the Z-spread adds the option cost, which peaks near the money">
+                <Chart Series="@([new ChartSeries("Z-spread", x, rows.Select(r => (r.ZSpread ?? double.NaN) * 1e4).ToArray(), "var(--s2)") { Markers = true }, new ChartSeries("option cost", x, rows.Select(r => (r.OptionCost ?? double.NaN) * 1e4).ToArray(), "var(--s4)", SeriesKind.Bars), new ChartSeries("OAS", x, rows.Select(r => r.Oas * 1e4).ToArray(), "var(--s1)") { Dashed = true }])" XLabel="coupon %" YLabel="bp" Markers="[atm]" />
+            </Card>
+            <Card Title="Speeds and life">
+                <Chart Series="@([new ChartSeries("1y CPR %", x, rows.Select(r => r.Cpr1y * 100).ToArray(), "var(--s3)") { Markers = true }, new ChartSeries("WAL (years)", x, rows.Select(r => r.Wal).ToArray(), "var(--s5)") { Markers = true }])" XLabel="coupon %" Markers="[atm]" />
+            </Card>
+        </div>
+    }
+</NeedsDeal>
+
+@code {
+    private string _coupons = "";
+    private double? _oas, _gross;
+    private int _paths = 2048;
+
+    protected override void OnInitialized()
+    {
+        Ws.Changed += Refresh;
+        if (Ws.Deal is { } d)
+        {
+            // Centre the stack on the at-the-money coupon, rounded to half a point.
+            double atm = Math.Round((d.Market.MortgageRate - Gross(d)) * 200) / 2;
+            _coupons = $"{atm - 2:0.0}:{atm + 2:0.0}:0.5";
+        }
+    }
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Ws.Changed -= Refresh;
+
+    private double Oas(PricedDeal d) => _oas ?? d.Quoted.First().Oas ?? d.Request.Oas;
+    private double Gross(PricedDeal d) => _gross ?? d.Market.Pool.Wac - d.Market.Pool.NetCoupon;
+
+    private async Task Run(PricedDeal deal)
+    {
+        var coupons = Fmt.ParseRange(_coupons).Where(c => c > 0 && c < 20).Select(c => c / 100).ToList();
+        if (coupons.Count == 0) return;
+        double oas = Oas(deal), gross = Gross(deal);
+        int paths = Math.Max(_paths, 64);
+        await Ws.RunAsync("stack", (desk, d) => desk.CouponStack(d, coupons, oas, gross, paths));
+    }
+}

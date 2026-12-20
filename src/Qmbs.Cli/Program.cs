@@ -8,6 +8,7 @@ using Qmbs.MarketData;
 using Qmbs.Models;
 using Qmbs.Prepayment;
 using Qmbs.Pricing;
+using Qmbs.Requests;
 
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;

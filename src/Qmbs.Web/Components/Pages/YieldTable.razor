@@ -1,0 +1,116 @@
+@page "/yield"
+@implements IDisposable
+@inject Workspace Ws
+
+<PageTitle>Price / yield · qmbs</PageTitle>
+
+<div class="page-head">
+    <h1>Price / yield table</h1>
+    <p>The static view traders quote from: bond-equivalent yield of the collateral's cash flows at each price and prepayment speed. The first column uses the deal's own model along today's forward path; the rest are constant PSA speeds. Unlike the OAS, it ignores where rates may go.</p>
+</div>
+
+<NeedsDeal Context="deal">
+    <Card>
+        <div class="controls">
+            <ScaledInput Label="Centre price" Value="Centre(deal)" ValueChanged="v => _centre = v" />
+            <label class="field"><span>Step <em>32nds</em></span><input type="number" @bind="_step32" /></label>
+            <label class="field"><span>Rows</span><input type="number" @bind="_rows" /></label>
+            <label class="field" style="min-width:260px"><span>PSA speeds</span><input @bind="_speeds" /></label>
+            <button class="btn primary" @onclick="() => Run(deal)" disabled="@Ws.Busy">Build table</button>
+        </div>
+    </Card>
+
+    @if (Ws.Result<PriceYieldTable>("yield") is { } t)
+    {
+        int mid = t.Prices.Length / 2;
+        <Card Title="@($"{deal.Market.Pool.Id}: yield (BEY %) by price and speed")">
+            <div class="table-wrap">
+                <table class="data">
+                    <thead>
+                        <tr><th>Price</th><th>32nds</th>@foreach (var c in t.Speeds) { <th>@c.Label</th> }</tr>
+                    </thead>
+                    <tbody>
+                        @for (int i = 0; i < t.Prices.Length; i++)
+                        {
+                            <tr class="@(i == mid ? "base" : "")">
+                                <td>@Fmt.Num(t.Prices[i], 4)</td>
+                                <td>@Fmt.Ticks(t.Prices[i])</td>
+                                @for (int j = 0; j < t.Speeds.Count; j++)
+                                {
+                                    <td>@Fmt.Num(t.Yields[i, j] * 100, 3)</td>
+                                }
+                            </tr>
+                        }
+                        <tr><td colspan="2" class="muted">1y CPR</td>@foreach (var c in t.Speeds) { <td>@Fmt.Pct(c.FirstYearCpr, 1)</td> }</tr>
+                        <tr><td colspan="2" class="muted">WAL (years)</td>@foreach (var c in t.Speeds) { <td>@Fmt.Num(c.Wal)</td> }</tr>
+                        <tr><td colspan="2" class="muted">Mod. duration</td>@foreach (var c in t.Speeds) { <td>@Fmt.Num(c.ModifiedDuration)</td> }</tr>
+                        <tr><td colspan="2" class="muted">I-spread at WAL (bp)</td>@foreach (var c in t.Speeds) { <td>@Fmt.Num(c.ISpreadBp, 0)</td> }</tr>
+                    </tbody>
+                </table>
+            </div>
+            <p class="card-sub">Duration and spread are at the centre price. I-spread compares the yield with the curve's zero rate at the WAL, both semi-annual.</p>
+        </Card>
+        <div class="grid-charts">
+            <Card Title="Yield vs speed" Subtitle="At the centre price: a premium yields less the faster it prepays, a discount more">
+                <Chart Series="YieldSeries(t)" XLabel="PSA" YFormat="@(y => y.ToString("0.00", CultureInfo.InvariantCulture) + "%")" />
+            </Card>
+            <Card Title="Cash-flow schedule" Subtitle="Static projection for the chosen speed">
+                <Actions>
+                    <select @bind="_schedule">
+                        @for (int j = 0; j < t.Speeds.Count; j++)
+                        {
+                            <option value="@j">@t.Speeds[j].Label</option>
+                        }
+                    </select>
+                </Actions>
+                <ChildContent>
+                    <Chart Series="Schedule(deal, t)" XLabel="years" />
+                </ChildContent>
+            </Card>
+        </div>
+    }
+</NeedsDeal>
+
+@code {
+    private double? _centre;
+    private int _step32 = 8;
+    private int _rows = 9;
+    private string _speeds = "75, 100, 150, 200, 300, 400, 600";
+    private int _schedule;
+
+    protected override void OnInitialized() => Ws.Changed += Refresh;
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Ws.Changed -= Refresh;
+
+    /// <summary>The deal's price rounded to the nearest 32nd.</summary>
+    private double Centre(PricedDeal deal) => _centre ?? Math.Round((deal.Quoted.First().MarketPrice ?? deal.Quoted.First().Price) * 32) / 32;
+
+    private async Task Run(PricedDeal deal)
+    {
+        int rows = Math.Clamp(_rows | 1, 3, 41);
+        double c = Centre(deal), step = _step32 / 32.0;
+        var prices = Enumerable.Range(-(rows / 2), rows).Select(i => c + i * step).ToArray();
+        var speeds = Fmt.ParseList(_speeds).Where(s => s >= 0).ToArray();
+        await Ws.RunAsync("yield", (_, d) => PriceYieldTables.Build(d, prices, speeds));
+    }
+
+    private static IReadOnlyList<ChartSeries> YieldSeries(PriceYieldTable t)
+    {
+        int mid = t.Prices.Length / 2;
+        var psa = t.Speeds.Skip(1).Select(c => ((Qmbs.Prepayment.PsaModel)c.Model).Speed).ToArray();
+        var y = Enumerable.Range(1, t.Speeds.Count - 1).Select(j => t.Yields[mid, j] * 100).ToArray();
+        return [new ChartSeries($"@ {t.Prices[mid]:0.###}", psa, y, "var(--s1)") { Markers = true }];
+    }
+
+    private IReadOnlyList<ChartSeries> Schedule(PricedDeal deal, PriceYieldTable t)
+    {
+        var rows = DeskEngine.Project(deal, t.Speeds[Math.Clamp(_schedule, 0, t.Speeds.Count - 1)].Model);
+        var x = rows.Select(r => r.Period / 12.0).ToArray();
+        return
+        [
+            new ChartSeries("Scheduled principal", x, rows.Select(r => r.ScheduledPrincipal).ToArray(), "var(--s1)"),
+            new ChartSeries("Prepayment", x, rows.Select(r => r.Prepayment).ToArray(), "var(--s2)"),
+            new ChartSeries("Interest", x, rows.Select(r => r.Interest).ToArray(), "var(--s3)"),
+        ];
+    }
+}

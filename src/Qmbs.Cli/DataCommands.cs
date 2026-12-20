@@ -5,6 +5,7 @@ using Qmbs.Data.Analytics;
 using Qmbs.Data.Sources;
 using Qmbs.Data.Storage;
 using Qmbs.MarketData;
+using Qmbs.Requests;
 
 namespace Qmbs.Cli;
 

@@ -1,0 +1,18 @@
+<div class="tile @Tone" title="@Hint">
+    <div class="tile-label">@Label</div>
+    <div class="tile-value">@Value<small>@Unit</small></div>
+    @if (Sub is not null)
+    {
+        <div class="tile-sub">@Sub</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public string Value { get; set; } = "";
+    [Parameter] public string? Unit { get; set; }
+    [Parameter] public string? Sub { get; set; }
+    [Parameter] public string? Hint { get; set; }
+    /// <summary>Optional CSS class: good, bad or warn.</summary>
+    [Parameter] public string? Tone { get; set; }
+}

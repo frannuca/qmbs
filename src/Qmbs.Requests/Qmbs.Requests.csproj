@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Qmbs.Requests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Qmbs.Pricing/Qmbs.Pricing.csproj" />
+    <ProjectReference Include="../Qmbs.Data/Qmbs.Data.csproj" />
+  </ItemGroup>
+</Project>

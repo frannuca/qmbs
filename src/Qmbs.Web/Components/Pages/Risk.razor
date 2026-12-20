@@ -1,0 +1,203 @@
+@page "/risk"
+@implements IDisposable
+@inject Workspace Ws
+
+<PageTitle>Risk · qmbs</PageTitle>
+
+<div class="page-head">
+    <h1>Risk &amp; scenarios</h1>
+    <p>Re-simulates the deal under rate, volatility and prepayment scenarios, holding every security at its base OAS and using the same random numbers, so differences between rows come from the scenario and not from simulation noise.</p>
+</div>
+
+<NeedsDeal Context="deal">
+    <Card Title="Scenario settings">
+        <div class="controls">
+            <label class="field"><span>Rate shifts <em>bp, from:to:step</em></span><input @bind="_shifts" /></label>
+            <label class="field"><span>Vol multipliers</span><input @bind="_vols" /></label>
+            <label class="field"><span>Speed multipliers</span><input @bind="_speeds" /></label>
+            <label class="field"><span>Paths</span><input type="number" @bind="_paths" /></label>
+            <ScaledInput Label="Position face" Value="Face(deal)" ValueChanged="v => _face = v" />
+            <button class="btn primary" @onclick="() => RunAll(deal)" disabled="@Ws.Busy">@(Ws.Busy ? "Running…" : "Run all scenarios")</button>
+        </div>
+    </Card>
+
+    @if (Ws.Result<IReadOnlyList<ScenarioRow>>("risk.shocks") is { } shocks)
+    {
+        var baseRow = shocks.FirstOrDefault(r => r.Parameter == 0) ?? shocks[shocks.Count / 2];
+        var names = deal.Quoted.Select(s => s.Name).ToList();
+        <div class="grid-charts">
+            <Card Title="Price / rate profile" Subtitle="Constant OAS. Dashed: the straight line implied by effective duration alone; the gap to the curve is convexity.">
+                <Chart Series="ProfileSeries(deal, shocks, names)" XLabel="parallel shift (bp)" YLabel="price" Markers="[0.0]" />
+            </Card>
+            <Card Title="Projected speed" Subtitle="Collateral CPR over the next 12 months, pooled across paths">
+                <Chart Series="@([new ChartSeries("1y CPR", shocks.Select(r => r.Parameter).ToArray(), shocks.Select(r => r.Cpr1y).ToArray(), "var(--s3)") { Markers = true }])" XLabel="parallel shift (bp)" YFormat="Pct0" Markers="[0.0]" />
+            </Card>
+        </div>
+        <Card Title="Rate shocks" Subtitle="@($"P&L on {Fmt.Money(Face(deal))} face of {names[0]}; local duration and convexity are central differences between neighbouring rows.")">
+            <div class="table-wrap">
+                <table class="data">
+                    <thead>
+                        <tr>
+                            <th>Shift bp</th><th>Mtg rate</th><th>1y CPR</th>
+                            @foreach (var n in names)
+                            {
+                                <th>@n</th><th>Δ</th>
+                            }
+                            <th>P&amp;L</th><th>Local dur</th><th>Local cvx</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (int i = 0; i < shocks.Count; i++)
+                        {
+                            var r = shocks[i];
+                            double p = r.Prices[names[0]], p0 = baseRow.Prices[names[0]];
+                            double pnl = (p - p0) / 100 * Face(deal);
+                            <tr class="@(r == baseRow ? "base" : "")">
+                                <td>@Fmt.Signed(r.Parameter, 0)</td>
+                                <td>@Fmt.Pct(r.MortgageRate)</td>
+                                <td>@Fmt.Pct(r.Cpr1y, 1)</td>
+                                @foreach (var n in names)
+                                {
+                                    <td>@Fmt.Num(r.Prices[n], 3)</td>
+                                    <td class="@(r.Prices[n] >= baseRow.Prices[n] ? "pos" : "neg")">@Fmt.Signed(r.Prices[n] - baseRow.Prices[n], 3)</td>
+                                }
+                                <td class="@(pnl >= 0 ? "pos" : "neg")">@Fmt.Signed(pnl, 0)</td>
+                                <td>@Fmt.Num(LocalDuration(shocks, i, names[0]))</td>
+                                <td>@Fmt.Num(LocalConvexity(shocks, i, names[0]))</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </Card>
+    }
+
+    <div class="grid-charts">
+        @if (Ws.Result<IReadOnlyList<VolRow>>("risk.vol") is { } vol)
+        {
+            var names = deal.Quoted.Select(s => s.Name).ToList();
+            <Card Title="Volatility" Subtitle="Higher vol makes the borrowers' call worth more: lower price at constant OAS, or a lower OAS for the same market price.">
+                <Chart Series="VolPriceSeries(vol, names)" XLabel="short-rate σ (bp)" YLabel="price at constant OAS" />
+                @if (vol.Any(v => v.OasAtMarket.Count > 0))
+                {
+                    <Chart Series="VolOasSeries(vol, names)" XLabel="short-rate σ (bp)" YLabel="OAS at market price (bp)" />
+                }
+                <table class="data">
+                    <thead><tr><th>σ ×</th><th>σ bp</th>@foreach (var n in names) { <th>@n</th><th>OAS @@ mkt</th> }</tr></thead>
+                    <tbody>
+                        @foreach (var v in vol)
+                        {
+                            <tr class="@(Math.Abs(v.Multiplier - 1) < 1e-9 ? "base" : "")">
+                                <td>@Fmt.Num(v.Multiplier)</td><td>@Fmt.Num(v.Sigma * 1e4, 1)</td>
+                                @foreach (var n in names)
+                                {
+                                    <td>@Fmt.Num(v.Prices[n], 3)</td><td>@(v.OasAtMarket.TryGetValue(n, out double o) ? Fmt.Bp(o, 1) : "–")</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </Card>
+        }
+        @if (Ws.Result<IReadOnlyList<ScenarioRow>>("risk.speeds") is { } speeds)
+        {
+            var names = deal.Quoted.Select(s => s.Name).ToList();
+            <Card Title="Prepayment model risk" Subtitle="Every speed parameter scaled. Premiums lose and discounts gain when speeds rise; IOs are the most exposed.">
+                <Chart Series="SpeedSeries(speeds, names)" XLabel="speed multiplier" YLabel="price at constant OAS" Markers="[1.0]" />
+                <table class="data">
+                    <thead><tr><th>Speed ×</th><th>1y CPR</th>@foreach (var n in names) { <th>@n</th><th>Δ</th> }</tr></thead>
+                    <tbody>
+                        @{ var b = speeds.FirstOrDefault(r => Math.Abs(r.Parameter - 1) < 1e-9) ?? speeds[0]; }
+                        @foreach (var r in speeds)
+                        {
+                            <tr class="@(r == b ? "base" : "")">
+                                <td>@Fmt.Num(r.Parameter)</td><td>@Fmt.Pct(r.Cpr1y, 1)</td>
+                                @foreach (var n in names)
+                                {
+                                    <td>@Fmt.Num(r.Prices[n], 3)</td>
+                                    <td class="@(r.Prices[n] >= b.Prices[n] ? "pos" : "neg")">@Fmt.Signed(r.Prices[n] - b.Prices[n], 3)</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </Card>
+        }
+    </div>
+</NeedsDeal>
+
+@code {
+    private string _shifts = "-300:300:50";
+    private string _vols = "0.25:2:0.25";
+    private string _speeds = "0.5:2:0.25";
+    private int? _paths;
+    private double? _face;
+    private static readonly string[] Colors = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)"];
+
+    protected override void OnInitialized()
+    {
+        Ws.Changed += Refresh;
+        // Same paths as the valuation, so the zero-shift row reproduces the deal price exactly.
+        _paths = Ws.Deal?.Request.Settings.Simulation.Paths ?? 4096;
+    }
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Ws.Changed -= Refresh;
+
+    private static string Pct0(double y) => (y * 100).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+
+    private double Face(PricedDeal deal) => _face ?? deal.Quoted.First().Face;
+
+    private async Task RunAll(PricedDeal deal)
+    {
+        var shifts = Fmt.ParseRange(_shifts);
+        if (!shifts.Contains(0)) shifts = shifts.Append(0).OrderBy(x => x).ToList();
+        var vols = Fmt.ParseRange(_vols);
+        if (!vols.Contains(1)) vols = vols.Append(1).OrderBy(x => x).ToList();
+        var speeds = Fmt.ParseRange(_speeds);
+        if (!speeds.Contains(1)) speeds = speeds.Append(1).OrderBy(x => x).ToList();
+        int? paths = _paths is > 0 ? _paths : null;
+        if (await Ws.RunAsync("risk.shocks", (desk, d) => desk.RateShocks(d, shifts, paths)))
+            if (await Ws.RunAsync("risk.vol", (desk, d) => desk.VolScan(d, vols, paths)))
+                await Ws.RunAsync("risk.speeds", (desk, d) => desk.PrepaymentScan(d, speeds, paths));
+    }
+
+    private static double? LocalDuration(IReadOnlyList<ScenarioRow> rows, int i, string name)
+    {
+        if (i == 0 || i == rows.Count - 1) return null;
+        double dy = (rows[i + 1].Parameter - rows[i - 1].Parameter) * 1e-4;
+        return (rows[i - 1].Prices[name] - rows[i + 1].Prices[name]) / (rows[i].Prices[name] * dy);
+    }
+
+    private static double? LocalConvexity(IReadOnlyList<ScenarioRow> rows, int i, string name)
+    {
+        if (i == 0 || i == rows.Count - 1) return null;
+        double h = (rows[i + 1].Parameter - rows[i].Parameter) * 1e-4, k = (rows[i].Parameter - rows[i - 1].Parameter) * 1e-4;
+        if (Math.Abs(h - k) > 1e-12) return null;
+        return (rows[i - 1].Prices[name] + rows[i + 1].Prices[name] - 2 * rows[i].Prices[name]) / (rows[i].Prices[name] * h * h);
+    }
+
+    private static IReadOnlyList<ChartSeries> ProfileSeries(PricedDeal deal, IReadOnlyList<ScenarioRow> rows, List<string> names)
+    {
+        var x = rows.Select(r => r.Parameter).ToArray();
+        var list = names.Take(6).Select((n, j) => new ChartSeries(n, x, rows.Select(r => r.Prices[n]).ToArray(), Colors[j]) { Markers = true }).ToList();
+        var main = deal.Quoted.First();
+        var b = rows.FirstOrDefault(r => r.Parameter == 0);
+        if (main.EffectiveDuration is double dur && b is not null)
+        {
+            double p0 = b.Prices[main.Name];
+            list.Add(new ChartSeries($"{main.Name} duration only", x, x.Select(s => p0 * (1 - dur * s * 1e-4)).ToArray(), Colors[0]) { Dashed = true, Width = 1.2 });
+        }
+        return list;
+    }
+
+    private static IReadOnlyList<ChartSeries> VolPriceSeries(IReadOnlyList<VolRow> rows, List<string> names) =>
+        names.Take(6).Select((n, j) => new ChartSeries(n, rows.Select(r => r.Sigma * 1e4).ToArray(), rows.Select(r => r.Prices[n]).ToArray(), Colors[j]) { Markers = true }).ToList();
+
+    private static IReadOnlyList<ChartSeries> VolOasSeries(IReadOnlyList<VolRow> rows, List<string> names) =>
+        names.Take(6).Where(n => rows.All(r => r.OasAtMarket.ContainsKey(n)))
+            .Select((n, j) => new ChartSeries($"{n} OAS", rows.Select(r => r.Sigma * 1e4).ToArray(), rows.Select(r => r.OasAtMarket[n] * 1e4).ToArray(), Colors[j]) { Markers = true }).ToList();
+
+    private static IReadOnlyList<ChartSeries> SpeedSeries(IReadOnlyList<ScenarioRow> rows, List<string> names) =>
+        names.Take(6).Select((n, j) => new ChartSeries(n, rows.Select(r => r.Parameter).ToArray(), rows.Select(r => r.Prices[n]).ToArray(), Colors[j]) { Markers = true }).ToList();
+}

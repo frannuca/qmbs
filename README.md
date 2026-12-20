@@ -2,7 +2,8 @@
 
 Monte Carlo pricing and risk for agency mortgage-backed securities: pass-throughs, IO/PO strips and CMOs
 (sequential, PAC/support). Everything is .NET 10: the domain model, the orchestration and a parallel
-Monte Carlo kernel for the hot loops. Jupyter notebooks drive it from Python for research. The methodology follows `docs/MBS_Theory.pdf`; see
+Monte Carlo kernel for the hot loops. A Blazor web front end puts it on a trading desk's screen; Jupyter notebooks
+drive it from Python for research. The methodology follows `docs/MBS_Theory.pdf`; see
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for a short design overview and
 [`docs/qmbs_code_guide.pdf`](docs/qmbs_code_guide.pdf) for the full code guide (LaTeX source in `docs/latex/`,
 rebuild with `scripts/docs.sh`).
@@ -18,6 +19,7 @@ $Q cashflows examples/umbs30_hullwhite.json --psa 150 --price 100.5
 $Q calibrate examples/umbs30_hullwhite.json        # Hull–White fit to swaption vols
 $Q bench     examples/toy_vasicek.json --paths 20000           # kernel speed; checks thread-count determinism
 $Q data help                                       # loan database: import agency files, FRED, cohorts, speeds
+scripts/web.sh                                     # desk front end on http://localhost:5285
 scripts/notebooks.sh                               # JupyterLab on notebooks/
 scripts/docs.sh                                    # rebuild docs/qmbs_code_guide.pdf (needs LuaLaTeX)
 ```
@@ -25,6 +27,26 @@ scripts/docs.sh                                    # rebuild docs/qmbs_code_guid
 Add `--json` to any command for machine-readable output (that is how the notebooks drive the pricer).
 
 Requirements: .NET SDK 10; Python ≥ 3.12 for the notebooks.
+
+## Web front end (Blazor)
+
+`scripts/web.sh` starts an ASP.NET Core Blazor Server app on http://localhost:5285. It runs the same pricing code as
+the CLI, in process, and keeps one working deal per browser session. Every page analyses the deal valued on the
+Pricer page:
+
+| Page | What a trader gets |
+|---|---|
+| Pricer | Deal ticket (template, collateral, quote, curve quotes, Hull–White and calibration, mortgage-rate map, S-curve, simulation and risk settings); price and 32nds, OAS, Z-spread, option cost, effective duration and convexity, WAL, incentive; per-security table for CMOs and strips; key-rate durations; expected cash flows; the curve; the vol-calibration fit; desk notes that flag in/out of the money, negative convexity, option-cost share and Monte Carlo noise |
+| Risk & scenarios | Parallel shocks at constant OAS: price/rate profile against the duration-only line, P&L on a position, local duration and convexity, projected 1y CPR; volatility scan (price at constant OAS and OAS at the market price); prepayment-speed scan |
+| Simulation paths | 5–95% and 25–75% fans of the short rate, mortgage rate, CPR and pool factor; sample paths; distribution of per-path prices |
+| Price / yield table | Bond-equivalent yields by price (in 32nds) and PSA speed, with WAL, modified duration, I-spread and 1y CPR per speed, and the static cash-flow schedule |
+| Coupon stack | Pass-throughs across coupons at one OAS: price compression, duration, convexity, Z-spread and option cost against the at-the-money coupon |
+| Hedging | DV01 and KR01 for a position, pay-fixed par-swap notionals per key rate, and the convexity P&L left after a duration hedge |
+| Loan data & speeds | Database summary; cohort pool (use it as collateral); speed history against the refinancing incentive; empirical S-curve against the model, with a least-squares fit you can apply; Treasury curve and PMMS spread for a date (use it as the market) |
+| Request JSON | The deal as a `qmbs` request: edit tranches and anything else, apply, download |
+
+Set `QMBS_DB` (or `Qmbs:Database` in `src/Qmbs.Web/appsettings.json`) to point it at a loan database. The analytics
+behind the pages live in `src/Qmbs.Desk` and are unit-tested (`DeskTests`).
 
 ## Learning the code: tutorial tests
 
@@ -56,7 +78,10 @@ dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial.RefinancingSCurve"  
 | `src/Qmbs.Instruments` | Pools, static projector, pass-through, IO/PO, CMO waterfall (sequential, PAC, support, residual) |
 | `src/Qmbs.Pricing` | Monte Carlo engine, OAS / Z-spread / option cost, effective and key-rate risk, static yield analytics |
 | `src/Qmbs.Data` | Loan data collection: Freddie Mac / Fannie Mae loan-level parsers, FRED collector, SQLite store, cohort pools, historical speeds, Treasury curve |
-| `src/Qmbs.Cli` | `qmbs` command-line tool, JSON request schema, `qmbs data` commands |
+| `src/Qmbs.Requests` | JSON request schema (`RequestDto`) and its mapping to domain objects (`RequestMapper`), shared by the CLI and the web app |
+| `src/Qmbs.Desk` | Desk analytics: scenario scans, path fans, coupon stack, price/yield table, hedging, deal notes, empirical S-curve and its fit |
+| `src/Qmbs.Web` | Blazor Server front end (`scripts/web.sh`) |
+| `src/Qmbs.Cli` | `qmbs` command-line tool and `qmbs data` commands |
 | `tests/Qmbs.Tests` | xUnit: theorems of the notes as tests, solvers, curves, models, kernel determinism, pricing invariants; `Tutorial/` is a step-by-step learning path |
 | `notebooks/` | Research notebooks and `qmbs_nb.py` (CLI driver + in-process kernel binding via pythonnet) |
 | `examples/` | Request files (all market data is illustrative) |

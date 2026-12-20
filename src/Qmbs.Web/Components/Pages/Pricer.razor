@@ -1,0 +1,432 @@
+@page "/"
+@implements IDisposable
+@inject Workspace Ws
+
+<PageTitle>Pricer · qmbs</PageTitle>
+
+<div class="page-head">
+    <h1>Pricer</h1>
+    <p>Set up a pool, a market and a prepayment model, then value it by Monte Carlo: price, OAS, Z-spread, option cost, effective and key-rate durations.</p>
+</div>
+
+<div class="split">
+    <div class="ticket">
+        <Card Title="Deal">
+            <label class="field wide">
+                <span>Template</span>
+                <select value="@Ws.TemplateName" @onchange="e => Ws.LoadTemplate(e.Value!.ToString()!)">
+                    @if (Ws.TemplateName is null)
+                    {
+                        <option value="">(custom)</option>
+                    }
+                    @foreach (var name in Ws.Templates.Keys)
+                    {
+                        <option value="@name">@name</option>
+                    }
+                </select>
+            </label>
+            <div class="grid2">
+                <label class="field">
+                    <span>Valuation date</span>
+                    <input type="date" value="@Dto.ValuationDate.ToString("yyyy-MM-dd")" @onchange="SetDate" />
+                </label>
+                <label class="field">
+                    <span>Structure</span>
+                    <input value="@StructureLabel" disabled title="Edit tranches on the Request JSON page" />
+                </label>
+            </div>
+            <button class="btn primary block" @onclick="Ws.PriceAsync" disabled="@Ws.Busy">@(Ws.Busy ? "Pricing…" : Ws.Deal is null ? "Price" : "Re-price")</button>
+        </Card>
+
+        <Card Title="Collateral">
+            @if (Dto.Collateral.FromDatabase is { } c)
+            {
+                <p class="note">Built from the loan database: @(c.Agency ?? "all agencies"), vintage @(c.Vintage?.ToString() ?? $"{c.VintageFrom}–{c.VintageTo}"). The numbers below are ignored; use <a href="data">Loan data</a> to fix the pool instead.</p>
+            }
+            <div class="grid2">
+                <label class="field"><span>Pool id</span><input value="@Dto.Collateral.Id" @onchange="SetPoolId" /></label>
+                <ScaledInput Label="Balance" Value="Dto.Collateral.Balance" ValueChanged="v => Set(() => Dto.Collateral.Balance = v ?? Dto.Collateral.Balance)" />
+                <ScaledInput Label="WAC" Unit="%" Scale="100" Value="Dto.Collateral.Wac" ValueChanged="v => Set(() => Dto.Collateral.Wac = v ?? Dto.Collateral.Wac)" Hint="Gross weighted-average note rate paid by borrowers" />
+                <ScaledInput Label="Net coupon" Unit="%" Scale="100" Value="Dto.Collateral.NetCoupon" ValueChanged="v => Set(() => Dto.Collateral.NetCoupon = v ?? Dto.Collateral.NetCoupon)" Hint="Pass-through rate paid to investors" />
+                <label class="field"><span>WAM <em>months</em></span><input type="number" @bind="Dto.Collateral.Wam" @bind:after="Edited" /></label>
+                <label class="field"><span>WALA <em>months</em></span><input type="number" @bind="Dto.Collateral.Wala" @bind:after="Edited" /></label>
+                <label class="field"><span>Payment delay <em>days</em></span><input type="number" @bind="Dto.Collateral.PaymentDelayDays" @bind:after="Edited" title="UMBS 24, Ginnie I 14, Ginnie II 19" /></label>
+            </div>
+        </Card>
+
+        <Card Title="Quote">
+            <p class="card-sub">Give a price to solve the OAS, or leave a security unquoted to price it at the OAS below.</p>
+            @foreach (var key in (Dto.MarketPrices ?? []).Keys.ToList())
+            {
+                <div class="row-inline">
+                    <ScaledInput Label="@($"Price {key}")" Value="Dto.MarketPrices![key]" ValueChanged="v => Set(() => { if (v is double p) Dto.MarketPrices![key] = p; })" />
+                    <span class="ticks">@Fmt.Ticks(Dto.MarketPrices![key])</span>
+                    <button class="btn ghost" title="Remove quote" @onclick="() => Set(() => Dto.MarketPrices!.Remove(key))">✕</button>
+                </div>
+            }
+            @if (Dto.Structure.Type.Equals("passThrough", StringComparison.OrdinalIgnoreCase) && !(Dto.MarketPrices?.ContainsKey(Dto.Collateral.Id) ?? false))
+            {
+                <button class="btn ghost" @onclick="AddCollateralQuote">+ Quote @Dto.Collateral.Id</button>
+            }
+            <ScaledInput Label="OAS for unquoted securities" Unit="bp" Scale="10000" Value="Dto.Oas" ValueChanged="v => Set(() => Dto.Oas = v ?? 0)" />
+        </Card>
+
+        <Card Title="Curve">
+            <p class="card-sub">@CurveLabel</p>
+            @if (Dto.Market.Curve.Quotes is { } quotes)
+            {
+                <table class="mini">
+                    <thead><tr><th>Type</th><th>Tenor</th><th>Rate %</th></tr></thead>
+                    <tbody>
+                        @foreach (var q in quotes)
+                        {
+                            <tr>
+                                <td>@q.Type</td>
+                                <td>@q.Tenor</td>
+                                <td><input class="cell" type="number" step="any" value="@((q.Rate * 100).ToString("0.####", CultureInfo.InvariantCulture))" @onchange="e => SetRate(e, r => q.Rate = r)" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else if (Dto.Market.Curve.ZeroRates is { } zeros)
+            {
+                <table class="mini">
+                    <thead><tr><th>Tenor</th><th>Zero %</th></tr></thead>
+                    <tbody>
+                        @foreach (var z in zeros)
+                        {
+                            <tr>
+                                <td>@z.Tenor</td>
+                                <td><input class="cell" type="number" step="any" value="@((z.Rate * 100).ToString("0.####", CultureInfo.InvariantCulture))" @onchange="e => SetRate(e, r => z.Rate = r)" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else if (Dto.Market.Curve.FromDatabase is null)
+            {
+                <ScaledInput Label="Flat zero rate" Unit="%" Scale="100" Value="Dto.Market.Curve.FlatRate" ValueChanged="v => Set(() => Dto.Market.Curve.FlatRate = v)" />
+            }
+            <div class="btn-row">
+                <button class="btn ghost" @onclick="() => ShiftCurve(-0.0025)">−25bp</button>
+                <button class="btn ghost" @onclick="() => ShiftCurve(0.0025)">+25bp</button>
+            </div>
+        </Card>
+
+        <Card Title="Rate model">
+            <div class="grid2">
+                <label class="field">
+                    <span>Model</span>
+                    <select @bind="Dto.Market.RateModel.Type" @bind:after="Edited">
+                        <option value="hullWhite">Hull–White 1F</option>
+                        <option value="vasicekToy">Vasicek (toy)</option>
+                    </select>
+                </label>
+                <ScaledInput Label="κ mean reversion" Value="Dto.Market.RateModel.Kappa" ValueChanged="v => Set(() => Dto.Market.RateModel.Kappa = v ?? Dto.Market.RateModel.Kappa)" />
+                <ScaledInput Label="σ" Unit="bp/yr" Scale="10000" Value="Dto.Market.RateModel.Sigma" ValueChanged="v => Set(() => Dto.Market.RateModel.Sigma = v ?? Dto.Market.RateModel.Sigma)" Disabled="@(Dto.Market.RateModel.Calibrate is not null)" Hint="Normal short-rate volatility; overwritten when calibrating" />
+            </div>
+            @if (Dto.Market.RateModel.Calibrate is { } cal)
+            {
+                <div class="grid2">
+                    <label class="field">
+                        <span>Calibrate to swaptions</span>
+                        <select @bind="cal.Mode" @bind:after="Edited">
+                            <option value="sigma">σ only</option>
+                            <option value="kappaSigma">κ and σ</option>
+                        </select>
+                    </label>
+                    <label class="field check"><input type="checkbox" checked @onchange="() => Set(() => Dto.Market.RateModel.Calibrate = null)" /> <span>use calibration</span></label>
+                </div>
+                <table class="mini">
+                    <thead><tr><th>Expiry</th><th>Tenor</th><th>Normal vol bp</th></tr></thead>
+                    <tbody>
+                        @foreach (var sw in cal.Swaptions)
+                        {
+                            <tr>
+                                <td>@sw.Expiry</td>
+                                <td>@sw.Tenor</td>
+                                <td><input class="cell" type="number" step="any" value="@sw.NormalVolBp.ToString(CultureInfo.InvariantCulture)" @onchange="e => SetRate(e, v => sw.NormalVolBp = v, 1)" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            <div class="grid2">
+                <label class="field">
+                    <span>Mortgage rate</span>
+                    <select @bind="Dto.Market.MortgageRate.Kind" @bind:after="Edited">
+                        <option value="tenorYield">Model yield + spread</option>
+                        <option value="shortRateProxy">Short rate + spread</option>
+                    </select>
+                </label>
+                <ScaledInput Label="Spread" Unit="bp" Scale="10000" Value="Dto.Market.MortgageRate.Spread" ValueChanged="v => Set(() => Dto.Market.MortgageRate.Spread = v ?? Dto.Market.MortgageRate.Spread)" Disabled="@(Dto.Market.MortgageRate.SpreadFromDatabase is not null)" />
+                @if (Dto.Market.MortgageRate.Kind == "tenorYield")
+                {
+                    <ScaledInput Label="Yield tenor" Unit="years" Value="Dto.Market.MortgageRate.TenorYears" ValueChanged="v => Set(() => Dto.Market.MortgageRate.TenorYears = v ?? 10)" />
+                }
+            </div>
+        </Card>
+
+        <Card Title="Prepayment">
+            <label class="field wide">
+                <span>Model</span>
+                <select @bind="Dto.Prepayment.Type" @bind:after="Edited">
+                    <option value="refinance">Refinance S-curve (rate dependent)</option>
+                    <option value="psa">PSA</option>
+                    <option value="cpr">Constant CPR</option>
+                </select>
+            </label>
+            @switch (Dto.Prepayment.Type.ToLowerInvariant())
+            {
+                case "psa":
+                    <ScaledInput Label="Speed" Unit="% PSA" Value="Dto.Prepayment.Speed ?? 100" ValueChanged="v => Set(() => Dto.Prepayment.Speed = v)" />
+                    break;
+                case "cpr":
+                    <ScaledInput Label="CPR" Unit="%" Scale="100" Value="Dto.Prepayment.Cpr ?? 0.06" ValueChanged="v => Set(() => Dto.Prepayment.Cpr = v)" />
+                    break;
+                default:
+                    var d = new Qmbs.Prepayment.RefinanceModel();
+                    <div class="grid2">
+                        <ScaledInput Label="Turnover" Unit="% CPR" Scale="100" Value="Dto.Prepayment.TurnoverCpr ?? d.TurnoverCpr" ValueChanged="v => Set(() => Dto.Prepayment.TurnoverCpr = v)" Hint="Housing turnover: speed with no refinancing incentive" />
+                        <ScaledInput Label="Refi max" Unit="% CPR" Scale="100" Value="Dto.Prepayment.RefiMaxCpr ?? d.RefiMaxCpr" ValueChanged="v => Set(() => Dto.Prepayment.RefiMaxCpr = v)" Hint="Extra CPR when deep in the money" />
+                        <ScaledInput Label="Midpoint" Unit="bp" Scale="10000" Value="Dto.Prepayment.RefiMidpoint ?? d.RefiMidpoint" ValueChanged="v => Set(() => Dto.Prepayment.RefiMidpoint = v)" Hint="Incentive at which refinancing runs at half its maximum" />
+                        <ScaledInput Label="Slope" Value="Dto.Prepayment.RefiSlope ?? d.RefiSlope" ValueChanged="v => Set(() => Dto.Prepayment.RefiSlope = v)" Hint="Steepness of the S-curve per unit incentive" />
+                        <ScaledInput Label="Ramp" Unit="months" Value="Dto.Prepayment.RampMonths ?? d.RampMonths" ValueChanged="v => Set(() => Dto.Prepayment.RampMonths = v)" />
+                        <ScaledInput Label="Burnout β" Value="Dto.Prepayment.BurnoutBeta ?? d.BurnoutBeta" ValueChanged="v => Set(() => Dto.Prepayment.BurnoutBeta = v)" />
+                        <label class="field">
+                            <span>Seasonality</span>
+                            <select value="@(Dto.Prepayment.Seasonality ?? "flat")" @onchange="SetSeasonality">
+                                <option value="flat">flat</option>
+                                <option value="typical">typical</option>
+                            </select>
+                        </label>
+                    </div>
+                    break;
+            }
+        </Card>
+
+        <Card Title="Simulation and risk">
+            <div class="grid2">
+                <label class="field"><span>Paths</span><input type="number" step="1024" @bind="Dto.Simulation.Paths" @bind:after="Edited" /></label>
+                <label class="field"><span>Seed</span><input type="number" @bind="Dto.Simulation.Seed" @bind:after="Edited" /></label>
+                <label class="field">
+                    <span>Discounting</span>
+                    <select @bind="Dto.Simulation.Discounting" @bind:after="Edited">
+                        <option value="continuous">continuous</option>
+                        <option value="simple">simple</option>
+                    </select>
+                </label>
+                <label class="field check"><input type="checkbox" @bind="Dto.Simulation.Antithetic" @bind:after="Edited" /> <span>antithetic paths</span></label>
+                <label class="field check"><input type="checkbox" @bind="Dto.Risk.Compute" @bind:after="Edited" /> <span>effective risk</span></label>
+                <ScaledInput Label="Risk shift" Unit="bp" Value="Dto.Risk.ShiftBp" ValueChanged="v => Set(() => Dto.Risk.ShiftBp = v ?? 25)" />
+                <label class="field wide"><span>Key rates <em>years</em></span><input value="@KeyRatesText" @onchange="SetKeyRates" placeholder="2, 5, 10, 30" /></label>
+            </div>
+        </Card>
+    </div>
+
+    <div class="results">
+        @if (Ws.Deal is not { } deal)
+        {
+            <Card Title="Ready">
+                <p>Press <b>Price</b> to value <b>@Dto.Collateral.Id</b>. With the default 8,192 paths a full run (OAS, Z-spread, effective and four key-rate durations) takes about a second.</p>
+            </Card>
+        }
+        else
+        {
+            var main = deal.Quoted.First();
+            @if (Ws.Stale)
+            {
+                <div class="alert warn">Inputs changed since this valuation. <button class="btn small" @onclick="Ws.PriceAsync">Re-price</button></div>
+            }
+            <div class="tiles">
+                <Tile Label="Price" Value="@Fmt.Num(main.Price, 3)" Sub="@($"{Fmt.Ticks(main.Price)}  ±{Fmt.Num(main.StdError, 3)}")" Hint="Model price per 100 face; ± one Monte Carlo standard error" />
+                <Tile Label="OAS" Value="@Fmt.Bp(main.Oas, 1)" Unit="bp" Sub="@(main.MarketPrice is null ? "input" : "solved from price")" />
+                <Tile Label="Z-spread" Value="@Fmt.Bp(main.ZSpread, 1)" Unit="bp" Sub="zero-vol forward path" />
+                <Tile Label="Option cost" Value="@Fmt.Bp(main.OptionCost, 1)" Unit="bp" Sub="Z − OAS" Tone="@(main.OptionCost > 0.003 ? "warn" : null)" />
+                <Tile Label="Eff. duration" Value="@Fmt.Num(main.EffectiveDuration)" Sub="@($"±{Ws.Deal.Request.Settings.RiskShiftBp:0}bp parallel, constant OAS")" />
+                <Tile Label="Eff. convexity" Value="@Fmt.Num(main.EffectiveConvexity)" Tone="@(main.EffectiveConvexity < 0 ? "bad" : "good")" Sub="@(main.EffectiveConvexity < 0 ? "negative: short the call" : "positive")" />
+                <Tile Label="WAL" Value="@Fmt.Num(main.WeightedAverageLife)" Unit="y" Sub="path-mean principal" />
+                <Tile Label="Refi incentive" Value="@Fmt.Bp(deal.Market.Incentive)" Unit="bp" Sub="@($"WAC {Fmt.Pct(deal.Market.Pool.Wac)} vs mtg {Fmt.Pct(deal.Market.MortgageRate)}")" Tone="@(deal.Market.Incentive > 0.005 ? "warn" : null)" />
+            </div>
+
+            <Card Title="Securities" Subtitle="@($"{deal.Report.Paths:N0} paths · {deal.Report.RateModel} (κ {deal.Market.Kappa:F4}, σ {deal.Market.Sigma * 1e4:F1}bp) · {deal.Report.PrepaymentModel} · {deal.Report.ElapsedMs:N0} ms")">
+                <div class="table-wrap">
+                    <table class="data">
+                        <thead>
+                            <tr><th>Security</th><th>Face</th><th>Price</th><th>32nds</th><th>±se</th><th>OAS bp</th><th>Z bp</th><th>OptC bp</th><th>Eff dur</th><th>Eff cvx</th><th>WAL</th>
+                                @foreach (var k in KeyRateKeys(deal))
+                                {
+                                    <th>KRD @k</th>
+                                }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var s in deal.Report.Securities)
+                            {
+                                <tr class="@(s.Name == _selected ? "sel" : "")" @onclick="() => _selected = s.Name">
+                                    <td>@s.Name</td>
+                                    <td>@Fmt.Money(s.Face)</td>
+                                    @if (s.Face > 0)
+                                    {
+                                        <td>@Fmt.Num(s.Price, 3)</td><td>@Fmt.Ticks(s.Price)</td><td>@Fmt.Num(s.StdError, 3)</td>
+                                        <td>@Fmt.Bp(s.Oas, 1)</td><td>@Fmt.Bp(s.ZSpread, 1)</td><td>@Fmt.Bp(s.OptionCost, 1)</td>
+                                        <td>@Fmt.Num(s.EffectiveDuration)</td><td>@Fmt.Num(s.EffectiveConvexity)</td><td>@Fmt.Num(s.WeightedAverageLife)</td>
+                                    }
+                                    else
+                                    {
+                                        <td colspan="9" class="muted">residual: PV @Fmt.Money(s.PresentValue)</td>
+                                    }
+                                    @foreach (var k in KeyRateKeys(deal))
+                                    {
+                                        <td>@Fmt.Num(s.KeyRateDurations?.GetValueOrDefault(k))</td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </Card>
+
+            <Card Title="Desk notes">
+                <ul class="insights">
+                    @foreach (var i in DealInsights.Build(deal))
+                    {
+                        <li class="@i.Level.ToString().ToLowerInvariant()"><b>@i.Title.</b> @i.Text</li>
+                    }
+                </ul>
+            </Card>
+
+            <div class="grid-charts">
+                <Card Title="Expected cash flows" Subtitle="@($"{Selected(deal).Name}: path-mean interest and principal per month")">
+                    <Chart Series="CashflowSeries(Selected(deal))" XLabel="years" YLabel="per month" XFormat="@(x => x.ToString("0", CultureInfo.InvariantCulture))" />
+                </Card>
+                <Card Title="Key-rate durations" Subtitle="Price sensitivity to each key rate; they sum to the effective duration">
+                    <Chart Series="KrdSeries(deal)" XFormat="@(x => KeyRateKeys(deal).ElementAtOrDefault((int)Math.Round(x)) ?? "")" YLabel="duration" />
+                </Card>
+                <Card Title="Initial curve" Subtitle="Continuously compounded zero rate and 1-month forward; dashed: today's mortgage rate">
+                    <Chart Series="CurveSeries(deal)" XLabel="years" YFormat="@(y => (y * 100).ToString("0.00", CultureInfo.InvariantCulture) + "%")" />
+                </Card>
+                @if (deal.Calibration is { } c && Dto.Market.RateModel.Calibrate is { } q && q.Swaptions.Count == c.ModelVols.Count)
+                {
+                    <Card Title="Vol calibration" Subtitle="@($"κ {c.Kappa:F4}, σ {c.Sigma * 1e4:F1}bp, RMSE {c.RmseBp:F2}bp")">
+                        <table class="data">
+                            <thead><tr><th>Expiry × tenor</th><th>Market bp</th><th>Model bp</th><th>Error bp</th></tr></thead>
+                            <tbody>
+                                @for (int i = 0; i < c.ModelVols.Count; i++)
+                                {
+                                    <tr><td>@q.Swaptions[i].Expiry × @q.Swaptions[i].Tenor</td><td>@Fmt.Num(q.Swaptions[i].NormalVolBp, 1)</td><td>@Fmt.Num(c.ModelVols[i] * 1e4, 1)</td><td>@Fmt.Signed(c.ModelVols[i] * 1e4 - q.Swaptions[i].NormalVolBp, 1)</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Card>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private string? _selected;
+    private RequestDto Dto => Ws.Dto;
+
+    protected override void OnInitialized() => Ws.Changed += Refresh;
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Ws.Changed -= Refresh;
+
+    private void Edited() => Ws.MarkEdited();
+    private void Set(Action change) { change(); Ws.MarkEdited(); }
+
+    private string StructureLabel => Dto.Structure.Type switch
+    {
+        "cmo" => $"CMO ({Dto.Structure.Tranches?.Count ?? 2} tranches)",
+        "strips" => "IO / PO strips",
+        _ => "Pass-through",
+    };
+
+    private string CurveLabel
+    {
+        get
+        {
+            var c = Dto.Market.Curve;
+            if (c.FromDatabase is not null) return $"Treasury CMT curve from the loan database on {Dto.ValuationDate:yyyy-MM-dd}.";
+            if (c.Quotes is { Count: > 0 } q) return $"Bootstrapped from {q.Count} deposit / par swap quotes.";
+            if (c.ZeroRates is { Count: > 0 } z) return $"{z.Count} zero rates, {c.Interpolation}.";
+            return "Flat continuously compounded zero rate.";
+        }
+    }
+
+    private void SetSeasonality(ChangeEventArgs e) =>
+        Set(() => Dto.Prepayment.Seasonality = e.Value?.ToString() == "typical" ? "typical" : null);
+
+    private string KeyRatesText => string.Join(", ", Dto.Risk.KeyRateTenors ?? []);
+
+    private void SetKeyRates(ChangeEventArgs e) => Set(() =>
+    {
+        var list = Fmt.ParseList(e.Value?.ToString());
+        Dto.Risk.KeyRateTenors = list.Count > 0 ? list.Distinct().OrderBy(x => x).ToList() : null;
+    });
+
+    private void SetDate(ChangeEventArgs e)
+    {
+        if (DateOnly.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var d)) Set(() => Dto.ValuationDate = d);
+    }
+
+    private void SetPoolId(ChangeEventArgs e) => Set(() =>
+    {
+        string old = Dto.Collateral.Id, id = e.Value?.ToString()?.Trim() is { Length: > 0 } s ? s : old;
+        if (Dto.MarketPrices is { } mp && mp.Remove(old, out double p)) mp[id] = p;
+        Dto.Collateral.Id = id;
+    });
+
+    private void AddCollateralQuote() => Set(() => (Dto.MarketPrices ??= [])[Dto.Collateral.Id] = 100);
+
+    private void SetRate(ChangeEventArgs e, Action<double> apply, double scale = 100)
+    {
+        if (double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v)) Set(() => apply(v / scale));
+    }
+
+    private void ShiftCurve(double shift) => Set(() =>
+    {
+        var c = Dto.Market.Curve;
+        foreach (var q in c.Quotes ?? []) q.Rate += shift;
+        foreach (var z in c.ZeroRates ?? []) z.Rate += shift;
+        if (c.FlatRate is double f) c.FlatRate = f + shift;
+    });
+
+    private SecurityValuation Selected(PricedDeal deal) =>
+        deal.Report.Securities.FirstOrDefault(s => s.Name == _selected) ?? deal.Quoted.First();
+
+    private static IReadOnlyList<string> KeyRateKeys(PricedDeal deal) =>
+        deal.Report.Securities.SelectMany(s => s.KeyRateDurations?.Keys ?? Enumerable.Empty<string>()).Distinct().ToList();
+
+    private static IReadOnlyList<ChartSeries> CashflowSeries(SecurityValuation s)
+    {
+        var years = Enumerable.Range(1, s.MeanInterest.Length).Select(i => i / 12.0).ToArray();
+        return
+        [
+            new ChartSeries("Principal", years, s.MeanPrincipal, "var(--s1)"),
+            new ChartSeries("Interest", years, s.MeanInterest, "var(--s2)"),
+        ];
+    }
+
+    private IReadOnlyList<ChartSeries> KrdSeries(PricedDeal deal)
+    {
+        var keys = KeyRateKeys(deal);
+        string[] colors = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)"];
+        return deal.Quoted.Where(s => s.KeyRateDurations is not null).Take(6).Select((s, j) =>
+            new ChartSeries(s.Name, keys.Select((_, i) => (double)i).ToArray(),
+                keys.Select(k => s.KeyRateDurations!.GetValueOrDefault(k)).ToArray(), colors[j], SeriesKind.Bars)).ToList();
+    }
+
+    private static IReadOnlyList<ChartSeries> CurveSeries(PricedDeal deal)
+    {
+        var x = deal.Market.Curve.Select(p => p.Tenor).ToArray();
+        return
+        [
+            new ChartSeries("Zero", x, deal.Market.Curve.Select(p => p.ZeroRate).ToArray(), "var(--s1)") { Markers = true },
+            new ChartSeries("1m forward", x, deal.Market.Curve.Select(p => p.ForwardRate).ToArray(), "var(--s2)"),
+            new ChartSeries("Mortgage rate", [x[0], x[^1]], [deal.Market.MortgageRate, deal.Market.MortgageRate], "var(--s4)") { Dashed = true },
+        ];
+    }
+}

@@ -1,0 +1,25 @@
+@implements IDisposable
+@inject Workspace Ws
+
+@if (Ws.Deal is { } deal)
+{
+    @ChildContent(deal)
+}
+else
+{
+    <Card Title="No valuation yet">
+        <p>This page analyses the deal valued on the <a href="">Pricer</a> page. Load a template or set up a pool there and press <b>Price</b>.</p>
+        <button class="btn primary" @onclick="Ws.PriceAsync" disabled="@Ws.Busy">@(Ws.Busy ? "Pricing…" : "Price the current request")</button>
+        @if (Ws.Error is not null)
+        {
+            <p class="error">@Ws.Error</p>
+        }
+    </Card>
+}
+
+@code {
+    [Parameter, EditorRequired] public RenderFragment<PricedDeal> ChildContent { get; set; } = default!;
+    protected override void OnInitialized() => Ws.Changed += Refresh;
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Ws.Changed -= Refresh;
+}

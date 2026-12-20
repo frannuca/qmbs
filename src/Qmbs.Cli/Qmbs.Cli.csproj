@@ -5,7 +5,6 @@
     <AssemblyName>qmbs</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Qmbs.Pricing/Qmbs.Pricing.csproj" />
-    <ProjectReference Include="../Qmbs.Data/Qmbs.Data.csproj" />
+    <ProjectReference Include="../Qmbs.Requests/Qmbs.Requests.csproj" />
   </ItemGroup>
 </Project>

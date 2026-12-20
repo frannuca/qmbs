@@ -10,7 +10,7 @@ using Qmbs.Models;
 using Qmbs.Prepayment;
 using Qmbs.Pricing;
 
-namespace Qmbs.Cli;
+namespace Qmbs.Requests;
 
 /// <summary>Turns the JSON request into domain objects, with validation and clear error messages.</summary>
 public static class RequestMapper

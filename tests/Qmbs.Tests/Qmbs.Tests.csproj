@@ -15,5 +15,6 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Qmbs.Pricing/Qmbs.Pricing.csproj" />
     <ProjectReference Include="../../src/Qmbs.Data/Qmbs.Data.csproj" />
+    <ProjectReference Include="../../src/Qmbs.Desk/Qmbs.Desk.csproj" />
   </ItemGroup>
 </Project>

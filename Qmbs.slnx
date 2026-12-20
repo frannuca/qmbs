@@ -3,13 +3,16 @@
     <Project Path="src/Qmbs.Cli/Qmbs.Cli.csproj" />
     <Project Path="src/Qmbs.Core/Qmbs.Core.csproj" />
     <Project Path="src/Qmbs.Data/Qmbs.Data.csproj" />
+    <Project Path="src/Qmbs.Desk/Qmbs.Desk.csproj" />
     <Project Path="src/Qmbs.Instruments/Qmbs.Instruments.csproj" />
     <Project Path="src/Qmbs.Kernels/Qmbs.Kernels.csproj" />
     <Project Path="src/Qmbs.MarketData/Qmbs.MarketData.csproj" />
     <Project Path="src/Qmbs.Models/Qmbs.Models.csproj" />
     <Project Path="src/Qmbs.Prepayment/Qmbs.Prepayment.csproj" />
     <Project Path="src/Qmbs.Pricing/Qmbs.Pricing.csproj" />
+    <Project Path="src/Qmbs.Requests/Qmbs.Requests.csproj" />
     <Project Path="src/Qmbs.Solvers/Qmbs.Solvers.csproj" />
+    <Project Path="src/Qmbs.Web/Qmbs.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Qmbs.Tests/Qmbs.Tests.csproj" />

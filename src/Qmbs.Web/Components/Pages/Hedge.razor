@@ -1,0 +1,99 @@
+@page "/hedge"
+@implements IDisposable
+@inject Workspace Ws
+
+<PageTitle>Hedging · qmbs</PageTitle>
+
+<div class="page-head">
+    <h1>Hedging</h1>
+    <p>Turns the effective and key-rate durations of the last valuation into currency risk for a position, and into pay-fixed par swaps that offset each key rate. Because the MBS is negatively convex, this hedge is only locally right: it has to be re-balanced as rates move (see the convexity on the Risk page).</p>
+</div>
+
+<NeedsDeal Context="deal">
+    @{
+        var sec = deal.Quoted.FirstOrDefault(s => s.Name == _security) ?? deal.Quoted.First();
+        var h = Hedging.Build(deal, sec, _face ?? sec.Face);
+    }
+    <Card>
+        <div class="controls">
+            <label class="field">
+                <span>Security</span>
+                <select @bind="_security">
+                    @foreach (var s in deal.Quoted)
+                    {
+                        <option value="@s.Name">@s.Name</option>
+                    }
+                </select>
+            </label>
+            <ScaledInput Label="Position face" Value="h.Face" ValueChanged="v => _face = v" />
+        </div>
+    </Card>
+    @if (sec.EffectiveDuration is null)
+    {
+        <div class="alert warn">The valuation has no effective risk. Turn on "effective risk" and key rates on the Pricer page and re-price.</div>
+    }
+    <div class="tiles">
+        <Tile Label="Market value" Value="@Fmt.Money(h.MarketValue)" Sub="@($"{Fmt.Money(h.Face)} face at {Fmt.Num(sec.Price, 3)}")" />
+        <Tile Label="DV01" Value="@Fmt.Money(h.Dv01)" Sub="per 1bp parallel fall in rates" />
+        <Tile Label="Σ KR01" Value="@Fmt.Money(h.KeyRates.Sum(k => k.Kr01))" Sub="sum of key-rate DV01s" />
+        <Tile Label="Convexity cost" Value="@Fmt.Money(ConvexityPnl(sec, h, 50))" Sub="P&L from convexity alone for a 50bp move, either direction" Tone="@(sec.EffectiveConvexity < 0 ? "bad" : "good")" />
+    </div>
+    @if (h.KeyRates.Count > 0)
+    {
+        <div class="grid-charts">
+            <Card Title="Key-rate hedge" Subtitle="Pay fixed on these par swap notionals to neutralize each key rate for a long position">
+                <table class="data">
+                    <thead><tr><th>Key rate</th><th>KRD</th><th>KR01</th><th>Swap DV01 / 1MM</th><th>Pay-fixed notional</th></tr></thead>
+                    <tbody>
+                        @foreach (var k in h.KeyRates)
+                        {
+                            <tr>
+                                <td>@k.Key</td>
+                                <td>@Fmt.Num(sec.KeyRateDurations?.GetValueOrDefault(k.Key))</td>
+                                <td>@Fmt.Money(k.Kr01)</td>
+                                <td>@Fmt.Money(k.SwapDv01 * 1e6)</td>
+                                <td>@Fmt.Money(k.PayFixedNotional)</td>
+                            </tr>
+                        }
+                        <tr class="base"><td>Total</td><td>@Fmt.Num(sec.KeyRateDurations?.Values.Sum())</td><td>@Fmt.Money(h.KeyRates.Sum(k => k.Kr01))</td><td></td><td>@Fmt.Money(h.KeyRates.Sum(k => k.PayFixedNotional))</td></tr>
+                    </tbody>
+                </table>
+                <p class="card-sub">Swap DV01s use annual fixed legs on the deal's initial curve. Notionals ignore the swaps' own cross key-rate exposure, a good first cut for bucketed hedging.</p>
+            </Card>
+            <Card Title="KR01 by tenor">
+                <Chart Series="@([new ChartSeries("KR01", h.KeyRates.Select(k => k.Tenor).ToArray(), h.KeyRates.Select(k => k.Kr01).ToArray(), "var(--s1)", SeriesKind.Bars)])" XLabel="key rate (years)" YLabel="currency per bp" />
+            </Card>
+        </div>
+    }
+    <div class="grid-charts">
+        <Card Title="Unhedged P&amp;L" Subtitle="Second-order estimate from effective duration and convexity">
+            <Chart Series="HedgedSeries(sec, h).Take(1).ToList()" XLabel="parallel move (bp)" YLabel="P&L" IncludeZero="true" />
+        </Card>
+        <Card Title="After the DV01 hedge" Subtitle="What is left is ½·convexity·Δy²·MV. With negative convexity the hedged position loses in both directions: the cost of being short the borrowers' call, which the OAS pays for.">
+            <Chart Series="HedgedSeries(sec, h).Skip(1).ToList()" XLabel="parallel move (bp)" YLabel="P&L" IncludeZero="true" />
+        </Card>
+    </div>
+</NeedsDeal>
+
+@code {
+    private string? _security;
+    private double? _face;
+
+    protected override void OnInitialized() => Ws.Changed += Refresh;
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Ws.Changed -= Refresh;
+
+    private static double ConvexityPnl(SecurityValuation s, HedgeSummary h, double bp) =>
+        0.5 * (s.EffectiveConvexity ?? 0) * Math.Pow(bp * 1e-4, 2) * h.MarketValue;
+
+    private static IReadOnlyList<ChartSeries> HedgedSeries(SecurityValuation s, HedgeSummary h)
+    {
+        var x = Enumerable.Range(-12, 25).Select(i => i * 25.0).ToArray();
+        double dur = s.EffectiveDuration ?? 0, cvx = s.EffectiveConvexity ?? 0;
+        return
+        [
+            new ChartSeries("unhedged", x, x.Select(b => h.MarketValue * (-dur * b * 1e-4 + 0.5 * cvx * Math.Pow(b * 1e-4, 2))).ToArray(), "var(--s6)") { Dashed = true },
+            new ChartSeries("DV01-hedged", x, x.Select(b => 0.5 * cvx * Math.Pow(b * 1e-4, 2) * h.MarketValue).ToArray(), "var(--s4)"),
+        ];
+    }
+}
