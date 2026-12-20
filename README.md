@@ -28,6 +28,27 @@ Requirements: .NET SDK 10, CMake ≥ 3.20, a C++20 compiler, Python ≥ 3.12 for
 On macOS, if Xcode is installed but its license is not accepted, `scripts/build.sh` falls back to the
 Command Line Tools automatically.
 
+## Learning the code: tutorial tests
+
+The tutorial tests walk through the methodology in the order of the theory notes. Each test class (or C++
+executable) is named after the concept it teaches, and its steps are small true statements you can run, step through in
+a debugger, break and fix.
+
+- **.NET:** 18 concepts in [`tests/Qmbs.Tests/Tutorial/`](tests/Qmbs.Tests/Tutorial/README.md). They run from
+  `DiscountingAndPresentValue` and `LevelPaymentMortgage` through `RefinancingSCurve`, `ShortRateModels`,
+  `MonteCarloPricing`, `OptionAdjustedSpread`, `NegativeConvexityAndEffectiveRisk` and `CmoWaterfall`, then on to
+  `WorkedExampleSection12`, `LoanDataToPricing` and `ManagedAndNativeKernels`.
+- **C++:** 9 concepts in [`native/tests/tutorial/`](native/tests/tutorial/README.md): random numbers, inverse-normal
+  sampling, the OU short rate, amortization, the S-curve, the cash-flow recursion, discounting, Monte Carlo error and
+  the C ABI.
+
+```bash
+dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial"                      # all .NET concepts
+dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial.RefinancingSCurve"    # one concept
+ctest --test-dir native/build -R tutorial --output-on-failure                     # all C++ concepts
+native/build/tutorial_05_prepayment_s_curve                                       # one, with its step list
+```
+
 ## Layout
 
 | Path | What |
@@ -43,8 +64,8 @@ Command Line Tools automatically.
 | `src/Qmbs.Pricing` | Monte Carlo engine, OAS / Z-spread / option cost, effective and key-rate risk, static yield analytics |
 | `src/Qmbs.Data` | Loan data collection: Freddie Mac / Fannie Mae loan-level parsers, FRED collector, SQLite store, cohort pools, historical speeds, Treasury curve |
 | `src/Qmbs.Cli` | `qmbs` command-line tool, JSON request schema, `qmbs data` commands |
-| `tests/Qmbs.Tests` | xUnit: theorems of the notes as tests, solvers, curves, models, kernel parity, pricing invariants |
-| `native/` | C++ kernel: `include/qmbs/kernel.h` (C ABI), `src/`, `tests/` (ctest + bench), `CMakeLists.txt` |
+| `tests/Qmbs.Tests` | xUnit: theorems of the notes as tests, solvers, curves, models, kernel parity, pricing invariants; `Tutorial/` is a step-by-step learning path |
+| `native/` | C++ kernel: `include/qmbs/kernel.h` (C ABI), `src/`, `tests/` (ctest + bench, `tutorial/`), `CMakeLists.txt` |
 | `notebooks/` | Research notebooks and `qmbs_nb.py` (CLI driver + ctypes kernel binding) |
 | `examples/` | Request files (all market data is illustrative) |
 | `docs/` | `MBS_Theory.pdf` (theory notes), `qmbs_code_guide.pdf` (code guide) + `latex/` source, `ARCHITECTURE.md` |

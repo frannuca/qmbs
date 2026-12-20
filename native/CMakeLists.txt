@@ -48,6 +48,16 @@ if(QMBS_BUILD_TESTS)
   target_link_libraries(qmbs_kernel_tests PRIVATE qmbs_kernel)
   target_include_directories(qmbs_kernel_tests PRIVATE src)
   add_test(NAME qmbs_kernel_tests COMMAND qmbs_kernel_tests)
+
+  # Tutorial: one executable and one ctest entry per concept, e.g. tutorial_05_prepayment_s_curve.
+  file(GLOB QMBS_TUTORIALS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/tutorial/*.cpp)
+  foreach(source ${QMBS_TUTORIALS})
+    get_filename_component(concept ${source} NAME_WE)
+    add_executable(tutorial_${concept} ${source})
+    target_link_libraries(tutorial_${concept} PRIVATE qmbs_kernel)
+    target_include_directories(tutorial_${concept} PRIVATE src tests)
+    add_test(NAME tutorial_${concept} COMMAND tutorial_${concept})
+  endforeach()
 endif()
 
 if(QMBS_BUILD_BENCH)

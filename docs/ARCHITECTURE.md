@@ -65,6 +65,10 @@ Requests opt in with `"database"` and the `fromDatabase` fields (`examples/db_co
 | Sec 11, Remark 11.1 CMOs | `CmoDeal` | `Cmo_conserves_cash_flows`, `Pac_schedule_holds_inside_band` |
 | Sec 12 worked example | `examples/toy_vasicek.json` | `Reproduces_worked_example`, notebook 02 |
 
+Every row also has a tutorial version, written as a learning path rather than a regression check:
+`tests/Qmbs.Tests/Tutorial/` (18 concepts, `--filter FullyQualifiedName~Tutorial`) and `native/tests/tutorial/`
+(9 concepts, `ctest -R tutorial`).
+
 ## Native kernel
 
 * C ABI in `native/include/qmbs/kernel.h`, versioned by `QMBS_ABI_VERSION`; the managed binding checks it on load.

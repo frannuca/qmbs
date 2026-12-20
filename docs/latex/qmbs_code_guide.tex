@@ -152,8 +152,8 @@ src/Qmbs.Instruments & \code{MortgagePool}, \code{StaticCashflowProjector}, \cod
 src/Qmbs.Pricing & \code{MonteCarloEngine}, \code{ValuationService}, \code{StaticAnalytics}, settings and environment records. \\
 src/Qmbs.Data & Loan data: Freddie Mac / Fannie Mae parsers, FRED collector, SQLite store, cohort pools, historical speeds, Treasury curve (§\ref{sec:data}). \\
 src/Qmbs.Cli & The \code{qmbs} executable, the JSON request schema and the \code{qmbs data} commands. \\
-tests/Qmbs.Tests & xUnit suite (98 tests): theorems as tests, numerics, models, kernel parity, pricing invariants. \\
-native/ & C++20 kernel: C ABI header, implementation, ctest unit tests, benchmark, \code{CMakeLists.txt}. \\
+tests/Qmbs.Tests & xUnit suite (202 tests): theorems as tests, numerics, models, kernel parity, pricing invariants; \code{Tutorial/} holds the 18-concept learning path (104 tests, §\ref{sec:tutorial}). \\
+native/ & C++20 kernel: C ABI header, implementation, ctest unit tests, the 9-concept tutorial (\code{tests/tutorial/}), benchmark, \code{CMakeLists.txt}. \\
 notebooks/ & Five research notebooks, \code{qmbs\_nb.py} (CLI driver and \code{ctypes} kernel binding), requirements. \\
 examples/ & Request files; all market data in them is \textbf{illustrative} (\code{db\_cohort.json} reads real data from the loan database). \\
 data/ & Default location of the loan database \code{qmbs.db}; git-ignored (agency data may not be redistributed). \\
@@ -422,6 +422,67 @@ the zero-volatility scenario the Z-spread. \\
 Setting a breakpoint at step 3 in an IDE and stepping down is the fastest way to learn the code base. With
 \code{--kernel managed}, step 5 runs \code{ManagedKernel.SimulatePath} instead, which is plain C\# and easy to step
 through, and the result is bit-for-bit identical.
+
+\subsection{Learning path: the tutorial tests}\label{sec:tutorial}
+The tutorial tests teach the methodology and its implementation one concept at a time, in the order of the theory
+notes. Each concept is one test class (.NET) or one executable (C++), \emph{named after the concept}. Its steps are
+numbered (\code{Step1\_\ldots}, \code{Step2\_\ldots}) and each is a short true statement with a comment saying what it
+shows and which code it exercises. A step can be run alone, stepped through in a debugger, or broken on purpose to see
+which assertion catches the mistake. Each file's header names the theory section and the source files to read next to
+it.
+
+\begin{longtable}{>{\ttfamily\small}p{6.4cm}p{1.5cm}p{7.2cm}}
+\toprule
+\textrm{\textbf{.NET concept (class)}} & \textbf{Theory} & \textbf{What the steps show} \\
+\midrule
+\endhead
+DiscountingAndPresentValue & 1 & Discount factors, simple vs continuous per-period discounting, spread, payment delay, positive convexity of a bond. \\
+LevelPaymentMortgage & 2 & Annuity factor (\$632.07 per \$100k), interest/principal split, closed-form balance, geometric principal, Lemma 2.5. \\
+MortgagePoolAndPassThrough & 3 & Representative loan, fees and delay, validation, WAC vs net coupon, pass-through allocation. \\
+PrepaymentSpeedConventions & 4.2--4.3 & SMM$\leftrightarrow$CPR, why SMM $\neq$ CPR/12, the PSA ramp, how models become a \code{PrepaymentSpec}. \\
+RefinancingSCurve & 4.4 & Midpoint, saturation, seasoning ramp, seasonality, burnout, why a rate path is needed. \\
+PoolCashflowRecursion & 4.5--4.8 & One month by hand, survival factor, fixed total principal, WAL, kernel = static projection at $\sigma=0$. \\
+StaticYieldAnalytics & 4.8, 9.1 & Par at the note rate, delay cost, yield$\leftrightarrow$price, premium vs discount, static duration. \\
+YieldCurveConstruction & inputs to 7 & Deposits and par swaps bootstrapped, zero and forward rates, parallel and key-rate shifts. \\
+ShortRateModels & 7 & Exact OU step, toy Vasicek, simulated OU moments, Hull--White curve fit, the 10y mortgage-rate map. \\
+HullWhiteCalibration & 7 & Bachelier quotes, Jamshidian parity, vol sensitivity to $\sigma$ and $\kappa$, calibration round trip. \\
+MonteCarloPricing & 6, 8 & Price as mean path PV, collapse to static at $\sigma=0$, $1/\sqrt n$ error, antithetics, seeds. \\
+OptionAdjustedSpread & 9 & Monotone $P(s)$, OAS round trip, cheaper $\Rightarrow$ wider, option cost $=Z-\text{OAS}>0$. \\
+NegativeConvexityAndEffectiveRisk & 5, 8.3 & Value of the call, price compression, negative effective convexity, shorter duration, KRD sum. \\
+InterestOnlyAndPrincipalOnlyStrips & 10 & IO+PO = pass-through, opposite exposure to speed, IO gains when rates rise. \\
+CmoWaterfall & 11 & Conservation, sequential order, coupons and residual, PAC schedule inside the band, support absorbs risk. \\
+WorkedExampleSection12 & 12 & The full request assembled by hand; reproduces the notes' table and reads it. \\
+LoanDataToPricing & 3.2, 4.3 & Parsing, import with masked balances, cohort pool, observed SMM, FRED curve and spread, price. \\
+ManagedAndNativeKernels & 4.5, 8 & Same random numbers, Auto fallback, bit-for-bit simulation, discounting and price, same validation. \\
+\bottomrule
+\end{longtable}
+
+\begin{longtable}{>{\ttfamily\small}p{6.4cm}p{1.5cm}p{7.2cm}}
+\toprule
+\textrm{\textbf{C++ concept (executable \code{tutorial\_\ldots})}} & \textbf{Theory} & \textbf{What the steps show} \\
+\midrule
+\endhead
+01\_uniform\_random\_numbers & 8.1 & SplitMix64 reference value, per-path streams, open interval, moments. \\
+02\_inverse\_normal\_sampling & 7.2, 8.1 & Quantiles, symmetry (and why antithetics negate $Z$ rather than use $1-U$), normal moments. \\
+03\_ornstein\_uhlenbeck\_short\_rate & 7.1--7.2 & $r=\alpha+x$, $x_0=0$, OU variance, stationary cap, mirrored pairs. \\
+04\_level\_payment\_amortization & 2 & Level payment, interest on opening balance, closed-form balance, net coupon. \\
+05\_prepayment\_s\_curve & 4.2--4.4 & Each month's prepayment recomputed by hand: S-curve, ramp, seasonality, burnout. \\
+06\_pool\_cashflow\_recursion & 4.5--4.6 & Principal conservation, interest on balance, rate-path dependence, thread independence. \\
+07\_pathwise\_discounting & 1, 9 & Per-period factors, spread, delay, one PV per path. \\
+08\_monte\_carlo\_price\_and\_error & 8, 12 & Section 12 prices from the bare C ABI, $1/\sqrt n$, antithetics, reproducibility. \\
+09\_c\_abi\_contract & — & ABI version, struct layout, row-major buffers, status codes. \\
+\bottomrule
+\end{longtable}
+
+\begin{lstlisting}[language=bash,numbers=none]
+dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial"                    # all .NET concepts
+dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial.RefinancingSCurve"  # one concept
+ctest --test-dir native/build -R tutorial --output-on-failure                   # all C++ concepts
+native/build/tutorial_05_prepayment_s_curve                                     # one, printing its steps
+\end{lstlisting}
+A new C++ concept is a file \code{native/tests/tutorial/NN\_concept\_name.cpp} that includes \code{tutorial.hpp};
+CMake picks it up and registers \code{tutorial\_NN\_concept\_name} with ctest. A new .NET concept is a class in
+\code{tests/Qmbs.Tests/Tutorial/}.
 
 %=====================================================================================================
 \section{Building, running and day-to-day operation}
@@ -911,6 +972,17 @@ native via ctypes & 64{,}000 & 150\,ms & 41\,ms \\
 About 150 million path-steps per second natively. A full \code{price} with OAS, Z-spread, effective risk and four
 key rates on 8{,}192 paths (11 simulations) takes $\approx 0.6$\,s.
 
+\paragraph{Is the native kernel worth it?} It is an optional accelerator, not a dependency. \code{ManagedKernel} is
+the complete reference implementation, \code{KernelPreference.Auto} falls back to it, and the two agree bit for bit.
+A later \code{qmbs bench} run on the Hull--White example (12 cores) measured simulation $1.4$--$1.9\times$ faster
+natively (64k paths: 225 vs 159\,ms) and discounting $2.4$--$4.3\times$ faster (240 vs 102\,ms). Most of the
+discounting gap comes from \code{ManagedKernel.PresentValues} running on one thread while the native version
+uses all cores, so parallelizing that C\# loop would close much of it. The C++ path earns its keep on large runs:
+OAS solves (one discounting per Brent iteration), key-rate risk (2 simulations per key) and batch revaluation. It
+also gives a C ABI that Python (\code{ctypes}) and other hosts can call. Its costs are a CMake/C++ toolchain, two
+implementations kept in lockstep, and an ABI version to maintain. If those costs outweigh the speed for your use,
+build without it: everything works on the managed kernel alone.
+
 %=====================================================================================================
 \section{Qmbs.Instruments — pools and structures}
 %=====================================================================================================
@@ -1216,6 +1288,7 @@ ModelTests & OU moments, exact curve fit, zero-vol forwards, swaption parity, Ja
 PricingTests & Section 12 table, option value sign and monotonicity, negative convexity, OAS round trip, option cost $>0$, antithetic variance reduction, IO+PO=PT, CMO conservation, PAC band, static yield, profile monotonicity, KRD sum, invalid inputs. \\
 DataTests & Synthetic files in the published Freddie Mac / Fannie Mae layouts: field mapping and sentinels, zip import in dependency order, masked-balance estimation, idempotent re-import, rejected lines; cohort pool weights; SMM with payoffs and curtailments; CMT curve repricing and mortgage spread; FRED CSV/JSON parsing and a stubbed HTTP collector; pricing a cohort end to end. \\
 native ctest & Inverse normal, principal conservation, thread independence, antithetic mirror, level payment, discounting, invalid arguments. \\
+Tutorial (.NET, C++) & The learning path of §\ref{sec:tutorial}: 18 .NET concept classes (104 tests) and 9 C++ concept executables (\code{tutorial\_*} in ctest). Overlaps the suites above on purpose, written to be read in order. \\
 \bottomrule
 \end{longtable}
 
@@ -1265,7 +1338,8 @@ variance of $\sum r\Delta t$), not from Monte Carlo noise. Both effects are insi
 \begin{lstlisting}[language=bash,numbers=none]
 QMBS_REQUIRE_NATIVE=1 dotnet test Qmbs.slnx            # all .NET tests, native must load
 dotnet test Qmbs.slnx --filter FullyQualifiedName~TheoryTests
-ctest --test-dir native/build --output-on-failure      # native unit tests
+ctest --test-dir native/build --output-on-failure      # native unit tests + C++ tutorial
+dotnet test Qmbs.slnx --filter FullyQualifiedName~Tutorial   # the .NET learning path
 native/build/qmbs_kernel_bench 50000 8                 # native throughput, 8 threads
 \end{lstlisting}
 Native-dependent tests call \code{Fixtures\db NativeOrSkip()} (\src{tests/Qmbs.Tests/Fixtures.cs}{35}): they return
