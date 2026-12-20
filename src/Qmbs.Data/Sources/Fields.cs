@@ -49,6 +49,23 @@ internal readonly struct Fields
 
     public int? MmYyyy(int i) => Text(i) is { } s ? YearMonth.ParseMmYyyy(s) : null;
 
+    /// <summary>The year-month of a ccyymmdd (or ccyymm) date; null when blank or all zeros.</summary>
+    public int? YyyyMmFromDate(int i) => Text(i) is { } s && s.Trim('0').Length > 0
+        ? YearMonth.ParseYyyyMm(s.Length >= 6 ? s.AsSpan(0, 6) : s)
+        : null;
+
+    /// <summary>
+    /// A number published with a fixed number of decimals (layout "13.2", "2.3"): taken as written when it contains a
+    /// decimal point, otherwise the decimals are implied (<c>06500</c> with 3 decimals = 6.5).
+    /// </summary>
+    public double? Implied(int i, int decimals)
+    {
+        var s = Text(i);
+        if (s is null) return null;
+        double v = double.Parse(s, NumberStyles.Float, CultureInfo.InvariantCulture);
+        return s.Contains('.') ? v : v / Math.Pow(10, decimals);
+    }
+
     /// <summary>Delinquency status: months past due, 999 for REO acquisition ("RA"), null when unknown ("XX", blank).</summary>
     public int? Delinquency(int i) => Text(i) switch
     {

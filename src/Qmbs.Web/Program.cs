@@ -12,6 +12,8 @@ builder.Services.AddSingleton(new DeskEngine());
 builder.Services.AddSingleton(sp => QmbsPaths.Resolve(builder.Configuration, builder.Environment.ContentRootPath));
 // One workspace per browser circuit: the deal being worked on and the last results, shared by every page.
 builder.Services.AddScoped<Workspace>();
+// Data imports and downloads run outside the browser circuit and survive page reloads; one at a time.
+builder.Services.AddSingleton<DataJobs>();
 
 var app = builder.Build();
 if (!app.Environment.IsDevelopment())

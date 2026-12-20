@@ -1,15 +1,17 @@
 @page "/data"
 @using Qmbs.Data
 @using Qmbs.Data.Analytics
+@using Qmbs.Data.Sources
 @using Qmbs.Data.Storage
 @implements IDisposable
 @inject Workspace Ws
+@inject DataJobs Jobs
 
 <PageTitle>Loan data · qmbs</PageTitle>
 
 <div class="page-head">
     <h1>Loan data &amp; speeds</h1>
-    <p>The agency loan-level history imported with <code>qmbs data import</code>: build a pool from a cohort, see how fast it has actually prepaid against its refinancing incentive, fit the S-curve to that history, and take today's Treasury curve and mortgage spread into the pricer.</p>
+    <p>Agency loan-level history and market series in a local SQLite database: bring the Freddie Mac, Fannie Mae and Ginnie Mae files and the FRED curves in below (or with <code>qmbs data</code>), then build a pool from a cohort, see how fast it has actually prepaid against its refinancing incentive, fit the S-curve to that history, and take today's Treasury curve and mortgage spread into the pricer.</p>
 </div>
 
 <Card Title="Database">
@@ -27,18 +29,151 @@
             <Tile Label="Loans" Value="@s.Loans.ToString("N0", CultureInfo.InvariantCulture)" Sub="@string.Join(" · ", s.ByAgency.Select(a => $"{a.Agency} {a.Loans:N0}"))" />
             <Tile Label="Loan-months" Value="@s.LoanMonths.ToString("N0", CultureInfo.InvariantCulture)" />
             <Tile Label="Performance" Value="@(s.FirstPeriod is int f ? $"{YearMonth.Format(f)} → {YearMonth.Format(s.LastPeriod!.Value)}" : "–")" />
-            <Tile Label="Market series" Value="@s.MarketSeries.Count.ToString(CultureInfo.InvariantCulture)" Sub="@(s.MarketSeries.Count > 0 ? $"to {s.MarketSeries.Max(m => m.Last):yyyy-MM-dd}" : "run qmbs data fetch-market")" />
+            <Tile Label="Market series" Value="@s.MarketSeries.Count.ToString(CultureInfo.InvariantCulture)" Sub="@(s.MarketSeries.Count > 0 ? $"to {s.MarketSeries.Max(m => m.Last):yyyy-MM-dd}" : "fetch them from FRED below")" />
         </div>
     }
     else if (!File.Exists(Ws.DatabasePath))
     {
-        <div class="note">
-            No database at this path yet. Create and fill one from the command line (agency files need a free registration; they may not be redistributed):
-            <pre class="code">Q="dotnet src/Qmbs.Cli/bin/Release/net10.0/qmbs.dll"
-$Q data import ~/Downloads/sample_2021.zip      # Freddie Mac sample, or Fannie Mae quarters
-$Q data fetch-market --from 2018-01-01          # Treasury CMT curve and PMMS from FRED</pre>
+        <div class="alert">
+            <span>No database at this path yet.</span>
+            <button class="btn primary small" @onclick="CreateDatabase" disabled="@_busy">Create database</button>
+            <span class="muted">then fill it below.</span>
         </div>
     }
+</Card>
+
+<Card Title="Get data into the database" Subtitle="Agency files are free but need a registration with each agency, and their terms forbid redistribution: they are downloaded with your own account and stay on this computer.">
+    <Actions>
+        <div class="btn-row">
+            @foreach (var (key, label) in Sources)
+            {
+                <button class="btn small @(_source == key ? "primary" : "")" @onclick="() => _source = key">@label</button>
+            }
+        </div>
+    </Actions>
+    <ChildContent>
+        @if (!File.Exists(Ws.DatabasePath))
+        {
+            <p class="muted">Create the database first.</p>
+        }
+        else if (_source == "files")
+        {
+            <div class="grid2">
+                @foreach (var src in AgencySources.All.Where(a => !a.AutomaticDownload))
+                {
+                    <div class="note">
+                        <strong>@Agencies.Name(src.Agency)</strong>: @src.Dataset.<br />
+                        @src.Access <a href="@src.DownloadPage" target="_blank" rel="noopener">Open the download page ↗</a><br />
+                        <span class="muted">Files: <code>@src.Files</code></span>
+                    </div>
+                }
+            </div>
+            <div class="controls">
+                <label class="field" style="flex:1;min-width:320px"><span>Folder or file on this computer <em>(zips are read in place; folders recursively)</em></span><input @bind="_importPath" /></label>
+                <button class="btn" @onclick="Scan" disabled="@(_busy || Jobs.Running)">Scan</button>
+                <label class="field check"><input type="checkbox" @bind="_force" /> re-import files already imported</label>
+            </div>
+            @if (_scan is { } scan)
+            {
+                var recognized = scan.Where(f => f.Kind is not null).ToList();
+                @if (recognized.Count == 0)
+                {
+                    <p class="muted">No agency or FRED files found in @_scannedPath (@scan.Count files looked at). The file names must be as downloaded: @string.Join(", ", AgencySources.All.Select(a => a.Files.Split(' ')[0])).</p>
+                }
+                else
+                {
+                    <div class="table-wrap">
+                        <table class="data files">
+                            <thead><tr><th></th><th>File</th><th>In</th><th>Kind</th><th class="num">Size</th><th>Status</th></tr></thead>
+                            <tbody>
+                                @foreach (var f in recognized)
+                                {
+                                    string physical = Physical(f.Source);
+                                    <tr>
+                                        <td><input type="checkbox" checked="@_selected.Contains(physical)" @onchange="e => Toggle(physical, e)" /></td>
+                                        <td>@f.Name</td>
+                                        <td class="muted">@(physical == f.Source ? "" : Path.GetFileName(physical))</td>
+                                        <td>@KindLabel(f.Kind!.Value)</td>
+                                        <td class="num">@(f.Length is long n ? Fmt.Bytes(n) : "")</td>
+                                        <td>@(f.Imported == true ? "imported" : "new")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="btn-row">
+                        <button class="btn primary" @onclick="ImportSelected" disabled="@(Jobs.Running || _selected.Count == 0)">Import @_selected.Count file@(_selected.Count == 1 ? "" : "s")</button>
+                        <span class="muted">Freddie Mac origination files are imported before performance files; Ginnie Mae months in order.</span>
+                    </div>
+                }
+            }
+            <div class="controls">
+                <label class="field"><span>Or upload files from the browser <em>(up to @Fmt.Bytes(MaxUploadBytes) each; large datasets import faster from a folder)</em></span>
+                    <InputFile OnChange="Upload" multiple accept=".zip,.txt,.csv,.dat" disabled="@(_busy || Jobs.Running)" />
+                </label>
+                @if (_uploadStatus is not null)
+                {
+                    <span class="muted">@_uploadStatus</span>
+                }
+            </div>
+        }
+        else if (_source == "ginnie")
+        {
+            var g = AgencySources.Ginnie;
+            <div class="note">
+                <strong>Ginnie Mae</strong>: @g.Dataset, files <code>@g.Files</code>. @g.Access
+                Sign in at <a href="@g.DownloadPage" target="_blank" rel="noopener">Disclosure Data Download ↗</a>; the profile id is the <code>i=</code> value of the <code>GMProfileInfo</code> cookie (paste the whole cookie value if you prefer). Set <code>GINNIE_PROFILE=email:id</code> to prefill it.
+            </div>
+            <div class="controls">
+                <label class="field"><span>Account e-mail</span><input @bind="_ginnieEmail" placeholder="you@example.com" /></label>
+                <label class="field"><span>Profile id <em>or cookie value</em></span><input @bind="_ginnieId" /></label>
+                <label class="field"><span>From <em>yyyy-mm</em></span><input @bind="_ginnieFrom" /></label>
+                <label class="field"><span>To <em>yyyy-mm</em></span><input @bind="_ginnieTo" /></label>
+                <label class="field" style="flex:1;min-width:260px"><span>Save to</span><input @bind="_ginnieDir" /></label>
+                <label class="field check"><input type="checkbox" @bind="_ginnieImport" /> import after download</label>
+                <button class="btn primary" @onclick="DownloadGinnie" disabled="@Jobs.Running">Download</button>
+            </div>
+        }
+        else
+        {
+            <div class="note">Treasury constant-maturity yields (<code>@string.Join(" ", FredCollector.TreasuryCurve.Select(t => t.Id))</code>) for the discount curve and Freddie Mac PMMS (<code>MORTGAGE30US</code>, <code>MORTGAGE15US</code>) for the mortgage spread and the refinancing incentive, from FRED. No key is needed; an API key (free at fred.stlouisfed.org, or <code>FRED_API_KEY</code>) uses the JSON API instead.</div>
+            <div class="controls">
+                <label class="field"><span>From</span><input type="date" value="@_fredFrom.ToString("yyyy-MM-dd")" @onchange="SetFredFrom" style="width:auto" /></label>
+                <label class="field"><span>Series <em>(blank = all)</em></span><input @bind="_fredSeries" placeholder="DGS10,MORTGAGE30US" /></label>
+                <label class="field"><span>API key <em>(optional)</em></span><input type="password" @bind="_fredKey" /></label>
+                <button class="btn primary" @onclick="FetchMarket" disabled="@Jobs.Running">Fetch from FRED</button>
+            </div>
+        }
+
+        @if (Jobs.Title is not null)
+        {
+            <div class="job">
+                <div class="card-head">
+                    <strong>@Jobs.Title</strong>
+                    <div class="card-actions">
+                        @if (Jobs.Running)
+                        {
+                            <span class="badge busy">running since @(Jobs.Started?.ToString("HH:mm:ss"))</span>
+                            <button class="btn small" @onclick="Jobs.Cancel">Cancel</button>
+                        }
+                        else if (Jobs.Error is not null)
+                        {
+                            <span class="badge warn">failed</span>
+                        }
+                        else
+                        {
+                            <span class="badge">finished @(Jobs.Finished?.ToString("HH:mm:ss"))</span>
+                        }
+                    </div>
+                </div>
+                @if (Jobs.Error is not null)
+                {
+                    <p class="error">@Jobs.Error</p>
+                }
+                <pre class="code job-log">@string.Join('\n', Jobs.Lines.TakeLast(60))</pre>
+            </div>
+        }
+    </ChildContent>
 </Card>
 
 @if (Ws.DataSummary is not null)
@@ -47,7 +182,7 @@ $Q data fetch-market --from 2018-01-01          # Treasury CMT curve and PMMS fr
         <div class="controls">
             <label class="field">
                 <span>Agency</span>
-                <select @bind="_agency"><option value="">all</option><option value="FRE">Freddie Mac</option><option value="FNM">Fannie Mae</option></select>
+                <select @bind="_agency"><option value="">all</option><option value="FRE">Freddie Mac</option><option value="FNM">Fannie Mae</option><option value="GNM">Ginnie Mae</option></select>
             </label>
             <label class="field"><span>Vintage from</span><input type="number" @bind="_vintageFrom" /></label>
             <label class="field"><span>Vintage to</span><input type="number" @bind="_vintageTo" /></label>
@@ -56,7 +191,7 @@ $Q data fetch-market --from 2018-01-01          # Treasury CMT curve and PMMS fr
             <label class="field"><span>States</span><input @bind="_states" placeholder="CA, TX" /></label>
             <label class="field">
                 <span>Purpose</span>
-                <select @bind="_purpose"><option value="">all</option><option value="P">purchase</option><option value="C">cash-out refi</option><option value="N">no cash-out refi</option></select>
+                <select @bind="_purpose"><option value="">all</option><option value="P">purchase</option><option value="C">cash-out refi</option><option value="N">no cash-out refi</option><option value="R">refi (Ginnie)</option></select>
             </label>
             <label class="field"><span>Min FICO</span><input type="number" @bind="_minFico" /></label>
             <label class="field"><span>Pool as of <em>yyyy-mm</em></span><input @bind="_asOf" placeholder="latest" /></label>
@@ -183,9 +318,37 @@ $Q data fetch-market --from 2018-01-01          # Treasury CMT curve and PMMS fr
     private string? _states, _purpose = "", _asOf;
     private DateOnly _curveDate;
 
+    // Getting data in.
+    private static readonly (string Key, string Label)[] Sources = [("files", "Freddie Mac / Fannie Mae files"), ("ginnie", "Ginnie Mae download"), ("fred", "Market data (FRED)")];
+    private const long MaxUploadBytes = 8L << 30;
+    private string _source = "files";
+    private string _importPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+    private string? _scannedPath, _uploadStatus;
+    private IReadOnlyList<ScannedFile>? _scan;
+    private readonly HashSet<string> _selected = [];
+    private bool _force;
+    private string? _ginnieEmail, _ginnieId;
+    private string _ginnieFrom = YearMonth.Format(GinnieMaeDownloader.FirstSupportedPeriod), _ginnieTo = YearMonth.Format(GinnieMaeDownloader.FirstSupportedPeriod);
+    private string _ginnieDir = "";
+    private bool _ginnieImport = true;
+    private DateOnly _fredFrom = new(2018, 1, 1);
+    private string? _fredSeries, _fredKey = Environment.GetEnvironmentVariable("FRED_API_KEY");
+    private int _jobsSeen;
+
     protected override void OnInitialized()
     {
         Ws.Changed += Refresh;
+        Jobs.Changed += JobChanged;
+        _jobsSeen = Jobs.Completed;
+        _ginnieDir = DownloadDir("ginnie");
+        // Latest month normally published: Ginnie Mae releases a month's portfolio early in the month after next.
+        var latest = YearMonth.AddMonths(YearMonth.Of(DateOnly.FromDateTime(DateTime.Today)), -2);
+        if (latest >= GinnieMaeDownloader.FirstSupportedPeriod) _ginnieTo = YearMonth.Format(latest);
+        try
+        {
+            if (GinnieProfile.FromEnvironment() is { } gp) (_ginnieEmail, _ginnieId) = (gp.Email, gp.ProfileId);
+        }
+        catch (ArgumentException) { }
         _curveDate = Ws.Treasury?.Date ?? Ws.Dto.ValuationDate;
         if (Ws.Study?.Filter is { } f)
         {
@@ -196,7 +359,202 @@ $Q data fetch-market --from 2018-01-01          # Treasury CMT curve and PMMS fr
     }
 
     private void Refresh() => InvokeAsync(StateHasChanged);
-    public void Dispose() => Ws.Changed -= Refresh;
+
+    public void Dispose()
+    {
+        Ws.Changed -= Refresh;
+        Jobs.Changed -= JobChanged;
+    }
+
+    private void JobChanged() => InvokeAsync(async () =>
+    {
+        if (!Jobs.Running && Jobs.Completed != _jobsSeen)
+        {
+            _jobsSeen = Jobs.Completed;
+            _scan = null;
+            if (File.Exists(Ws.DatabasePath)) await Open();
+        }
+        StateHasChanged();
+    });
+
+    /// <summary>Downloads and uploads go next to the database, in data/downloads/…, which git ignores.</summary>
+    private string DownloadDir(string name) =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(Ws.DatabasePath))!, "downloads", name);
+
+    private static string Physical(string source) => source.Split('!')[0];
+
+    private static string KindLabel(LoanFileKind kind) => kind switch
+    {
+        LoanFileKind.FreddieOrigination => "Freddie Mac origination",
+        LoanFileKind.FreddiePerformance => "Freddie Mac performance",
+        LoanFileKind.FannieMaePerformance => "Fannie Mae performance",
+        LoanFileKind.GinnieMaeLoanLevel => "Ginnie Mae loan level",
+        _ => "FRED series (CSV)",
+    };
+
+    private void Toggle(string physical, ChangeEventArgs e)
+    {
+        if (e.Value is true) _selected.Add(physical);
+        else _selected.Remove(physical);
+    }
+
+    private async Task CreateDatabase()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            string path = Ws.DatabasePath;
+            await Task.Run(() => { using var db = LoanDatabase.Open(path); });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+        if (_error is null) await Open();
+    }
+
+    private async Task Scan()
+    {
+        string target = _importPath.Trim();
+        if (target.StartsWith('~')) target = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), target.TrimStart('~', '/'));
+        if (!Directory.Exists(target) && !File.Exists(target))
+        {
+            _error = $"'{target}' does not exist on this computer.";
+            return;
+        }
+        await WithDb(db =>
+        {
+            var found = new LoanDataCollector(db).Scan([target]);
+            _scan = found;
+            _scannedPath = target;
+            _selected.Clear();
+            foreach (var f in found.Where(f => f.Kind is not null && (f.Imported != true || _force))) _selected.Add(Physical(f.Source));
+        });
+    }
+
+    private void StartImport(string title, IReadOnlyList<string> paths)
+    {
+        string dbPath = Ws.DatabasePath;
+        bool force = _force;
+        if (!Jobs.TryStart(title, (log, ct) => Task.Run(() =>
+            {
+                using var db = LoanDatabase.Open(dbPath);
+                log.WriteLine($"importing into {db.Path}");
+                var results = new LoanDataCollector(db, log).Import(paths, force, ct);
+                foreach (var r in results.Where(r => r.Kind is null)) log.WriteLine($"  {r.Name}: {r.Status}");
+                log.WriteLine($"{results.Count(r => r.Status == "imported")} imported, {results.Count(r => r.Status != "imported")} skipped, " +
+                              $"{results.Sum(r => r.Rows):N0} rows, {results.Sum(r => r.Rejected):N0} rejected");
+            }, ct)))
+            _error = "Another data job is running.";
+    }
+
+    private void ImportSelected()
+    {
+        if (_selected.Count == 0) return;
+        var paths = _selected.Order(StringComparer.Ordinal).ToList();
+        StartImport($"Import {paths.Count} file{(paths.Count == 1 ? "" : "s")}", paths);
+    }
+
+    private async Task Upload(InputFileChangeEventArgs e)
+    {
+        _busy = true;
+        _error = null;
+        var saved = new List<string>();
+        try
+        {
+            string dir = Directory.CreateDirectory(DownloadDir("uploads")).FullName;
+            foreach (var file in e.GetMultipleFiles(50))
+            {
+                string name = Path.GetFileName(file.Name);
+                _uploadStatus = $"uploading {name} ({Fmt.Bytes(file.Size)})…";
+                StateHasChanged();
+                string target = Path.Combine(dir, name);
+                await using (var source = file.OpenReadStream(MaxUploadBytes))
+                await using (var destination = File.Create(target + ".part"))
+                    await source.CopyToAsync(destination);
+                File.Move(target + ".part", target, overwrite: true);
+                saved.Add(target);
+            }
+            _uploadStatus = $"uploaded {saved.Count} file{(saved.Count == 1 ? "" : "s")} to {dir}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _error = $"Upload failed: {ex.Message}";
+            _uploadStatus = null;
+        }
+        finally
+        {
+            _busy = false;
+        }
+        if (saved.Count > 0) StartImport($"Import {saved.Count} uploaded file{(saved.Count == 1 ? "" : "s")}", saved);
+    }
+
+    private void DownloadGinnie()
+    {
+        _error = null;
+        GinnieProfile profile;
+        IReadOnlyList<int> months;
+        try
+        {
+            profile = (_ginnieId ?? "").Contains("e=", StringComparison.OrdinalIgnoreCase)
+                ? GinnieProfile.Parse(_ginnieId!)
+                : GinnieProfile.Parse($"{_ginnieEmail}:{_ginnieId}");
+            months = GinnieMaeDownloader.Months(YearMonth.Parse(_ginnieFrom), YearMonth.Parse(_ginnieTo));
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        {
+            _error = ex.Message;
+            return;
+        }
+        string dir = string.IsNullOrWhiteSpace(_ginnieDir) ? DownloadDir("ginnie") : _ginnieDir.Trim();
+        string dbPath = Ws.DatabasePath;
+        bool import = _ginnieImport, force = _force;
+        if (!Jobs.TryStart($"Ginnie Mae {YearMonth.Format(months[0])} → {YearMonth.Format(months[^1])}", async (log, ct) =>
+            {
+                using var http = GinnieMaeDownloader.CreateHttpClient();
+                log.WriteLine($"downloading {months.Count} monthly file{(months.Count == 1 ? "" : "s")} into {dir}");
+                var files = await new GinnieMaeDownloader(http, profile).DownloadMonthsAsync(months, dir, log, ct);
+                var ready = files.Where(f => f.Bytes > 0).Select(f => f.Path).ToList();
+                if (!import || ready.Count == 0) return;
+                await Task.Run(() =>
+                {
+                    using var db = LoanDatabase.Open(dbPath);
+                    log.WriteLine($"importing into {db.Path}");
+                    var results = new LoanDataCollector(db, log).Import(ready, force, ct);
+                    log.WriteLine($"{results.Count(r => r.Status == "imported")} imported, {results.Sum(r => r.Rows):N0} rows, {results.Sum(r => r.Rejected):N0} rejected");
+                }, ct);
+            }))
+            _error = "Another data job is running.";
+    }
+
+    private void SetFredFrom(ChangeEventArgs e)
+    {
+        if (DateOnly.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var d)) _fredFrom = d;
+    }
+
+    private void FetchMarket()
+    {
+        _error = null;
+        string dbPath = Ws.DatabasePath;
+        var from = _fredFrom;
+        string? key = string.IsNullOrWhiteSpace(_fredKey) ? null : _fredKey.Trim();
+        var series = string.IsNullOrWhiteSpace(_fredSeries)
+            ? FredCollector.DefaultSeries.Select(s => s.Id).ToList()
+            : _fredSeries.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => x.ToUpperInvariant()).ToList();
+        if (!Jobs.TryStart($"FRED: {series.Count} series from {from:yyyy-MM-dd}", async (log, ct) =>
+            {
+                using var http = FredCollector.CreateHttpClient();
+                using var db = LoanDatabase.Open(dbPath);
+                var stored = await new FredCollector(http, key).CollectAsync(db, series, from, log, ct);
+                log.WriteLine($"{stored.Values.Sum():N0} observations stored");
+            }))
+            _error = "Another data job is running.";
+    }
 
     private static double Years(int period) => YearMonth.Year(period) + (YearMonth.Month(period) - 1) / 12.0;
     private static string YearLabel(double x) => Math.Floor(x + 1e-9).ToString("0", CultureInfo.InvariantCulture);
@@ -216,7 +574,8 @@ $Q data fetch-market --from 2018-01-01          # Treasury CMT curve and PMMS fr
                 action(db);
             });
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException
+                                       or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
         {
             _error = ex.Message;
         }
@@ -261,7 +620,7 @@ $Q data fetch-market --from 2018-01-01          # Treasury CMT curve and PMMS fr
         }
         return WithDb(db =>
         {
-            Ws.Study = LoanDataViews.Study(db, filter, poolOptions: new PoolOptions(AsOf: asOf));
+            Ws.Study = LoanDataViews.Study(db, filter, poolOptions: new PoolOptions(AsOf: asOf, PaymentDelayDays: Agencies.PaymentDelayDays(filter.Agency)));
             Ws.Fit = null;
         });
     }

@@ -17,6 +17,14 @@ public static class Fmt
 
     public static string Signed(double? v, int decimals = 2) => v is double x && double.IsFinite(x) ? (x >= 0 ? "+" : "") + x.ToString("N" + decimals, Inv) : "–";
 
+    public static string Bytes(long bytes) => bytes switch
+    {
+        >= 1L << 30 => (bytes / (double)(1L << 30)).ToString("0.0", Inv) + " GB",
+        >= 1L << 20 => (bytes / (double)(1L << 20)).ToString("0.0", Inv) + " MB",
+        >= 1L << 10 => (bytes / (double)(1L << 10)).ToString("0", Inv) + " KB",
+        _ => bytes.ToString(Inv) + " B",
+    };
+
     public static string Money(double? v) => v is double x && double.IsFinite(x) ? x.ToString("N0", Inv) : "–";
 
     /// <summary>

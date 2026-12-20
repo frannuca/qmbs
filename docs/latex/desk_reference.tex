@@ -1,0 +1,154 @@
+\clearpage
+\section{Desk reference by screen}\label{sec:deskref}
+Open \code{examples/umbs30\_hullwhite.json} through the Template menu.
+The figures below come from that illustrative request unless labelled as
+defaults. Theory pages 22--25 give numerical checks. Screen files live in
+\code{src/Qmbs.Web/Components/Pages/}. Field paths below follow
+\code{Qmbs.Requests/RequestDto.cs}. Use \code{RequestMapper.cs} to see which
+inputs win when several are present.
+\newenvironment{deskfields}{\begingroup\small\renewcommand{\arraystretch}{1.18}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{4.0cm}>{\raggedright\arraybackslash}p{12.0cm}@{}}
+\toprule\textbf{Screen control or result}&\textbf{Request field, calculation and interpretation}\\\midrule\endhead
+\bottomrule\endfoot}{\end{longtable}\endgroup}
+\subsection{Pricer (/): deal, collateral and quote}
+\code{Pricer.razor} binds the editable request. \code{ScaledInput.razor}
+divides percentage entries by 100 and basis-point entries by 10,000.
+Two important exceptions already use bp in JSON: \code{normalVolBp} and
+\code{risk.shiftBp}. A PSA speed of 100 stays 100.
+\begin{deskfields}
+Template / valuation date & Loading a template replaces the request and clears the deal. \code{valuationDate} anchors market observations and seasonality. The next calendar month supplies the first multiplier. Settlement equals valuation with no accrued-interest adjustment.\\
+Structure & Read-only here. Set \code{structure.type} on Request JSON. The pass-through takes the pool ID as its security name.\\
+Pool id / balance & \code{collateral.id} and \code{balance}. Enter current face in currency, positive. Renaming the ID moves its quote. A database cohort overrides the numerical pool fields.\\
+WAC / net coupon & \code{wac} and \code{netCoupon}. Enter 6.25 and 5.50 for 0.0625 and 0.055. Gross rate drives amortization and refinancing. Net rate drives investor interest. Require $0\le c\le g\le0.5$.\\
+WAM / WALA & \code{wam} is remaining months (1--600). \code{wala} is age in months (nonnegative). The first speed uses age plus one. Here the simulation runs 352 months and starts at age 9.\\
+Payment delay & \code{paymentDelayDays} beyond month end, divided by 365. UMBS uses 24, Ginnie I 14, Ginnie II 19. This changes PV while leaving principal timing in WAL unchanged.\\
+Price / add / remove & \code{marketPrices} maps exact security names to positive prices per 100. Add starts at par. Remove with the cross to switch to input OAS. For strips or tranches add keys in JSON.\\
+OAS for unquoted securities & \code{oas} is a decimal spread. Enter 40 bp for 0.004. A matching quote takes precedence. With the template's 100.50 quote, changing this input alone leaves the solved OAS unchanged.\\
+Price / Re-price & \code{Workspace.PriceAsync} clones the request. A successful run replaces the deal and clears cached analyses. After edits, re-price before interpreting any downstream page.\\
+\end{deskfields}
+\clearpage
+\subsection{Pricer: curve and rate model}
+\begin{deskfields}
+Type / tenor / rate & Under \code{market.curve.quotes}, edit the rate in percent. Configure \code{type}, \code{tenor} and swap \code{fixedFrequency} in JSON. Deposits use simple interest. Swaps use a single curve and annual fixed payments by default. Use distinct maturities.\\
+Zero / flat zero rate & \code{zeroRates} pairs tenor with continuously compounded rate. \code{flatRate} supplies one rate for all maturities. Choose one curve source. Mapper precedence is database, flat, nonempty zeros, then quotes. The visible editor can show a lower-priority source if several coexist.\\
+Interpolation & JSON \code{interpolation} defaults to \code{logLinearDiscount}. \code{linearZeroRate} interpolates zeros after the first pillar. Beyond the last pillar the last segment's implied forward stays flat. This matters when a 10-year proxy extends beyond a 30-year curve.\\
+Curve buttons & $\pm25$ bp edits explicit inputs. A database curve is read again unchanged. Repricing bootstraps edited quotes and can refit calibration and OAS. Use Risk for a parallel zero-rate shock at fixed OAS.\\
+Model & \code{market.rateModel.type}. Hull--White fits the curve. \code{vasicekToy} uses the one-month zero as its constant mean and requires \code{shortRateProxy}. Remove calibration for the toy model.\\
+Mean reversion / volatility & \code{kappa} is positive in inverse years. Shock half-life is $\log(2)/\kappa$. \code{sigma} is nonnegative absolute rate volatility per square-root year. The UI shows 90 for 0.009. Read fitted values in Securities.\\
+Use calibration / mode & \code{calibrate.mode}: \code{sigma} fixes $\kappa$ and uses Brent minimization. \code{kappaSigma} uses both inputs as positive starting guesses in log space. Unchecking removes the block. Restore it through JSON or reload a template.\\
+Expiry / tenor / normal vol & Each \code{swaptions} row gives time to exercise, underlying swap length and ATM normal volatility in bp. Enter 102 for 0.0102 in the model. Configure maturities in JSON. An empty list skips fitting.\\
+Mortgage rate / yield tenor & \code{market.mortgageRate.kind}: \code{tenorYield} uses a positive \code{tenorYears} (default 10). The alternative uses the short rate directly. See Theory B--C.\\
+Spread & \code{spread} adds to the borrower proxy. Here 180 bp means 0.018. \code{spreadFromDatabase} overrides it and requires tenor yield. OAS enters investor discounting separately.\\
+\end{deskfields}
+\textbf{Trace.} Follow \code{BuildCurve}, \code{BuildRateModel} and
+\code{BuildMortgageRate} into \code{HullWhiteModel\db BuildPathSpec}.
+\clearpage
+\subsection{Pricer: prepayment, simulation and risk}
+\begin{deskfields}
+Prepayment model & \code{prepayment.type} selects \code{psa}, \code{cpr} or \code{refinance}. Only the selected branch in \code{BuildPrepayment} applies. All three use the same monthly balance recursion.\\
+Speed / CPR & \code{speed} defaults to 100 PSA, reaching 6\% CPR at age 30. \code{cpr} is required for constant CPR. After switching, explicitly enter the desired value and check JSON. The displayed 6\% fallback can leave the field unset.\\
+Turnover / refi max & \code{turnoverCpr} and \code{refiMaxCpr} each lie in $[0,1]$. The template uses 6.5\% and 40\%. These are additive contributions before seasoning and clipping. At zero incentive the logistic contribution can still be positive.\\
+Midpoint / slope & \code{refiMidpoint} is 75 bp or 0.0075. \code{refiSlope} is 180 per decimal rate unit. Increasing midpoint shifts the curve right. Increasing slope sharpens the transition around it.\\
+Ramp / burnout & \code{rampMonths} is 30 here. Zero gives full seasoning. \code{burnoutBeta} is 15 here. Zero removes historical incentive dependence. Both parameters must be nonnegative.\\
+Seasonality & \code{seasonality} selects flat or typical turnover. JSON \code{seasonalityValues} overrides the selector. Remove the array to restore the selector. Custom values are 12 nonnegative multipliers starting in January.\\
+Paths / seed & \code{simulation.paths} defaults to 4,096 and the template uses 8,192. \code{seed} identifies streams. Compare scenarios with matching paths and seed. Change seed for independent checks. JSON \code{threads}=0 uses available processors for simulation.\\
+Antithetic paths & \code{antithetic} requires an even total. The template has 4,096 pairs. Pair means are the independent observations for standard errors.\\
+Discounting & \code{discounting} selects continuous $e^{-u\Delta}$ or simple $1/(1+u\Delta)$, with $u=r+s$. Apply a separate factor with delay in years. The exact expected curve fit uses continuous discounting.\\
+Effective risk / risk shift & \code{risk.compute} enables two parallel revaluations. Positive \code{shiftBp} defaults to 25, hence $h=0.0025$. Smaller shifts increase sensitivity to numerical errors.\\
+Key rates & \code{keyRateTenors} in years, here 2, 5, 10, 30. Each key adds two simulations independently of the parallel checkbox. Clear the list to disable. Supply increasing positive keys in JSON.\\
+\end{deskfields}
+\textbf{Trace.} \code{ManagedKernel.SimulatePath} computes cash flows.
+\code{ValuationService.AddRisk} rebuilds paths with shifted curves and the
+base rate parameters.
+\clearpage
+\subsection{Pricer: interpret the results}
+The headline tiles use the first positive-face security, even if it has no
+market quote. Clicking a security row changes the expected cash-flow chart.
+\begin{deskfields}
+Price / 32nds / $\pm$se & Mean discounted value per 100 face. 100-16 means 100.50 and a trailing plus adds 1/64 point. The uncertainty is one Monte Carlo standard error in price points at the chosen spread. It excludes model and parameter uncertainty.\\
+OAS / Z / OptC & OAS is solved for a matching quote or taken from the request. Z uses a single zero-volatility projection against the same target. Option cost is Z less OAS in bp. The target for an unquoted security is its simulated price.\\
+Eff. duration / convexity & Parallel zero-rate differences at constant OAS. Duration is first-order percentage sensitivity in years and convexity is normalized curvature in years squared. See Theory D for the signs and scaling. A dash means unavailable.\\
+WAL & Mean of path-level principal-weighted payment times in years. Paths with negligible principal are skipped. The IO's zero is a placeholder because it receives no principal.\\
+Refi incentive & WAC less today's model mortgage rate in bp. Compare with the midpoint and ramp. A positive incentive alone does not imply high speeds.\\
+Securities / face & Each row uses its own spread. IO uses collateral notional. Residual R has zero quoting face and displays currency PV. The heading gives paths, fitted parameters, speed model and elapsed valuation time.\\
+Expected cash flows & Monthly path means of allocated interest and principal in currency before discounting. Sum principal to reconcile a fully amortizing face. Compare IO plus PO with the pass-through at a common spread.\\
+Key-rate durations & The table reports each localized sensitivity. The chart shows up to six securities. Triangular weights extend flat beyond the outer keys. Their duration sum approximates parallel duration at finite bumps.\\
+Initial curve & Zero yields and one-month forwards starting at the indicated tenors. The dashed line is today's mortgage proxy. It is constant across the chart.\\
+Vol calibration & Expiry by underlying tenor, input and implied normal vols, signed model minus market error and root mean squared error, all in bp. A small RMSE can coexist with unstable fitted parameters.\\
+Desk notes & \code{DealInsights.Build} uses fixed thresholds including $\pm50$ bp incentive, price outside 98--102 and standard error above 0.05. Interpret these as heuristics. Premium and discount rules can mislead for strips.\\
+\end{deskfields}
+\textbf{Exercise.} Record the solved OAS, remove the quote, enter that OAS
+and re-price. Expect 100.50 within display rounding. Increase OAS by 10 bp
+with other settings fixed. Positive future cash flows imply a lower price.
+\clearpage
+\subsection{Risk \& scenarios (/risk) and Simulation paths (/paths)}
+\code{Risk.razor} calls \code{DeskEngine.RateShocks}, \code{VolScan} and
+\code{PrepaymentScan}. Use a list or \code{from:to:step}. The page adds
+missing base points. Changing the path count can break exact reconciliation
+with the Pricer. Common random numbers reduce noise in differences.
+\begin{deskfields}
+Rate shifts / paths & Default \code{-300:300:50} bp. Rebuild shifted zero curves, mortgage rates and cash flows using the base model parameters and each security's spread. Match the Pricer path count to reproduce its zero row.\\
+Position face / P\&L & Currency change equals face times price difference divided by 100 for the first security. Each $\Delta$ column is in price points. The dashed line uses base duration only. Local duration uses neighbouring rows. Local convexity requires equal spacing and both neighbours.\\
+Mtg rate / projected speed & Initial mortgage proxy after the shock. First-year CPR pools prepayments across paths and months, divides by total post-scheduled exposure, then annualizes the ratio.\\
+Vol multipliers & Default \code{0.25:2:0.25}. Multiply fitted short-rate $\sigma$, keeping $\kappa$ fixed. Price uses base OAS. OAS at market re-solves against each available quote. This scan bypasses swaption refitting.\\
+Speed multipliers & Default \code{0.5:2:0.25}. Scale turnover and refi maximum together, constant CPR or PSA speed. CPR parameters cap at 0.99. Midpoint, slope, seasoning and burnout remain fixed. Compare $\Delta$ with the unit multiplier.\\
+Paths / horizon & \code{Paths.razor} defaults to 4,096 paths and 30 display years. Horizon changes the plotted window. The calculation still values the full term.\\
+Rate and CPR fans & \code{PathStatistics.Analyze} reconstructs the mortgage proxy from $r_i-\alpha_i$ and recovers speed from cash flows. Bands show pointwise 5/25/50/75/95 percentiles. Joining percentiles across time does not produce one simulated path.\\
+Median 1y CPR / factor & The tile averages monthly cross-sectional medians over up to 12 months. Compare with the pooled ratio above. Factor is opening balance over initial balance. The 5y tile uses index 59 or the last available opening balance.\\
+Price distribution & Path prices use the first positive-face security and its base OAS. The mean estimates price. Standard deviation and 5th/95th percentiles measure path dispersion. The histogram uses 40 equal-width bins.\\
+\end{deskfields}
+\textbf{Exercise.} Set Risk shifts to \code{-25:25:25} and match the base
+path count. The centre row should reproduce the template's effective risk.
+\clearpage
+\subsection{Price / yield (/yield), Coupon stack (/stack) and Hedging (/hedge)}
+\begin{deskfields}
+Centre price / step / rows & \code{YieldTable.razor} starts at the first security's quote or price rounded to a 32nd. The default grid has nine rows spaced by 8/32. Row count is made odd and limited to 3--41. For strips and CMOs enter a suitable collateral price because this table projects the pool.\\
+PSA speeds / schedule & \code{PriceYieldTables.Build} adds one column per PSA speed to the model's deterministic forward projection. Select a column for its principal and interest schedule. The model projection uses zero volatility and continuous proxy rates.\\
+BEY / WAL / CPR & Solve monthly-compounded annual yield $y$ using payment exponent $i+12d$ for payment number $i$ and delay $d$ in years. Cells show $2[(1+y/12)^6-1]$ as a percent. WAL uses principal dates. First-year CPR pools the first 12 months of exposure.\\
+Modified duration / I-spread & At the centre price, bump $y$ by 1 bp with fixed cash flows. I-spread is BEY less $2(e^{z/2}-1)$ in bp, using the continuous zero $z$ at WAL with a one-month floor.\\
+Coupons / WAC less coupon & \code{Stack.razor} accepts a percentage range. \code{DeskEngine.CouponStack} constructs pass-throughs with WAC equal to coupon plus the entered fee strip in bp. The dashed reference is today's mortgage rate less this strip, where incentive is zero.\\
+Stack OAS / paths & One OAS applies across rows, initially the first security's spread. Default 2,048 paths. Read incentive, price, Z, option cost, duration, convexity, pooled CPR and WAL together. WAC changes with coupon, so refinancing also changes.\\
+Security / position face & \code{Hedge.razor} selects a positive-face security and sizes a position. \code{Hedging.Build} uses $MV=FP/100$, $\mathrm{DV01}=D\,MV\,10^{-4}$ for a 1 bp fall. Enable effective risk first. Missing duration can otherwise produce a zero placeholder.\\
+KR01 / swap DV01 & Replace $D$ by each key duration. Sum KR01 as a cross-check. Divide each KR01 by $10^{-4}\sum_j\tau_jP(0,t_j)$ for signed pay-fixed notional. This approximation ignores cross-tenor swap exposures.\\
+Convexity cost / P\&L & Unhedged approximation $MV(-D h+C h^2/2)$. The idealized DV01 hedge removes the linear term. The tile uses $|h|=0.005$. Actual swap curvature and rebalancing are outside this estimate.\\
+\end{deskfields}
+\clearpage
+\subsection{Loan data \& speeds (/data)}
+\code{Data.razor} uses \code{DataJobs} for ingestion and \code{LoanDataViews}
+for analysis. Confirm the selected database, performance dates and market
+coverage before comparing historical and simulated speeds.
+\begin{deskfields}
+SQLite file / Open / Create & Select the host database. Open reads counts by agency, loan-months, performance range and market series. Create initializes a missing store. Opening clears the previous study, fit and Treasury view.\\
+Folder or file / Scan & Scan folders recursively or inspect archives. Check file, archive, kind, size and import status. Selection is by physical file, so entries in one zip travel together. Re-import overrides the skip rule. Browser uploads are saved next to the database before import. Check rejected rows and the job log.\\
+Ginnie Mae download & Account e-mail and profile ID authenticate downloads. Keep credentials private. From and To are inclusive reporting months. Save to selects the directory. Import after download loads consecutive v2.0 monthly snapshots. Missing months break speed observations.\\
+Market data (FRED) & From sets the start date. Series accepts comma-separated IDs or blank for defaults. The optional key selects the API. Load Treasury and mortgage series for both the curve and incentive.\\
+Agency / vintage / rates & FRE, FNM, GNM or all. Vintage uses first-payment year. From alone selects that year. Note rate min and max are inclusive original rates in percent. States are comma-separated. Purpose filters purchase or refinance category. Min FICO filters origination credit score.\\
+Pool as of / Analyze & A blank month uses the latest cohort period. Active balances weight WAC, WAM and age. WAM and WALA are rounded. WA FICO and LTV use available observations. Factor divides current by original balances of selected survivors. The default delinquency limit is three months.\\
+History / monthly speeds & The table shows up to 24 recent months, eligible loans, starting balance, annual CPR, payoff count, curtailment amount, WAC, age, PMMS and incentive. The history overlay divides incentive bp by ten. Pool as of does not truncate the fit history. Check for future observations in historical studies.\\
+Fit / use fitted model & Empirical 25 bp buckets average monthly SMM by starting balance before annualizing. Fit uses individual months, at least four with incentive. Inspect convergence, CPR RMSE and observed range. Apply copies four rounded parameters. Re-price to see their effect.\\
+Use as collateral & Copies a fixed pool, switches to pass-through, removes the old pool quote and uses the previous first OAS when available. Check the valuation date separately.\\
+Treasury date / Load / Use & Latest observations within ten days, at least four tenors. Compare CMT, zero curve and PMMS date. Use sets date and database curve. Available PMMS sets spread over the 10-year zero. Otherwise check the retained manual spread. Volatility inputs remain.\\
+\end{deskfields}
+\clearpage
+\subsection{Request JSON (/request): control the full experiment}
+\code{RequestJson.razor} exposes the request behind the ticket. Revert to
+current reloads the workspace request. Download saves the editor text.
+Apply replaces the editable request. For explicit inputs it tries
+\code{RequestMapper.Build} with two paths. Database requests defer this
+check. A successful Apply does not guarantee that simulation will succeed.
+Always re-price and check the security names and fitted parameters.
+\begin{deskfields}
+Structure / strips & Set \code{structure.type} to \code{strips}. Price keys are \code{IO} and \code{PO}. Remove obsolete pool quotes. Each strip uses the original pool balance as quoting face.\\
+CMO / tranches & Set type to \code{cmo}. Supply a deal \code{name} and ordered \code{tranches} with unique name, positive balance, decimal coupon and type (sequential, pac or support). Reserve R for the residual. Total face cannot exceed collateral balance.\\
+PAC band / auto support & \code{pacBand.lowPsa} and \code{highPsa} are positive ordered speeds. The minimum of the two monthly principal schedules sets capacity. \code{autoPacSupport} uses \code{pacCoupon} and \code{supportCoupon} to size PAC and SUP automatically and takes precedence over explicit tranches.\\
+Database / cohort & \code{database} resolves against the request base directory or falls back to \code{QMBS\_DB} when absent. \code{collateral.fromDatabase} rebuilds at pricing time. Set \code{agency}, \code{vintage} or \code{vintageFrom}/\code{vintageTo}, \code{rateMin}, \code{rateMax}, \code{term}, \code{states}, \code{purpose}, \code{minCreditScore}. Rates here are decimals.\\
+Cohort overrides & \code{asOf} is yyyy-mm. Automatic selection is bounded by valuation month. An explicit month overrides it. \code{netCoupon} overrides the default 75 bp \code{feeStrip}. \code{maxDelinquencyMonths} defaults to 3, null keeps all. \code{paymentDelayDays} defaults to 24 in JSON.\\
+Market sources & Set \code{market.curve.fromDatabase} to \code{treasury} and \code{market.mortgageRate.spreadFromDatabase} to \code{MORTGAGE30US} for a database-linked market. Archive the observation dates and curve inputs for reproducibility.\\
+\end{deskfields}
+\textbf{Reconciliation checklist.} Save the request, database snapshot if used,
+model parameters, quote keys, path count, seed and discount convention.
+Run the same request through \code{qmbs price}. Compare unrounded results
+before investigating display differences. For user-interface changes, check
+\code{Workspace}, \code{RequestMapper}, the relevant desk method and the
+corresponding test in \code{tests/Qmbs.Tests/DeskTests.cs}.
+\clearpage

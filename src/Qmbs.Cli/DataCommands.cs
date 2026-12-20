@@ -15,13 +15,17 @@ internal static class DataCommands
     public const string Usage = """
       qmbs data init         [--db PATH]
       qmbs data import       <file|dir|zip>... [--db PATH] [--force]
+      qmbs data scan         <file|dir|zip>... [--db PATH]
+      qmbs data sources
+      qmbs data download     ginnie --from YYYY-MM [--to YYYY-MM] [--profile EMAIL:ID] [--dir DIR] [--import] [--db PATH]
       qmbs data fetch-market [--db PATH] [--from YYYY-MM-DD] [--series ID,ID,...] [--api-key KEY]
       qmbs data summary      [--db PATH] [--json]
       qmbs data pool         [--db PATH] [cohort] [--as-of YYYY-MM] [--net-coupon C | --fee-strip F] [--max-dlq N] [--json]
       qmbs data speeds       [--db PATH] [cohort] [--from YYYY-MM] [--to YYYY-MM] [--json]
       qmbs data curve        --date YYYY-MM-DD [--db PATH] [--json]
-        cohort: [--agency FRE|FNM] [--vintage YYYY[:YYYY]] [--rate MIN:MAX] [--term N] [--state CA,TX] [--purpose P|C|N] [--min-fico N]
-        PATH defaults to $QMBS_DB, then data/qmbs.db.
+        cohort: [--agency FRE|FNM|GNM] [--vintage YYYY[:YYYY]] [--rate MIN:MAX] [--term N] [--state CA,TX] [--purpose P|C|N] [--min-fico N]
+        PATH defaults to $QMBS_DB, then data/qmbs.db. --profile defaults to $GINNIE_PROFILE; --dir to data/downloads/ginnie
+        next to the database. Freddie Mac and Fannie Mae have no download API: download in the browser, then import.
     """;
 
     public static int Run(string[] args)
@@ -32,6 +36,9 @@ internal static class DataCommands
         {
             "init" => Init(o),
             "import" => Import(o),
+            "scan" => Scan(o),
+            "sources" => Sources(),
+            "download" => Download(o),
             "fetch-market" => FetchMarket(o),
             "summary" => Summary(o),
             "pool" => Pool(o),
@@ -57,6 +64,49 @@ internal static class DataCommands
         foreach (var r in results.Where(r => r.Kind is null)) Console.WriteLine($"  {r.Name}: {r.Status}");
         Console.WriteLine($"done: {results.Count(r => r.Status == "imported")} imported, {results.Count(r => r.Status != "imported")} skipped, " +
                           $"{results.Sum(r => r.Rows):N0} rows, {results.Sum(r => r.Rejected):N0} rejected");
+        return results.Any(r => r.Rejected > 0) ? 3 : 0;
+    }
+
+    private static int Scan(DataOptions o)
+    {
+        if (o.Inputs.Count == 0) throw new ArgumentException("data scan needs at least one file, directory or zip.");
+        using var db = LoanDatabase.Open(o.Database);
+        foreach (var f in new LoanDataCollector(db).Scan(o.Inputs))
+            Console.WriteLine($"  {(f.Kind is null ? "-" : f.Imported == true ? "imported" : "new"),-9}{f.Kind?.ToString() ?? "unrecognized",-22}{f.Source}");
+        return 0;
+    }
+
+    private static int Sources()
+    {
+        foreach (var s in AgencySources.All)
+        {
+            Console.WriteLine($"{Agencies.Name(s.Agency)} ({s.Agency}): {s.Dataset}");
+            Console.WriteLine($"  files:  {s.Files}");
+            Console.WriteLine($"  access: {s.Access}");
+            Console.WriteLine($"  page:   {s.DownloadPage}");
+        }
+        return 0;
+    }
+
+    private static int Download(DataOptions o)
+    {
+        if (o.Inputs is not ["ginnie" or "gnm" or "GNM"])
+            throw new ArgumentException("data download supports 'ginnie' only: Freddie Mac (Clarity) and Fannie Mae (Data Dynamics) have no download API; " +
+                                        "download their files in the browser and run 'qmbs data import'.");
+        int from = o.FromPeriod ?? throw new ArgumentException("data download ginnie requires --from YYYY-MM.");
+        var profile = (o.Profile is { } p ? GinnieProfile.Parse(p) : GinnieProfile.FromEnvironment())
+                      ?? throw new ArgumentException($"Give the Ginnie Mae profile with --profile EMAIL:ID or ${GinnieProfile.EnvironmentVariable}.");
+        var months = GinnieMaeDownloader.Months(from, o.ToPeriod ?? from);
+        string dir = o.Directory ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(o.Database))!, "downloads", "ginnie");
+        using var http = GinnieMaeDownloader.CreateHttpClient();
+        Console.WriteLine($"downloading {months.Count} Ginnie Mae monthly file(s) into {dir}");
+        var files = new GinnieMaeDownloader(http, profile).DownloadMonthsAsync(months, dir, Console.Out).GetAwaiter().GetResult();
+        if (!o.ImportAfter) return 0;
+        var ready = files.Where(f => f.Bytes > 0).Select(f => f.Path).ToList();
+        if (ready.Count == 0) return 0;
+        using var db = LoanDatabase.Open(o.Database);
+        var results = new LoanDataCollector(db, Console.Out).Import(ready, o.Force);
+        Console.WriteLine($"done: {results.Count(r => r.Status == "imported")} imported, {results.Sum(r => r.Rows):N0} rows, {results.Sum(r => r.Rejected):N0} rejected");
         return results.Any(r => r.Rejected > 0) ? 3 : 0;
     }
 
@@ -101,7 +151,7 @@ internal static class DataCommands
     {
         using var db = LoanDatabase.Open(o.Database, readOnly: true);
         var c = CohortPoolBuilder.Build(db, o.Cohort, new PoolOptions(o.AsOf, NetCoupon: o.NetCoupon, FeeStrip: o.FeeStrip ?? 0.0075,
-            MaxDelinquencyMonths: o.MaxDelinquency));
+            MaxDelinquencyMonths: o.MaxDelinquency, PaymentDelayDays: Agencies.PaymentDelayDays(o.Cohort.Agency)));
         var p = c.Pool;
         // The "collateral" block can be pasted into a request file as-is.
         var collateral = new CollateralDto
@@ -192,6 +242,9 @@ internal static class DataCommands
         public int? AsOf { get; private set; }
         public List<string>? Series { get; private set; }
         public string? ApiKey { get; private set; }
+        public string? Profile { get; private set; }
+        public string? Directory { get; private set; }
+        public bool ImportAfter { get; private set; }
         public double? NetCoupon { get; private set; }
         public double? FeeStrip { get; private set; }
         public int? MaxDelinquency { get; private set; } = 3;
@@ -222,6 +275,9 @@ internal static class DataCommands
                     case "--as-of": o.AsOf = YearMonth.Parse(Next()); break;
                     case "--series": o.Series = Next().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(); break;
                     case "--api-key": o.ApiKey = Next(); break;
+                    case "--profile": o.Profile = Next(); break;
+                    case "--dir": o.Directory = Next(); break;
+                    case "--import": o.ImportAfter = true; break;
                     case "--net-coupon": o.NetCoupon = Num(); break;
                     case "--fee-strip": o.FeeStrip = Num(); break;
                     case "--max-dlq":

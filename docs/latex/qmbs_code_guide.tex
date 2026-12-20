@@ -113,7 +113,7 @@ has the code open next to it: every section names the file and line where the lo
 (written \src{path}{line}), most algorithms are shown as \emph{live excerpts} pulled from the source tree at build
 time, and the non-obvious derivations (exact discrete curve fit, Jamshidian decomposition, antithetic standard
 errors, the CMO waterfall) are worked out in full. References of the form \theory{4.5} point to sections of the
-theory notes.
+theory notes. Start with Section~\ref{sec:deskref} for screen controls and Section~\ref{sec:volsurface} for the ATM volatility surface.
 \end{abstract}
 
 \tableofcontents
@@ -760,11 +760,7 @@ the market convention. For each quote the model price is converted to an ATM nor
 objective (line 43) is the sum of squared vol errors. \code{CalibrateSigma} fixes $\kappa$ and uses the Brent
 minimizer; \code{CalibrateKappaSigma} runs Nelder--Mead on $(\ln\kappa,\ln\sigma)$, which keeps both positive.
 The result reports RMSE in bp and per-quote model vols.
-\begin{note}[Choosing calibration instruments]
-For MBS, use swaptions on the 10-year tail across expiries (1y--10y): the prepayment option is driven by the long rate
-over the life of the pool. $\kappa$ is only identified when several expiries are given; with one quote use
-\code{mode: sigma}. A failed or poor fit shows up as a large \code{rmseBp} in \code{qmbs calibrate}.
-\end{note}
+\input{vol_surface}
 
 \subsection{Vasicek toy model}
 \code{VasicekToyModel} (\src{src/Qmbs.Models/VasicekToyModel.cs}{11}) is the model of \theory{12}: $\theta=r_0$, so
@@ -994,8 +990,7 @@ The Z-spread \theory{Def 9.2} uses cash flows projected along a single path on w
 curve. qmbs obtains it consistently by re-simulating with \code{RateModel\db WithSigma(0)}, one path, no antithetics
 (\src{src/Qmbs.Pricing/Valuation.cs}{63}): with $\sigma=0$, $x\equiv0$, $r_i=\alpha_i$ are the discrete forwards and
 the mortgage rate is the forward 10-year yield plus spread, so the prepayment model sees the forward path. The same
-spread solver then finds $z$ (line 77). Option cost $=z-\text{OAS}$ \theory{Def 9.4}; it is positive for an MBS
-(\code{Option\_cost\_is\_positive}) and negative for an IO, whose holder is long the prepayment option's effect.
+spread solver then finds $z$ (line 77). Option cost $=z-\text{OAS}$ \theory{Def 9.4}; its sign depends on the instrument and model assumptions.
 
 When no market price is given, $z$ is solved against the \emph{model} price at the given OAS, so option cost is
 still meaningful.
@@ -1031,11 +1026,10 @@ to bond-equivalent yield $2[(1+y/12)^6-1]$ and computes static modified duration
 %=====================================================================================================
 \section{Qmbs.Data — loan data collection and the SQLite store}\label{sec:data}
 %=====================================================================================================
-\code{Qmbs.Data} gets real agency data into the pricer. It parses the loan-level files that Freddie Mac and Fannie
+\code{Qmbs.Data} gets real agency data into the pricer. It parses the loan-level files that Freddie Mac, Fannie Mae and Ginnie
 Mae publish and collects the Treasury curve and the primary mortgage rate from FRED. Everything is stored in one
 local SQLite file, and the stored data is turned back into the domain objects the pricer already understands:
-a \code{MortgagePool}, a \code{ZeroCurve} and a mortgage-rate spread. It is an \emph{input adapter}. Only the CLI
-and the tests reference it, so the valuation stack itself has no database dependency.
+a \code{MortgagePool}, a \code{ZeroCurve} and a mortgage-rate spread. It is an \emph{input adapter}. The web app, desk, request mapper and CLI consume this adapter. Pricing uses the resulting domain objects.
 
 \subsection{Sources and how to obtain them}
 \begin{longtable}{p{4.4cm}p{4.6cm}p{6.2cm}}
@@ -1048,12 +1042,13 @@ Free registration (freddiemac.com, research datasets); download the zips & \code
 Fannie Mae Single-Family Loan Performance Data: one file per acquisition quarter, \code{YYYYQn.csv} &
 Free registration (Fannie Mae Data Dynamics) & \code{FannieMaeLoanPerformance\db Parse}
 (\src{src/Qmbs.Data/Sources/FannieMaeLoanPerformance.cs}{25}) \\
+Ginnie Mae monthly portfolio, layout 2.0 from July 2026 & Loan data download or local \code{llmon\_YYYYMM.zip} & \code{GinnieMaeLoanLevel}. Import consecutive snapshots. Removal reason 1 maps to voluntary payoff. \\
 FRED: Treasury CMT \code{DGS1MO}\ldots\code{DGS30}; PMMS \code{MORTGAGE30US}, \code{MORTGAGE15US} &
 Public CSV, or the JSON API with a free key & \code{FredCollector} (\src{src/Qmbs.Data/Sources/FredCollector.cs}{45});
 a FRED CSV downloaded by hand can also be imported \\
 \bottomrule
 \end{longtable}
-Neither agency allows its data to be redistributed. The database therefore lives in \code{data/} (git-ignored) or
+Keep agency files private. The database therefore lives in \code{data/} (git-ignored) or
 wherever \code{--db} / \code{QMBS\_DB} points, and the tests use synthetic files written in the published layouts.
 
 \subsection{End-to-end workflow}
@@ -1125,7 +1120,7 @@ it blank and Freddie Mac reports zero. A loan without a zero-balance code cannot
 B_k = B_0\,\frac{(1+i)^n - (1+i)^k}{(1+i)^n - 1},\qquad i = \text{rate}/12,
 \]
 and flags the row \code{upb\_reported = 0}:
-\excerpt{[Sharp]C}{src/Qmbs.Data/Sources/Fields.cs}{69}{78}{masked-balance rule}
+\excerpt{[Sharp]C}{src/Qmbs.Data/Sources/Fields.cs}{86}{95}{masked-balance rule}
 Pool statistics report the share of balance that was actually reported. Speeds treat an estimated month as paying
 exactly on schedule, i.e.\ no curtailment, so the estimate cannot create prepayments that did not happen.
 
@@ -1193,7 +1188,7 @@ the cohort and period indexes.
 while an import is writing (WAL). A \code{LoanDatabase} instance is not thread-safe; open one per thread.
 \item \textbf{Extending.} To add a source, write a parser that returns \code{LoanRecord}/\code{LoanMonthRecord}
 (\src{src/Qmbs.Data/Records.cs}{28}), add a \code{LoanFileKind} and a filename pattern in \code{LoanDataCollector},
-and add a synthetic-file test to \code{DataTests}. Ginnie Mae loan-level disclosure files are the obvious next source.
+and add a synthetic-file test to \code{DataTests}. See also \code{DataSourcesTests} for monthly disclosures.
 \end{itemize}
 
 %=====================================================================================================
@@ -1297,8 +1292,7 @@ valuation: price with 32nds and standard error, OAS, Z-spread, option cost, effe
 refinancing incentive (\code{DealTemplates.Summarize}), per-security table, KRDs, mean cash flows, curve, vol
 calibration fit, and \code{DealInsights} notes. \\
 Risk \& scenarios & \code{DeskEngine.RateShocks}, \code{VolScan}, \code{PrepaymentScan}. Every scenario re-simulates
-with the deal's seed and number of paths and holds each security at its base spread, so the zero-shock row equals the
-valuation and differences between rows are model effects. The volatility scan also solves the OAS that reproduces the
+with the deal's seed and a configurable path count and holds each security at its base spread, so the zero-shock row reproduces the valuation when path counts match. The volatility scan also solves the OAS that reproduces the
 market price under each vol. \\
 Simulation paths & \code{DeskEngine.Paths} / \code{PathStatistics}: monthly percentiles of short rate, mortgage rate
 ($c_i+b(r-\alpha_i)$), CPR recovered from each path's cash flows, and pool factor; per-path prices, whose mean is the
@@ -1314,7 +1308,7 @@ Loan data \& speeds & \code{LoanDataViews.Study} (cohort pool, \code{PrepaymentS
 on balance-weighted CPR errors, with a weak quadratic pull toward the current model so that parameters the history
 cannot identify (typically the plateau, if the cohort was never deep in the money) stay put. Buttons write the pool,
 the fitted model or the database market into the request. \\
-Request JSON & The request as the CLI reads it; applying validates it with \code{RequestMapper.Build}. \\
+Request JSON & The request as the CLI reads it; Apply checks explicit inputs and defers database resolution to pricing. \\
 \bottomrule
 \end{longtable}
 
@@ -1324,6 +1318,7 @@ rules of thumb written on top of the numbers. Market data in the examples is ill
 \end{note}
 
 %=====================================================================================================
+\input{desk_reference}
 \section{Notebooks}
 %=====================================================================================================
 \subsection{The helper module}
@@ -1420,7 +1415,6 @@ can be a singleton. Reuse the curve and calibration across securities priced off
 NU1507 during restore & Multiple machine-wide NuGet sources with central package management; the repo's \code{nuget.config} must be present. \\
 ``Root is not bracketed'' in OAS & Market price outside the attainable range (e.g.\ above the zero-spread price of a PO under extreme inputs) or a typo in the price. Check the model price at OAS 0. \\
 Noisy effective convexity & Too few paths or too small \code{shiftBp}. Increase paths (convexity error $\propto 1/(\sqrt N h^2)$) or use 50\,bp. \\
-Parity test fails after a kernel edit & The two kernels differ in expression order, or FMA contraction was re-enabled. Diff \code{simulate\_path} against \code{SimulatePath}. \\
 \code{data import}: ``balance \ldots{} is masked and its origination record is unknown'' & A Freddie servicing file was imported without its origination file. Import both (a folder or the agency zip does this in the right order), then re-run with \code{--force}. \\
 \code{data import} reports many rejected lines & The file layout differs from the one in \code{FreddieMacLoanLevel} / \code{FannieMaeLoanPerformance} (e.g.\ a pre-2020 Fannie Mae acquisition/performance pair). Compare the field positions with the agency's current data dictionary and adjust the \code{Layout} constants. \\
 \code{fetch-market}: FRED returned 403/429 & The public CSV endpoint is rate-limited or blocked from your network. Use a free API key (\code{--api-key} or \code{FRED\_API\_KEY}), or download the CSV in a browser and \code{qmbs data import} it. \\
@@ -1435,9 +1429,7 @@ Calibration RMSE large & $\kappa$ not identifiable from the quotes (single expir
 \begin{itemize}
 \item \textbf{Settlement and accrued interest.} Valuation date $=$ settlement; add accrued interest and clean/dirty
 conversion, and TBA settlement calendars, before quoting against the market.
-\item \textbf{Prepayment calibration.} Parameters are inputs. Historical speeds and incentives are available from
-\code{PrepaymentSpeeds} (§\ref{sec:data}); a least-squares fit of the S-curve to them is the natural next module.
-Loan-level or multi-cohort pools (several WAC/age buckets) would also capture burnout heterogeneity better.
+\item \textbf{Prepayment calibration.} The desk fits four S-curve parameters to aggregate history. Burnout remains an input. A representative pool suppresses variation in loan age and note rates.
 \item \textbf{Rate model.} One factor cannot decorrelate the short and long ends; a two-factor Gaussian model (G2++)
 fits into the same kernel pattern with a second state. Volatility smile is not modelled.
 \item \textbf{Mortgage-rate map.} Uses a zero yield proxy and a constant spread; a primary/secondary spread model
@@ -1447,9 +1439,7 @@ implemented (see recipes).
 \item \textbf{Variance reduction.} Antithetics only; Sobol sequences with Brownian bridge (compatible with the
 inverse-CDF design) and control variates (e.g.\ the no-option bond) are natural next steps.
 \item \textbf{Credit.} Agency only; defaults are treated as prepayments \theory{Remark 3.1}.
-\item \textbf{Data coverage.} Freddie Mac and Fannie Mae loan-level files and FRED series are collected. Ginnie Mae
-disclosure files, agency pool-level (PoolTalk) data and HMDA are not. There is no free source of swaption
-volatilities, so Hull--White parameters remain inputs when pricing from the database.
+\item \textbf{Data coverage.} Agency parsers cover Freddie Mac, Fannie Mae and Ginnie Mae v2.0 monthly files. FRED supplies rates. Swaption volatility quotes must be supplied separately.
 \end{itemize}
 
 %=====================================================================================================
@@ -1519,7 +1509,7 @@ burn & Accumulated in-the-money exposure $\sum\max(\mathrm{WAC}-R,0)\Delta t$. \
 Scenario & Simulated collateral paths plus allocated securities; re-priceable at any spread. \\
 TrancheCashflows.Face & Quoting face; 0 for the residual (priced in currency). \\
 PacTargetBalance[i] & Scheduled PAC group balance after period $i$. \\
-loan\_id & Agency-prefixed loan key in the database: \code{FRE:\ldots} or \code{FNM:\ldots}. \\
+loan\_id & Agency-prefixed loan key in the database: \code{FRE:\ldots} , \code{FNM:\ldots} or \code{GNM:\ldots}. \\
 period / yyyymm & Year-month stored as an integer (202406); see \code{YearMonth}. \\
 upb\_reported & 0 when the agency masked the balance and it was replaced by the scheduled balance. \\
 zero\_balance\_code & Why a loan left: 01 payoff (voluntary); 02, 03, 09, 15, 16, 96 \ldots{} involuntary or repurchase. \\

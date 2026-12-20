@@ -1,0 +1,44 @@
+\subsection{Calibrating an ATM swaption volatility surface}\label{sec:volsurface}
+The expiry axis gives the exercise date. The tenor axis gives the length of
+the underlying swap starting on that date. Thus 2Y by 10Y ends 12 years from
+today. Each node has its own forward par strike. The template contains six
+expiries on the 10Y tenor, a single column of this surface. The same mapper
+accepts a sparse list spanning several tenors. The model fits one constant
+parameter pair across the list. It has no strike dimension, smile fit,
+interpolated market grid or independent volatility per cell.
+
+\paragraph{Try a two-tenor panel.} In Request JSON replace only
+\code{market.rateModel.calibrate} with the following illustrative object.
+Keep positive starting values such as $\kappa=0.03$ and $\sigma=0.009$.
+\begin{lstlisting}[language=json,numbers=none]
+{
+  "mode": "kappaSigma",
+  "swaptions": [
+    {"expiry":"1Y","tenor":"5Y", "normalVolBp":110},
+    {"expiry":"1Y","tenor":"10Y","normalVolBp":102},
+    {"expiry":"5Y","tenor":"5Y", "normalVolBp":100},
+    {"expiry":"5Y","tenor":"10Y","normalVolBp":95}
+  ]
+}
+\end{lstlisting}
+Apply and re-price. In Pricer, Rate model edits normal vol directly in bp.
+Enter positive annualized normal quotes. A Black percentage volatility
+requires conversion to the same option price before it can be used here.
+\code{RequestMapper.BuildRateModel} multiplies each bp quote by $10^{-4}$.
+\code{HullWhiteCalibrator.ModelAtmVol} uses annual fixed payments by default.
+
+\paragraph{Inspect the fit.} The Vol calibration table follows input order.
+For each node compute $e_i=10^4(\nu_i^{model}-\nu_i^{market})$.
+Reconcile $\sqrt{\sum_i e_i^2/n}$ with the reported RMSE using unrounded
+values. Each row has equal weight. Duplicates add weight and missing nodes
+contribute nothing. Group errors by expiry and tenor. A consistent sign by
+tenor can expose a limitation of the common mean reversion. Refit with
+\code{sigma} to hold $\kappa$ fixed and compare held-out nodes. The result
+record reports parameters, RMSE and fitted vols without an optimizer status.
+
+\paragraph{Measure the MBS effect.} Keep the pool and market price fixed.
+Raise one normal quote by 5 bp, re-price and record changes in fitted
+$\kappa$, $\sigma$, RMSE and solved OAS. To isolate price sensitivity, remove
+the market quote and use the original OAS in both runs. The Risk volatility
+scan instead multiplies $\sigma$ directly. See Theory E and
+\code{ModelTests.Calibration\_recovers\_known\_parameters}.

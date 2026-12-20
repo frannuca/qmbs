@@ -1,0 +1,217 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=25mm]{geometry}
+\usepackage{fontspec,unicode-math,amsmath,booktabs,xcolor,fancyhdr}
+\setmainfont{TeX Gyre Pagella}
+\setmathfont{TeX Gyre Pagella Math}
+\definecolor{ink}{HTML}{154C78}
+\pagestyle{fancy}\fancyhf{}\fancyhead[L]{\small qmbs \quad Quantitative modelling notes}\fancyhead[R]{\small December 2026}\fancyfoot[C]{\thepage}
+\setlength{\headheight}{15pt}\setlength{\parindent}{0pt}\setlength{\parskip}{6pt}
+\newcommand{\topic}[1]{\section*{\color{ink}#1}}
+\newcommand{\subt}[1]{\subsection*{\color{ink}#1}}
+\begin{document}
+\setcounter{page}{22}
+\topic{A \quad Reconcile the first cash flow}
+Use this companion to Sections 2--4 alongside the Pricer. Start with the
+\texttt{umbs30\_hullwhite} template. To make the calculation reproducible by hand,
+replace the curve with a flat 3.70\% continuously compounded rate, keep the
+10-year yield proxy and 180 bp mortgage spread, remove calibration and set
+$\sigma=0$. This is a controlled example with illustrative inputs.
+\subt{From the borrower to the investor}
+The first payment follows the December valuation. January's turnover multiplier
+is 0.80. With \$10 million outstanding, gross rate $g=6.25\%$, coupon $c=5.50\%$,
+352 remaining months and age 8, the monthly borrower rate is $j=g/12$.
+Summing the discounted contractual instalments gives
+\[
+ B=A\sum_{k=1}^{352}(1+j)^{-k}
+ \quad\Longrightarrow\quad A=\frac{Bj}{1-(1+j)^{-352}}.
+\]
+At $j=0$ the limit is $B/352$. Scheduled principal is $S=A-jB$. The investor
+receives $cB/12$ in interest. The fee strip removes $(g-c)B/12=\$6{,}250$.
+\subt{From incentive to unscheduled principal}
+The mortgage rate is $3.70\%+1.80\%=5.50\%$. The 75 bp incentive equals the
+midpoint. The logistic response is one half and initial burnout is zero.
+Seasoning applies to both turnover and refinancing. Seasonality applies only
+to turnover. With $q$ denoting annual CPR,
+\[
+ q=\frac{9}{30}(0.065\cdot0.80+0.40/2)=0.0756,\qquad
+ U=(B-S)\big[1-(1-q)^{1/12}\big].
+\]
+\begin{center}\begin{tabular}{lr}\toprule
+First month & Currency units\\\midrule
+Scheduled principal $S$ & 9,968.08\\
+Unscheduled principal $U$ & 65,229.48\\
+Investor interest & 45,833.33\\
+Total cash flow before discounting & 121,030.89\\
+Closing balance $B-S-U$ & 9,924,802.44\\\bottomrule
+\end{tabular}\end{center}
+\textbf{Check.} The 24-day delay affects present value only. Month two starts
+with the closing balance and 351 instalments left. Recomputing payment models
+a shrinking pool of surviving loans. It does not describe an individual
+borrower renegotiating the instalment after a curtailment.
+\newpage
+\topic{B \quad Fit the curve and the volatility}
+\subt{Three distinct calibration questions}
+First build discount factors $P_i=P(0,t_i)$. A simple deposit gives
+$P(0,T)=(1+rT)^{-1}$. A spot par swap with fixed rate $K$ satisfies
+$K\sum_j \tau_j P(0,T_j)=1-P(0,T)$. The bootstrap solves for one new pillar
+at a time. Interpolating $\log P$ makes the forward rate constant between
+pillars. Interpolating zero rates generally gives a different monthly path.
+\subt{Why the monthly drift needs a variance correction}
+For $\Delta=1/12$, write $r_i=\alpha_i+x_i$, $x_0=0$ and
+\[
+ x_{i+1}=\phi x_i+sZ_i,\quad \phi=e^{-\kappa\Delta},\quad
+ s^2=\sigma^2(1-\phi^2)/(2\kappa).
+\]
+The innovations $Z_i$ are independent standard normals within a path.
+Let $X_i=\Delta\sum_{j<i}x_j$ and $V_i=\mathrm{Var}(X_i)$. A centred
+Gaussian satisfies $E[e^{-X_i}]=e^{V_i/2}$. Matching the expected discount
+factor at consecutive dates gives
+\[
+ P_i=e^{-\Delta\sum_{j<i}\alpha_j+V_i/2},\qquad
+ \alpha_i=\frac{\log(P_i/P_{i+1})+(V_{i+1}-V_i)/2}{\Delta}.
+\]
+Each innovation enters the cumulative state with a geometric weight.
+With $G_0=V_0=0$, update $V_{i+1}=V_i+\Delta^2s^2G_i^2$ and
+$G_{i+1}=1+\phi G_i$. This is the loop in \texttt{BuildPathSpec}.
+The identity holds in expectation for continuous discounting. Finite samples
+have error. Simple discounting matches the deterministic step at $x=0$
+and gives an approximate stochastic fit.
+\subt{Which volatility enters the simulation?}
+The third step fits market swaption quotes. For expiry $T$ and swap annuity
+$A$, an at-the-money Bachelier payer price is $A\nu\sqrt{T/(2\pi)}$.
+Jamshidian decomposition gives a Hull--White option price $V$. Invert to
+$\nu_{\rm model}=V\sqrt{2\pi/T}/A$ and minimize the sum of squared normal
+volatility errors. The fitted short-rate diffusion $\sigma$ and quoted
+$\nu$ describe different quantities. Compare residuals by expiry as well as
+RMSE. A narrow expiry range may leave $\kappa$ poorly identified.
+\par\textbf{Check.} Set $\sigma=0$ with calibration removed. The shift becomes
+the monthly forward. The toy Vasicek model instead keeps its deterministic
+rate at the initial one-month zero.
+\newpage
+\topic{C \quad Estimate and interpret refinancing}
+\subt{How rate shocks reach the borrower}
+For tenor $L$, write $\log P(t,t+L)=a_t-B_L x_t$ with
+$B_L=(1-e^{-\kappa L})/\kappa$. A spread $s_m$ gives mortgage rate
+$R_t=-a_t/L+s_m+(B_L/L)x_t$. At $\kappa=0.03$ and $L=10$ the loading
+is about 0.864. Holding the intercept fixed, a 100 bp state change moves the
+proxy by about 86.4 bp. A parallel curve shift also changes the intercept.
+\subt{What the midpoint and burnout control}
+Let $I=g-R$, $\ell(I)=(1+e^{-k(I-m)})^{-1}$ and $b$ be accumulated positive
+incentive in rate-years. At seasoning fraction $a$ and monthly multiplier $u$,
+\[
+ q=\operatorname{clip}_{[0,0.9999]}
+ \{a[T u+M\ell(I)e^{-\beta b}]\},\qquad
+ b_{\rm next}=b+\Delta\max(I,0).
+\]
+Before clipping, $\partial q/\partial I=aMe^{-\beta b}k\ell(1-\ell)$.
+The derivative peaks at $I=m$. A seasoned pool with $M=0.40$, $k=180$ and
+$b=0$ gains approximately 0.18 percentage points of CPR for one extra bp
+near the midpoint. One year at 100 bp incentive gives $b=0.01$. At
+$\beta=15$ the next refinancing contribution is multiplied by 0.861.
+The simulation initializes $b=0$ even for seasoned collateral.
+\subt{What the historical fit can identify}
+For consecutive months, divide voluntary payoff amounts and
+curtailments by total balance after scheduled amortization. Annualize this
+monthly ratio once. Involuntary exits leave both sums. Masked balances cannot
+establish a curtailment. The historical incentive uses monthly average PMMS.
+For month $i$, let $w_i$ be starting balance divided by total starting balance
+over usable months. The desk fits $\theta=(T,M,m,k)$ by minimizing
+\[
+ \sum_i w_i(\widehat q_i-q_i)^2+
+ 10^{-4}\sum_j[(\theta_j-\theta_{0j})/d_j]^2,\quad
+ d=(0.02,0.10,0.0025,100).
+\]
+The fit uses observed age and calendar month and omits burnout. Reported
+RMSE excludes the penalty. Four usable months permit optimization but cannot
+guarantee identification. Inspect incentive coverage and hold out later
+months before extrapolating. Historical behaviour used on risk-neutral rate
+paths remains a modelling assumption. The fit alone cannot identify a
+prepayment risk premium.
+\newpage
+\topic{D \quad Read price, spread and risk together}
+\subt{Which quantity is held fixed?}
+On path $p$, let $C_{pi}$ be security cash flow for month $i+1$ after allocation.
+With face $F$, delay $d$ in years and continuous discounting,
+\[
+ P(s)=\frac{100}{NF}\sum_{p,i}C_{pi}
+ e^{-\Delta\sum_{j=0}^{i}(r_{pj}+s)-(r_{pi}+s)d}.
+\]
+Discount each path before averaging. Prepayments and discount factors respond
+to the same innovations, so their covariance matters. The delay uses the
+current monthly rate and applies once per payment.
+With fixed paths, differentiating each term multiplies it by
+$-[(i+1)\Delta+d]$. Positive future receipts therefore imply a decreasing
+price in spread. Brent solves the quote equation. A curve shock also changes
+cash flows, so this derivative differs from effective duration.
+\par At the same target price, the zero-volatility spread minus OAS is the
+reported option cost. Its sign depends on the instrument and assumptions.
+With zero volatility the two spreads should agree to solver precision.
+\subt{A numerical risk check}
+Suppose $P_0=100.50$, $P_-=101.45$, $P_+=99.50$ at $h=25$ bp.
+These illustrative prices give
+\[
+ D=\frac{P_--P_+}{2hP_0}=3.881,\qquad
+ C=\frac{P_-+P_+-2P_0}{h^2P_0}=-79.60 .
+\]
+At \$10 million face the market value is \$10.05 million. A 1 bp fall
+adds approximately \$3,900 at first order. The second-order contribution
+for a 50 bp move is $\tfrac12 C(0.005)^2 MV=-\$10{,}000$ in either direction.
+This approximation omits hedge convexity and higher-order terms.
+\subt{How much precision is justified?}
+For $N=2M$ antithetic paths form $Y_k=(V_{2k}+V_{2k+1})/2$ in price points.
+Use the sample standard deviation of the $M$ pair means divided by
+$\sqrt M$. At least two pairs are needed to estimate this uncertainty.
+At a fitted price, approximate spread uncertainty by
+$\mathrm{SE}(P)/|P'(s)|$. Solver tolerance measures numerical convergence
+on one sample. Repeat with independent seeds to assess sampling uncertainty.
+\par\textbf{Desk check.} Reuse the same seed and path count within each
+bump pair. Compare 10, 25 and 50 bp bumps. Key-rate weights sum to one,
+so first derivatives add. Finite shocks include nonlinear interactions and
+the sum of key-rate durations can differ from parallel duration.
+\newpage
+\topic{E \quad What an ATM volatility surface measures}
+Each cell is a European swaption. The row gives the expiry $T$, the column
+the swap tenor $L$. Its forward par strike and discounted fixed-leg annuity
+depend on the initial curve. For payment dates $t_j$ and accrual fractions
+$\tau_j$,
+\[
+ A=\sum_j\tau_jP(0,t_j),\qquad
+ K=F=\frac{P(0,T)-P(0,T+L)}{A}.
+\]
+At exercise the payer payoff is $(1-\sum_j c_jP(T,t_j))^+$, where
+$c_j=K\tau_j$ plus one at the final date. For positive coupons the bond
+portfolio decreases with the Gaussian state. Solve for $x^*$ where its value
+is one. Every component then crosses its own strike $P(T,t_j;x^*)$ in the
+same direction. This common exercise event explains why the sum of weighted
+zero-bond puts gives the option price. Convert that price back to normal
+volatility using the inversion on page 23.
+\subt{Read errors in both directions}
+Using the illustrative UMBS curve and the four quotes in code guide
+Section 8.7, the Release CLI joint fit gives $\kappa=0.036834$ and
+$\sigma=0.011777$. These are fitted parameters for this example.
+\begin{center}
+\begin{tabular}{rrrrr}\toprule
+Expiry & Tenor & Market bp & Model bp & Error bp\\\midrule
+1Y & 5Y & 110 & 109.387 & $-0.613$\\
+1Y & 10Y & 102 & 100.683 & $-1.317$\\
+5Y & 5Y & 100 & 102.427 & $+2.427$\\
+5Y & 10Y & 95 & 94.482 & $-0.518$\\\bottomrule
+\end{tabular}
+\end{center}
+The root mean squared error is $\sqrt{\sum_i e_i^2/4}=1.438$ bp.
+The 5Y by 5Y node contributes about 71\% of squared error. The mean
+signed error is close to zero because positive and negative errors cancel.
+Equal volatility weights imply unequal price errors because ATM normal vega is $A\sqrt{T/(2\pi)}$.
+\subt{Distinguish surface risk from model risk}
+Write the fitted parameters as $\theta^*(q)$ for quote vector $q$.
+For a fixed mortgage price target, implicit differentiation gives
+\[
+ \frac{ds}{dq_i}=-\frac{\nabla_\theta P\cdot
+ (\partial\theta^*/\partial q_i)}{\partial P/\partial s}.
+\]
+Bumping one node and refitting estimates this dependence. Multiplying
+$\sigma$ directly bypasses the calibration response. Two parameters cannot
+generally match every cell. A single tenor slice gives no direct test of
+errors across tenors. Off-ATM strikes and smile dynamics remain outside
+this model.
+\end{document}

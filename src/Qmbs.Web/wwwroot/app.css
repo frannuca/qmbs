@@ -300,3 +300,11 @@ pre.code { background: var(--panel-2); border: 1px solid var(--line); border-rad
     z-index: 1000;
 }
 #blazor-error-ui .dismiss { cursor: pointer; position: absolute; right: 0.75rem; top: 0.5rem; }
+
+/* ---------- data jobs ---------- */
+
+.job { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.job-log { max-height: 260px; overflow-y: auto; white-space: pre-wrap; }
+table.data.files th, table.data.files td { text-align: left; font-family: var(--sans); }
+table.data.files th.num, table.data.files td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.data.files td:first-child { width: 28px; }

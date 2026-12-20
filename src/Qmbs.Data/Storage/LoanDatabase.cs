@@ -80,6 +80,9 @@ public sealed class LoanDatabase : IDisposable
         Convert.ToInt64(Scalar("SELECT COUNT(*) FROM import_log WHERE file_name = $f AND sha256 = $h;", ("$f", fileName), ("$h", sha256)),
             CultureInfo.InvariantCulture) > 0;
 
+    public bool IsImportedName(string fileName) =>
+        Convert.ToInt64(Scalar("SELECT COUNT(*) FROM import_log WHERE file_name = $f;", ("$f", fileName)), CultureInfo.InvariantCulture) > 0;
+
     public void LogImport(string fileName, string kind, string sha256, long rows, long rejected) =>
         Execute("""
             INSERT INTO import_log (file_name, kind, sha256, rows, rejected, imported_utc) VALUES ($f, $k, $h, $r, $x, $t)

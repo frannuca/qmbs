@@ -1,5 +1,24 @@
 # Architecture and methodology
 
+## Reading the model alongside the UI
+
+Start with the [code guide](qmbs_code_guide.pdf), Section 16. Each screen maps inputs to JSON, calculations and results. The [theory companion](MBS_Theory.pdf) extends the original notes on pages 22–26.
+
+| Question | Theory | Code guide | Implementation |
+|---|---|---|---|
+| Where does the first payment come from? | A, p. 22 | 16.1, 16.3 | [Monthly recursion](../src/Qmbs.Kernels/ManagedKernel.cs) |
+| How do quotes determine rates? | B, p. 23 | 16.2 | [Hull–White](../src/Qmbs.Models/HullWhiteModel.cs) |
+| What does the historical fit measure? | C, p. 24 | 16.7 | [Fit and aggregation](../src/Qmbs.Desk/PrepaymentHistory.cs) |
+| How do I reconcile price and sensitivity? | D, p. 25 | 16.4–16.6 | [Valuation](../src/Qmbs.Pricing/Valuation.cs) |
+| How do I calibrate several expiries and tenors? | E, p. 26 | 8.7, 16.8 | [ATM normal volatility fit](../src/Qmbs.Models/HullWhiteCalibrator.cs) |
+
+The default UMBS request supplies a 10-year tenor slice. Section 8.7 gives a multi-tenor JSON example. Each observed ATM node contributes one squared normal-volatility error. The fitted parameters are common across nodes. A direct volatility scan changes model sigma without refitting market quotes.
+
+### Rebuilding the guides
+
+Run `bash scripts/docs.sh` from the repository root for the code guide. The [desk reference](latex/desk_reference.tex) and [surface example](latex/vol_surface.tex) are included at build time.
+For the theory guide, run `cd docs/latex`, then `mkdir -p build`, `lualatex -halt-on-error -output-directory=build model_notes.tex` and `python3 assemble_theory.py` with pypdf installed. The assembler preserves the original 21 pages from the archived Git revision and replaces the supplement. The original theory source is unavailable in this checkout.
+
 ## Dependency graph
 
 ```
@@ -12,7 +31,7 @@ Qmbs.Core ◄── Qmbs.Solvers ◄── Qmbs.MarketData ◄── Qmbs.Models
 Qmbs.Requests (JSON schema + mapping) ◄── Qmbs.Cli, Qmbs.Desk ◄── Qmbs.Web (Blazor Server)
 notebooks/qmbs_nb.py ── CLI (--json) ──► Qmbs.Cli;  ── pythonnet (in-process) ──► Qmbs.Kernels.ManagedKernel
 
-Qmbs.Data (SQLite: loans, loan-months, market series) ──► Qmbs.MarketData, Qmbs.Instruments; used by Qmbs.Cli
+Qmbs.Data (SQLite: loans, loan-months, market series) ──► Qmbs.MarketData, Qmbs.Instruments; used by Requests, Desk, Web and CLI
 ```
 
 `Qmbs.Kernels` is the boundary between modelling and computation: models compile themselves into plain specs
@@ -21,9 +40,8 @@ The kernel knows nothing about curves, calibration or securities.
 
 ## Loan data
 
-`Qmbs.Data` is an input adapter and sits beside the pricing stack, not inside it. Only the CLI (and tests)
-reference it, so the pricer has no database dependency.
-- `LoanDataCollector` imports agency files, with Freddie and Fannie layouts in `Sources/`.
+`Qmbs.Data` is an input adapter and sits beside the pricing stack, not inside it. Requests, Desk, Web and CLI use the adapter. The numerical pricer receives domain objects.
+- `LoanDataCollector` imports agency files, with Freddie, Fannie and Ginnie v2.0 layouts in `Sources/`.
 - `FredCollector` downloads market series.
 - `LoanDatabase` and `LoanWriter` wrap SQLite with batched upserts.
 - `Analytics/` turns stored data into domain objects: `CohortPoolBuilder` produces a `MortgagePool`,

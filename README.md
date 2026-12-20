@@ -42,7 +42,7 @@ Pricer page:
 | Price / yield table | Bond-equivalent yields by price (in 32nds) and PSA speed, with WAL, modified duration, I-spread and 1y CPR per speed, and the static cash-flow schedule |
 | Coupon stack | Pass-throughs across coupons at one OAS: price compression, duration, convexity, Z-spread and option cost against the at-the-money coupon |
 | Hedging | DV01 and KR01 for a position, pay-fixed par-swap notionals per key rate, and the convexity P&L left after a duration hedge |
-| Loan data & speeds | Database summary; cohort pool (use it as collateral); speed history against the refinancing incentive; empirical S-curve against the model, with a least-squares fit you can apply; Treasury curve and PMMS spread for a date (use it as the market) |
+| Loan data & speeds | Create the database and get data into it (import downloaded Freddie Mac / Fannie Mae files from a folder or by upload, download Ginnie Mae months with your profile, fetch FRED), with a live job log; database summary; cohort pool (use it as collateral); speed history against the refinancing incentive; empirical S-curve against the model, with a least-squares fit you can apply; Treasury curve and PMMS spread for a date (use it as the market) |
 | Request JSON | The deal as a `qmbs` request: edit tranches and anything else, apply, download |
 
 Set `QMBS_DB` (or `Qmbs:Database` in `src/Qmbs.Web/appsettings.json`) to point it at a loan database. The analytics
@@ -94,13 +94,17 @@ git-ignored; override with `--db` or `QMBS_DB`) and turns it into pricing inputs
 
 | Source | How it gets in | Used for |
 |---|---|---|
-| Freddie Mac Single-Family Loan-Level Dataset (origination + monthly servicing; full or 50k-loan sample) | Download after free registration at freddiemac.com, then `qmbs data import` | Loans, monthly balances, payoffs |
-| Fannie Mae Single-Family Loan Performance Data (quarterly `YYYYQn.csv`) | Download after free registration (Data Dynamics), then `qmbs data import` | Same |
+| Freddie Mac Single-Family Loan-Level Dataset (origination + monthly performance; standard, non-standard or 50k-loan sample) | Download after free registration with Freddie Mac Clarity, then `qmbs data import` or the web Data page | Loans, monthly balances, payoffs |
+| Fannie Mae Single-Family Loan Performance Data (quarterly `YYYYQn.csv`) | Download after free registration (Data Dynamics), then `qmbs data import` or the web Data page | Same |
+| Ginnie Mae MBS loan-level monthly portfolio, layout 2.0 (`llmon_YYYYMM.zip`, from July 2026) | `qmbs data download ginnie --from 2026-07 --import` or the web Data page, with your free Disclosure Data Download profile (`GINNIE_PROFILE=email:id`, the `GMProfileInfo` cookie) | Same, built month by month from the snapshots |
 | FRED: Treasury CMT curve `DGS1MO`…`DGS30`, PMMS `MORTGAGE30US`/`MORTGAGE15US` | `qmbs data fetch-market` (public CSV, or the JSON API with `--api-key`/`FRED_API_KEY`), or import a FRED CSV downloaded by hand | Discount curve, mortgage-rate spread, refinance incentive |
 
 ```bash
 $Q data init
+$Q data sources                                                       # where each agency publishes its files
+$Q data scan   ~/Downloads                                            # what import would pick up, new or already imported
 $Q data import ~/Downloads/sample_2021.zip ~/Downloads/fannie/        # files, folders or the agencies' zips
+$Q data download ginnie --from 2026-07 --to 2026-10 --import          # GINNIE_PROFILE=email:id, or --profile
 $Q data fetch-market --from 2020-01-01
 $Q data summary
 $Q data pool   --agency FRE --vintage 2021 --rate 0.0275:0.03125 --as-of 2024-05   # → "collateral" JSON block
@@ -111,7 +115,17 @@ $Q price examples/db_cohort.json        # curve, mortgage spread and collateral 
 
 - **Idempotent imports.** Each file is logged by name and SHA-256, so re-running `import` on a downloads
   folder only loads new files. Loans and loan-months are upserted.
-- **Import order.** Freddie origination files are imported before servicing files.
+- **Import order.** Freddie origination files are imported before performance files; Ginnie Mae months in order.
+- **File names.** Files are recognized by the names the agencies give them (`sample_orig_YYYY.txt`, `orig_YYYYQn.txt`,
+  `perf_YYYYQn.txt`, `historical_data_*`, `YYYYQn.csv`, `llmon_YYYYMM.txt`); Ginnie Mae and FRED files are also
+  recognized by their header.
+- **No download API for the GSEs.** Freddie Mac (Clarity) and Fannie Mae (Data Dynamics) only serve files to a signed-in
+  browser, so they are downloaded by hand and imported from the downloads folder. Ginnie Mae documents automated
+  downloads with the profile cookie, which `qmbs` uses.
+- **Ginnie Mae.** Each monthly file is a snapshot of the loans in Ginnie Mae pools; a removed loan is reported once
+  with a removal reason. Mortgagor payoffs are stored as zero-balance code 01 (voluntary), other removals as `G`+reason.
+  Loan ids are `GNM:<pool>-<disclosure sequence>`. Files before July 2026 use the retired fixed-width layout and are
+  skipped. Ginnie cohorts default to the Ginnie Mae II payment delay.
 - **Masked balances.** Both agencies hide the balance for the first six months; it is replaced by the scheduled
   amortized balance (`upb_reported = 0`).
 - **Speeds.** Payoffs (zero-balance code 01) plus curtailments over the amortization schedule. Defaults,
@@ -154,4 +168,5 @@ What is covered and tested is listed in `docs/ARCHITECTURE.md`. Not yet implemen
 interest / clean–dirty conversion, TBA/dollar-roll analytics, Z-accrual and floater/inverse-floater tranches,
 multi-cohort pools, credit/default modelling for non-agency deals, and automatic fitting of the S-curve to the
 historical speeds in the loan database (`qmbs data speeds` provides the data; the parameters are still inputs).
-Ginnie Mae, PoolTalk pool-level and HMDA data are not collected yet. Market data in `examples/` is illustrative only.
+Ginnie Mae is collected from the July 2026 layout onwards (the insuring agency, FHA/VA/RD, is not stored yet);
+PoolTalk pool-level and HMDA data are not collected yet. Market data in `examples/` is illustrative only.

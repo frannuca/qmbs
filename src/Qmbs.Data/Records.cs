@@ -11,14 +11,31 @@ public static class Agencies
     /// <summary>Fannie Mae (Single-Family Loan Performance Data).</summary>
     public const string Fannie = "FNM";
 
+    /// <summary>Ginnie Mae (MBS single-family loan-level monthly disclosure).</summary>
+    public const string Ginnie = "GNM";
+
+    public static IReadOnlyList<string> All { get; } = [Freddie, Fannie, Ginnie];
+
     public static string LoanId(string agency, string sourceId) => $"{agency}:{sourceId.Trim()}";
 
     public static string Normalize(string agency) => agency.Trim().ToUpperInvariant() switch
     {
         "FRE" or "FREDDIE" or "FHLMC" => Freddie,
         "FNM" or "FANNIE" or "FNMA" => Fannie,
-        var other => throw new ArgumentException($"Unknown agency '{other}'. Use FRE or FNM."),
+        "GNM" or "GINNIE" or "GNMA" => Ginnie,
+        var other => throw new ArgumentException($"Unknown agency '{other}'. Use FRE, FNM or GNM."),
     };
+
+    public static string Name(string agency) => Normalize(agency) switch
+    {
+        Freddie => "Freddie Mac",
+        Fannie => "Fannie Mae",
+        _ => "Ginnie Mae",
+    };
+
+    /// <summary>Investor payment delay of the agency's pools: UMBS for the GSEs, Ginnie Mae II for Ginnie Mae.</summary>
+    public static int PaymentDelayDays(string? agency) =>
+        agency is not null && Normalize(agency) == Ginnie ? Qmbs.Instruments.PaymentDelays.GinnieII : Qmbs.Instruments.PaymentDelays.Umbs;
 }
 
 /// <summary>
