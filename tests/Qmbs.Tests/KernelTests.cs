@@ -47,33 +47,22 @@ public class KernelTests
     [Theory]
     [InlineData(DiscountConvention.Simple)]
     [InlineData(DiscountConvention.Continuous)]
-    public void Native_and_managed_kernels_agree_bit_for_bit(DiscountConvention conv)
+    public void Discounting_does_not_depend_on_thread_count(DiscountConvention conv)
     {
-        if (!Fixtures.NativeOrSkip()) return;
         var (pool, rates, pp) = ToyInputs(conv);
-        var sim = new SimulationSpec(256, 123);
-        var native = KernelFactory.Create(KernelPreference.Native);
-        var a = ManagedKernel.Instance.Simulate(pool, rates, pp, sim);
-        var b = native.Simulate(pool, rates, pp, sim);
-        Assert.Equal(a.ShortRate, b.ShortRate);
-        Assert.Equal(a.Interest, b.Interest);
-        Assert.Equal(a.ScheduledPrincipal, b.ScheduledPrincipal);
-        Assert.Equal(a.Prepayment, b.Prepayment);
-
-        var cf = a.TotalCashflow();
-        var pa = new double[sim.Paths];
-        var pb = new double[sim.Paths];
-        ManagedKernel.Instance.PresentValues(a, cf, 0.0042, 24 / 365.0, pa);
-        native.PresentValues(b, cf, 0.0042, 24 / 365.0, pb);
-        Assert.Equal(pa, pb);
+        var set = ManagedKernel.Instance.Simulate(pool, rates, pp, new SimulationSpec(256, 123));
+        var cf = set.TotalCashflow();
+        var parallel = new double[set.Paths];
+        ManagedKernel.Instance.PresentValues(set, cf, 0.0042, 24 / 365.0, parallel);
+        for (int p = 0; p < set.Paths; p++)
+            Assert.Equal(ManagedKernel.PathPresentValue(set.Row(set.ShortRate, p), cf.AsSpan(p * set.Steps, set.Steps), set.Dt, conv, 0.0042, 24 / 365.0), parallel[p]);
     }
 
     [Fact]
-    public void Native_kernel_rejects_invalid_input()
+    public void Kernel_rejects_odd_path_count_with_antithetics()
     {
-        if (!Fixtures.NativeOrSkip()) return;
         var (pool, rates, pp) = ToyInputs();
-        Assert.Throws<ArgumentException>(() => KernelFactory.Create(KernelPreference.Native).Simulate(pool, rates, pp, new SimulationSpec(3, 1, Antithetic: true)));
+        Assert.Throws<ArgumentException>(() => ManagedKernel.Instance.Simulate(pool, rates, pp, new SimulationSpec(3, 1, Antithetic: true)));
     }
 
     [Fact]

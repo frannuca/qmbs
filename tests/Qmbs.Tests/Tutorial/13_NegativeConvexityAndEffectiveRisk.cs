@@ -13,7 +13,7 @@ namespace Qmbs.Tests.Tutorial;
 /// </summary>
 public class NegativeConvexityAndEffectiveRisk
 {
-    private static ValuationService Service => Fixtures.Service(KernelPreference.Managed);
+    private static ValuationService Service => Fixtures.Service();
 
     private static ValuationRequest Request(double r0, IPrepaymentModel? model = null, bool risk = false)
         => new(new PassThrough(Fixtures.ToyPool), model ?? new RefinanceModel(), Fixtures.ToyMarket(r0),

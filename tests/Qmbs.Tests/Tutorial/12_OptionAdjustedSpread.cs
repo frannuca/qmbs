@@ -43,7 +43,7 @@ public class OptionAdjustedSpread
     [Fact]
     public void Step3_A_cheaper_bond_has_a_wider_OAS()
     {
-        var svc = Fixtures.Service(Qmbs.Kernels.KernelPreference.Managed);
+        var svc = Fixtures.Service();
         double Oas(double price) => svc.Value(Request(new Dictionary<string, double> { ["TOY"] = price })).Securities[0].Oas!.Value;
         Assert.True(Oas(100) > Oas(103));
     }
@@ -52,7 +52,7 @@ public class OptionAdjustedSpread
     public void Step4_Option_cost_is_Z_spread_minus_OAS_and_is_positive_for_an_MBS()
     {
         // The Z-spread ignores volatility, so it misses the value of the borrowers' option: Z > OAS.
-        var v = Fixtures.Service(Qmbs.Kernels.KernelPreference.Managed)
+        var v = Fixtures.Service()
             .Value(Request(new Dictionary<string, double> { ["TOY"] = 102 })).Securities[0];
         Assert.Equal(102, v.Price, 6); // priced at its own OAS, the model reproduces the market price
         Assert.Equal(v.ZSpread!.Value - v.Oas!.Value, v.OptionCost!.Value, 12);
@@ -64,7 +64,7 @@ public class OptionAdjustedSpread
     {
         // PSA does not react to rates, so volatility leaves the cash flows' value nearly unchanged: Z ≈ OAS.
         var request = Request(new Dictionary<string, double> { ["TOY"] = 102 }) with { Prepayment = new PsaModel(150) };
-        var v = Fixtures.Service(Qmbs.Kernels.KernelPreference.Managed).Value(request).Securities[0];
+        var v = Fixtures.Service().Value(request).Securities[0];
         Assert.InRange(Math.Abs(v.OptionCost!.Value), 0, 0.0010); // within 10 bp, mostly the convexity of discounting
     }
 }

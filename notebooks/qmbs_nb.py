@@ -5,14 +5,13 @@ Two ways to reach the pricer from Python:
 * ``run(...)``      – call the .NET CLI (``qmbs``) with a JSON request and get JSON back. This exercises the
                       full production stack (curve build, calibration, OAS, risk, CMO waterfall).
 * ``data(...)``     – query the local loan database (``qmbs data``): cohort pools, historical speeds, curves.
-* ``NativeKernel``  – call the C++ kernel directly through ctypes for fast, low-level experiments
-                      (path fans, prepayment-parameter sweeps) on numpy arrays.
+* ``Kernel``        – call the C# Monte Carlo kernel (Qmbs.Kernels.ManagedKernel) in-process through pythonnet
+                      for fast, low-level experiments (path fans, prepayment-parameter sweeps) on numpy arrays.
 """
 
 from __future__ import annotations
 
 import copy
-import ctypes
 import json
 import os
 import re
@@ -27,7 +26,6 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI_PROJECT = ROOT / "src" / "Qmbs.Cli"
 CLI_DLL = CLI_PROJECT / "bin" / "Release" / "net10.0" / "qmbs.dll"
 EXAMPLES = ROOT / "examples"
-NATIVE_DIR = ROOT / "artifacts" / "native"
 
 
 # --------------------------------------------------------------------------------------------- CLI
@@ -104,56 +102,58 @@ def with_changes(request: dict, **changes) -> dict:
     return out
 
 
-# ------------------------------------------------------------------------------------ native kernel
+# ------------------------------------------------------------------------------------ kernel (pythonnet)
 
-class _Pool(ctypes.Structure):
-    _fields_ = [("balance", ctypes.c_double), ("gross_rate", ctypes.c_double), ("net_coupon", ctypes.c_double),
-                ("remaining_term", ctypes.c_int32), ("age", ctypes.c_int32)]
+_clr = None
 
 
-class _RateSpec(ctypes.Structure):
-    _fields_ = [("steps", ctypes.c_int32), ("dt", ctypes.c_double), ("kappa", ctypes.c_double),
-                ("sigma", ctypes.c_double), ("alpha", ctypes.POINTER(ctypes.c_double)),
-                ("mortgage_intercept", ctypes.POINTER(ctypes.c_double)), ("mortgage_slope", ctypes.c_double),
-                ("discounting", ctypes.c_int32)]
+def _dotnet():
+    """Loads the .NET runtime and the qmbs assemblies into this Python process once; returns the namespace."""
+    global _clr
+    if _clr is None:
+        dll = ensure_built()
+        from pythonnet import load
+        load("coreclr", runtime_config=str(dll.with_name("qmbs.runtimeconfig.json")))
+        import clr
+        sys.path.append(str(dll.parent))
+        clr.AddReference("Qmbs.Core")
+        clr.AddReference("Qmbs.Kernels")
+        import System
+        from System.Runtime.InteropServices import Marshal
+        import Qmbs.Core
+        import Qmbs.Kernels
+        _clr = type("Clr", (), {"System": System, "Marshal": Marshal, "Core": Qmbs.Core, "Kernels": Qmbs.Kernels})
+    return _clr
 
 
-class _PrepaySpec(ctypes.Structure):
-    _fields_ = [("turnover_cpr", ctypes.c_double), ("refi_max_cpr", ctypes.c_double),
-                ("refi_midpoint", ctypes.c_double), ("refi_slope", ctypes.c_double),
-                ("ramp_months", ctypes.c_double), ("burnout_beta", ctypes.c_double),
-                ("seasonality", ctypes.c_double * 12), ("start_calendar_month", ctypes.c_int32)]
+def _to_net(a) -> object:
+    """numpy → System.Double[] (one memcpy)."""
+    net = _dotnet()
+    a = np.ascontiguousarray(a, dtype=float).ravel()
+    out = net.System.Array.CreateInstance(net.System.Double, a.size)
+    net.Marshal.Copy(net.System.IntPtr(a.ctypes.data), out, 0, a.size)
+    return out
 
 
-class _SimSpec(ctypes.Structure):
-    _fields_ = [("paths", ctypes.c_int32), ("seed", ctypes.c_uint64), ("antithetic", ctypes.c_int32),
-                ("threads", ctypes.c_int32)]
+def _to_numpy(a, shape) -> np.ndarray:
+    """System.Double[] → numpy (one memcpy)."""
+    out = np.empty(shape)
+    _dotnet().Marshal.Copy(a, 0, _dotnet().System.IntPtr(out.ctypes.data), out.size)
+    return out
 
 
-def _ptr(a: np.ndarray):
-    return a.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
+class Kernel:
+    """The C# kernel used by the pricer (Qmbs.Kernels.ManagedKernel), called in-process through pythonnet.
 
-
-class NativeKernel:
-    """Thin ctypes binding to libqmbs_kernel (see native/include/qmbs/kernel.h)."""
+    Same code, same random streams as the CLI, so a notebook price matches ``run("price", ...)`` exactly.
+    """
 
     CONTINUOUS, SIMPLE = 0, 1
 
-    def __init__(self, path: str | Path | None = None):
-        if path is None:
-            name = {"darwin": "libqmbs_kernel.dylib", "win32": "qmbs_kernel.dll"}.get(sys.platform, "libqmbs_kernel.so")
-            path = NATIVE_DIR / name
-        if not Path(path).exists():
-            raise FileNotFoundError(f"{path} not found – build it with scripts/build.sh")
-        self.lib = ctypes.CDLL(str(path))
-        self.lib.qmbs_version.restype = ctypes.c_char_p
-        self.lib.qmbs_simulate.restype = ctypes.c_int32
-        self.lib.qmbs_present_values.restype = ctypes.c_int32
-        self.lib.qmbs_present_values.argtypes = [
-            ctypes.POINTER(ctypes.c_double), ctypes.c_int32, ctypes.c_int32, ctypes.c_double, ctypes.c_int32,
-            ctypes.c_double, ctypes.c_double, ctypes.POINTER(ctypes.c_double), ctypes.c_int32,
-            ctypes.POINTER(ctypes.c_double)]
-        self.version = self.lib.qmbs_version().decode()
+    def __init__(self):
+        net = _dotnet()
+        self._k = net.Kernels.ManagedKernel.Instance
+        self.version = str(self._k.GetType().Assembly.GetName().Version)
 
     def simulate(self, *, balance=100.0, wac=0.065, net_coupon=0.06, wam=360, wala=0,
                  alpha, mortgage_intercept, mortgage_slope=1.0, kappa=0.15, sigma=0.012, dt=1 / 12,
@@ -161,33 +161,27 @@ class NativeKernel:
                  ramp_months=30.0, burnout_beta=0.0, seasonality=None, start_month=0,
                  paths=4096, seed=7, antithetic=True, threads=0) -> dict:
         """Simulates paths; returns dict of [paths, wam] arrays: short_rate, interest, scheduled, prepayment."""
-        alpha = np.ascontiguousarray(np.broadcast_to(np.asarray(alpha, float), (wam,)))
-        intercept = np.ascontiguousarray(np.broadcast_to(np.asarray(mortgage_intercept, float), (wam,)))
-        pool = _Pool(balance, wac, net_coupon, wam, wala)
-        rates = _RateSpec(wam, dt, kappa, sigma, _ptr(alpha), _ptr(intercept), mortgage_slope, discounting)
-        season = (ctypes.c_double * 12)(*(seasonality if seasonality is not None else [1.0] * 12))
-        prepay = _PrepaySpec(turnover_cpr, refi_max_cpr, refi_midpoint, refi_slope, ramp_months, burnout_beta,
-                             season, start_month)
-        sim = _SimSpec(paths, seed, 1 if antithetic else 0, threads)
-        out = {k: np.empty((paths, wam)) for k in ("short_rate", "interest", "scheduled", "prepayment")}
-        status = self.lib.qmbs_simulate(ctypes.byref(pool), ctypes.byref(rates), ctypes.byref(prepay),
-                                        ctypes.byref(sim), *(_ptr(out[k]) for k in
-                                                             ("short_rate", "interest", "scheduled", "prepayment")))
-        if status != 0:
-            raise RuntimeError(f"qmbs_simulate failed with status {status}")
-        out["dt"], out["discounting"], out["balance"] = dt, discounting, balance
-        out["_keep"] = (alpha, intercept)  # keep buffers alive alongside results
+        k = _dotnet().Kernels
+        conv = _dotnet().Core.DiscountConvention.Simple if discounting == self.SIMPLE else _dotnet().Core.DiscountConvention.Continuous
+        pool = k.PoolSpec(float(balance), float(wac), float(net_coupon), int(wam), int(wala))
+        rates = k.RatePathSpec(int(wam), float(dt), float(kappa), float(sigma), _to_net(np.broadcast_to(alpha, (wam,))),
+                               _to_net(np.broadcast_to(mortgage_intercept, (wam,))), float(mortgage_slope), conv)
+        prepay = k.PrepaymentSpec(float(turnover_cpr), float(refi_max_cpr), float(refi_midpoint), float(refi_slope),
+                                  float(ramp_months), float(burnout_beta),
+                                  _to_net(seasonality if seasonality is not None else np.ones(12)), int(start_month))
+        sim = k.SimulationSpec(int(paths), int(seed), bool(antithetic), int(threads))
+        ps = self._k.Simulate(pool, rates, prepay, sim)
+        out = {name: _to_numpy(getattr(ps, prop), (paths, wam)) for name, prop in
+               (("short_rate", "ShortRate"), ("interest", "Interest"), ("scheduled", "ScheduledPrincipal"),
+                ("prepayment", "Prepayment"))}
+        out["dt"], out["discounting"], out["balance"], out["_paths"] = dt, discounting, balance, ps
         return out
 
-    def present_values(self, sim: dict, cashflows: np.ndarray, spread=0.0, delay_years=0.0, threads=0) -> np.ndarray:
-        cf = np.ascontiguousarray(cashflows, dtype=float)
-        sr = sim["short_rate"]
-        pv = np.empty(sr.shape[0])
-        status = self.lib.qmbs_present_values(_ptr(sr), sr.shape[0], sr.shape[1], sim["dt"], sim["discounting"],
-                                              spread, delay_years, _ptr(cf), threads, _ptr(pv))
-        if status != 0:
-            raise RuntimeError(f"qmbs_present_values failed with status {status}")
-        return pv
+    def present_values(self, sim: dict, cashflows: np.ndarray, spread=0.0, delay_years=0.0) -> np.ndarray:
+        """Per-path PV of a [paths, wam] cash-flow matrix, discounting at short rate + spread (+ payment delay)."""
+        ps = sim["_paths"]
+        pv = self._k.PresentValues(ps, _to_net(cashflows), float(spread), float(delay_years))
+        return _to_numpy(pv, (ps.Paths,))
 
     def price(self, sim: dict, spread=0.0) -> float:
         cf = sim["interest"] + sim["scheduled"] + sim["prepayment"]

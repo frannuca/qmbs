@@ -1,7 +1,6 @@
 bin/
 obj/
 artifacts/
-native/build/
 .venv/
 .ipynb_checkpoints/
 *.user

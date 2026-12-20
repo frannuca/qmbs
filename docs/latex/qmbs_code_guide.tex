@@ -98,7 +98,7 @@
 \setlist{itemsep=2pt,topsep=4pt}
 
 \title{\textbf{qmbs}\\[4pt]\Large Code Guide to the Agency MBS Pricer\\[2pt]
-\large .NET 10 domain model · C++ compute kernel · Jupyter research layer}
+\large .NET 10 domain model and parallel kernel · Jupyter research layer}
 \author{Companion to \emph{Mortgage-Backed Securities: Payoff, Prepayment and Pricing}\\(\texttt{docs/MBS\_Theory.pdf})}
 \date{December 2026}
 
@@ -138,7 +138,7 @@ support tranches plus a residual \theory{11}.
 \textrm{\textbf{Path}} & \textbf{Responsibility} \\
 \midrule
 Qmbs.slnx & .NET solution in XML \code{slnx} format; folders \code{/src/} and \code{/tests/}. \\
-Directory.Build.props & Common MSBuild settings: \code{net10.0}, nullable, warnings-as-errors, XML docs, invariant globalization, \code{QmbsNativeDir}. \\
+Directory.Build.props & Common MSBuild settings: \code{net10.0}, nullable, warnings-as-errors, XML docs, invariant globalization. \\
 Directory.Packages.props & Central package versions. The only production dependency is \code{Microsoft.Data.Sqlite} (in \code{Qmbs.Data}), with \code{SQLitePCLRaw} pinned past a known advisory; the pricing stack itself has none. \\
 nuget.config & Single source (nuget.org) with source mapping, so builds do not depend on machine-wide feeds. \\
 global.json & SDK pin (\code{10.0.100}, roll forward to latest feature band). \\
@@ -147,17 +147,16 @@ src/Qmbs.Solvers & Brent, Newton (safeguarded), bisection, bracketing, Brent min
 src/Qmbs.MarketData & \code{IDiscountCurve}, \code{ZeroCurve}, \code{ShiftedCurve}, \code{CurveBootstrapper}, \code{SwaptionQuote}. \\
 src/Qmbs.Models & \code{HullWhiteModel}, \code{VasicekToyModel}, \code{MortgageRateModel}, \code{Bachelier}, \code{HullWhiteCalibrator}. \\
 src/Qmbs.Prepayment & \code{PsaModel}, \code{ConstantCprModel}, \code{RefinanceModel}, \code{PrepaymentMath}. \\
-src/Qmbs.Kernels & Kernel contract and specs, \code{ManagedKernel}, \code{NativeKernel} (P/Invoke), \code{KernelFactory}. \\
+src/Qmbs.Kernels & Kernel contract and specs, \code{ManagedKernel} (parallel simulation and discounting). \\
 src/Qmbs.Instruments & \code{MortgagePool}, \code{StaticCashflowProjector}, \code{PassThrough}, \code{StrippedMbs}, \code{CmoDeal}. \\
 src/Qmbs.Pricing & \code{MonteCarloEngine}, \code{ValuationService}, \code{StaticAnalytics}, settings and environment records. \\
 src/Qmbs.Data & Loan data: Freddie Mac / Fannie Mae parsers, FRED collector, SQLite store, cohort pools, historical speeds, Treasury curve (§\ref{sec:data}). \\
 src/Qmbs.Cli & The \code{qmbs} executable, the JSON request schema and the \code{qmbs data} commands. \\
-tests/Qmbs.Tests & xUnit suite (202 tests): theorems as tests, numerics, models, kernel parity, pricing invariants; \code{Tutorial/} holds the 18-concept learning path (104 tests, §\ref{sec:tutorial}). \\
-native/ & C++20 kernel: C ABI header, implementation, ctest unit tests, the 9-concept tutorial (\code{tests/tutorial/}), benchmark, \code{CMakeLists.txt}. \\
-notebooks/ & Five research notebooks, \code{qmbs\_nb.py} (CLI driver and \code{ctypes} kernel binding), requirements. \\
+tests/Qmbs.Tests & xUnit suite (201 tests): theorems as tests, numerics, models, kernel determinism, pricing invariants; \code{Tutorial/} holds the 18-concept learning path (103 tests, §\ref{sec:tutorial}). \\
+notebooks/ & Five research notebooks, \code{qmbs\_nb.py} (CLI driver and in-process kernel binding via pythonnet), requirements. \\
 examples/ & Request files; all market data in them is \textbf{illustrative} (\code{db\_cohort.json} reads real data from the loan database). \\
 data/ & Default location of the loan database \code{qmbs.db}; git-ignored (agency data may not be redistributed). \\
-scripts/ & \code{build.sh} (everything + tests), \code{notebooks.sh}, \code{docs.sh} (this PDF). \\
+scripts/ & \code{build.sh} (build + tests), \code{notebooks.sh}, \code{docs.sh} (this PDF). \\
 docs/ & Theory notes, this guide (\code{latex/} source and compiled PDF), \code{ARCHITECTURE.md}. \\
 .github/workflows/ci.yml & CI: Linux + macOS build/test, CLI smoke test, notebook execution. \\
 \bottomrule
@@ -171,7 +170,6 @@ calibration or securities.
 \begin{tikzpicture}[
   node distance=9mm and 6mm,
   box/.style={draw=accent!70,fill=accent!6,rounded corners=2pt,minimum width=27mm,minimum height=7mm,font=\small\ttfamily},
-  nat/.style={box,draw=orange!70!black,fill=orange!8},
   arr/.style={-{Stealth[length=2.2mm]},draw=gray!70}]
 \node[box] (core) {Qmbs.Core};
 \node[box,above left=of core,xshift=-4mm] (solv) {Qmbs.Solvers};
@@ -184,14 +182,12 @@ calibration or securities.
 \node[box,above=of pricing] (cli) {Qmbs.Cli};
 \node[box,right=of cli,xshift=8mm] (tests) {Qmbs.Tests};
 \node[box,draw=green!50!black,fill=green!6,left=of cli,xshift=-8mm] (data) {Qmbs.Data};
-\node[nat,right=14mm of kern] (native) {native/ (C++)};
 \draw[arr] (solv) -- (core); \draw[arr] (kern) -- (core);
 \draw[arr] (md) -- (solv); \draw[arr] (models) -- (md); \draw[arr] (models) -- (kern);
 \draw[arr] (prep) -- (kern); \draw[arr] (inst) -- (prep);
 \draw[arr] (pricing) -- (models); \draw[arr] (pricing) -- (inst);
 \draw[arr] (cli) -- (pricing); \draw[arr] (tests) -- (pricing);
 \draw[arr] (cli) -- (data); \draw[arr] (data) to[bend right=25] (md); \draw[arr] (data) to[bend left=12] (inst);
-\draw[arr,dashed,draw=orange!70!black] (kern) -- node[below=1pt,font=\scriptsize]{P/Invoke} (native);
 \end{tikzpicture}
 \end{center}
 
@@ -226,24 +222,16 @@ traces one valuation call through every file it touches. The sections after it e
   res/.style={draw=accent!70,fill=accent!6,rounded corners=2pt,text width=44mm,align=center,font=\footnotesize,minimum height=10mm},
   arr/.style={-{Stealth[length=2.2mm]},draw=gray!70,thick},
   lab/.style={font=\scriptsize\ttfamily,fill=white,inner sep=1pt}]
-\node[src] (cpp) {\code{native/}\\C++20 kernel};
-\node[res,text width=30mm,right=18mm of cpp] (nb) {\code{native/build/}\\library + \code{kernel\_tests}};
-\node[res,right=10mm of nb] (art) {\code{artifacts/native/}\\\code{libqmbs\_kernel.\{dylib,so,dll\}}};
-\node[src,below=12mm of cpp] (cs) {\code{src/*}, \code{tests/*}\\C\# projects\\(\code{Qmbs.slnx})};
-\node[res,below=12mm of art] (bin) {\code{src/*/bin/Release/net10.0/}\\\code{qmbs.dll}, \code{Qmbs.*.dll}\\+ copy of the native library};
+\node[src] (cs) {\code{src/*}, \code{tests/*}\\C\# projects\\(\code{Qmbs.slnx})};
+\node[res,right=52mm of cs] (bin) {\code{src/*/bin/Release/net10.0/}\\\code{qmbs.dll}, \code{Qmbs.*.dll}};
 \node[src,below=10mm of cs] (tex) {\code{docs/latex/*.tex}\\+ live source lines};
-\node[res,below=8mm of bin] (pdf) {\code{docs/qmbs\_code\_guide.pdf}};
-\draw[arr] (cpp) -- node[lab,above]{cmake --build} (nb);
-\draw[arr] (nb) -- node[lab,above]{install} (art);
-\draw[arr] (cs) -- node[lab,above]{dotnet build Qmbs.slnx} (cs-|bin.west);
-\draw[arr,dashed] (art) -- node[lab,right]{MSBuild glob copy} (bin);
-\draw[arr] (tex) -- node[lab,above]{scripts/docs.sh (LuaLaTeX)} (tex-|pdf.west);
+\node[res,below=10mm of bin] (pdf) {\code{docs/qmbs\_code\_guide.pdf}};
+\draw[arr] (cs) -- node[lab,above]{dotnet build Qmbs.slnx} (bin);
+\draw[arr] (tex) -- node[lab,above]{scripts/docs.sh (LuaLaTeX)} (pdf);
 \end{tikzpicture}
 \end{center}
-The two halves are built by different tools and meet in exactly one place. CMake \emph{installs} the shared library
-into \code{artifacts/native/}, and \code{Qmbs.Kernels.csproj} copies whatever it finds there next to the .NET
-assemblies. \code{scripts/build.sh} does all of it in the right order. Generated folders (\code{native/build},
-\code{artifacts}, \code{bin}, \code{obj}, \code{docs/latex/build}) are git-ignored and safe to delete.
+One toolchain builds the code: \code{dotnet build} produces every assembly, and \code{scripts/build.sh} adds the tests.
+Generated folders (\code{bin}, \code{obj}, \code{docs/latex/build}) are git-ignored and safe to delete.
 
 \subsection{Run time: the entry points and where they lead}
 \begin{center}
@@ -256,20 +244,18 @@ assemblies. \code{scripts/build.sh} does all of it in the right order. Generated
 \node[ent] (term) {Terminal\\\code{qmbs price req.json}};
 \node[ent,right=4mm of term] (nbrun) {Notebook\\\code{q.run}, \code{q.data}};
 \node[ent,right=4mm of nbrun] (host) {Your .NET service\\(references \code{Qmbs.Pricing})};
-\node[ent,right=4mm of host] (nbk) {Notebook\\\code{q.NativeKernel}};
+\node[ent,right=4mm of host] (nbk) {Notebook\\\code{q.Kernel}};
 \node[box,text width=66mm,below=10mm of $(term)!0.5!(nbrun)$] (cli) {\code{Qmbs.Cli}: \code{Program} $\to$ \code{RequestDto.Load} $\to$ \code{RequestMapper.Build}};
 \node[dat,below left=6mm and 6mm of cli.south west,anchor=north east,font=\footnotesize] (db) {\code{Qmbs.Data}\\SQLite \code{qmbs.db}\\(filled by \code{qmbs data import})};
 \node[box,text width=96mm,below=8mm of cli.south west,anchor=north west] (val) {\code{Qmbs.Pricing}: \code{ValuationService.Value} $\to$ \code{MonteCarloEngine} (simulate, discount, OAS, risk)};
 \node[box,text width=96mm,below=6mm of val] (mod) {\code{Qmbs.Models} / \code{Prepayment} / \code{Instruments}: compile to specs; allocate cash flows};
-\node[box,text width=96mm,below=6mm of mod] (ker) {\code{Qmbs.Kernels}: \code{KernelFactory} $\to$ \code{NativeKernel} (P/Invoke) \emph{or} \code{ManagedKernel}};
-\node[box,draw=orange!70!black,fill=orange!8,text width=60mm,below=8mm of ker.south east,anchor=north east] (lib) {\code{libqmbs\_kernel} (C ABI, \code{kernel.h})};
+\node[box,text width=96mm,below=6mm of mod] (ker) {\code{Qmbs.Kernels}: \code{ManagedKernel} (\code{Parallel.For} over paths)};
 \draw[arr] (term) -- (term|-cli.north);
 \draw[arr] (nbrun) -- node[lab,right]{subprocess \code{--json}} (nbrun|-cli.north);
 \draw[arr] (cli) -- (cli|-val.north);
 \draw[arr] (host) -- (host|-val.north);
 \draw[arr] (val) -- (mod); \draw[arr] (mod) -- (ker);
-\draw[arr] (ker.south-|lib.north) ++(-18mm,0) -- ++(0,-8mm) node[lab,midway,left]{P/Invoke};
-\draw[arr] (nbk) |- node[lab,pos=0.25,right]{ctypes} (lib.east);
+\draw[arr] (nbk) |- node[lab,pos=0.25,left]{pythonnet} (ker.east);
 \draw[arr,draw=green!50!black] (cli.west) -| node[lab,pos=0.25,above]{\code{fromDatabase}} (db.north);
 \end{tikzpicture}
 \end{center}
@@ -279,7 +265,8 @@ request to a temporary JSON file and runs \code{dotnet qmbs.dll \ldots{} --json}
 exercise exactly the production code.
 \item \textbf{A .NET service skips the CLI} and builds a \code{ValuationRequest} itself (§\ref{sec:schema} shows the
 fields; recipe in the extensions section).
-\item \textbf{\code{q.NativeKernel} bypasses .NET altogether} and calls the C ABI with numpy buffers. This is for
+\item \textbf{\code{q.Kernel} skips the CLI and the pricing layer.} It loads the .NET assemblies into the Python
+process with pythonnet and calls \code{ManagedKernel} directly, copying numpy buffers in and out. This is for
 fast, low-level experiments on paths. It does not do curve fitting, OAS or structures; you pass the already-fitted
 \code{alpha} and mortgage intercepts yourself.
 \item \textbf{The database is optional.} Only requests that use \code{fromDatabase} touch it (§\ref{sec:data}).
@@ -291,55 +278,39 @@ or when you only need part of the build:
 \begin{lstlisting}[language=bash,numbers=none]
 # 0. toolchain check
 dotnet --version            # 10.0.x   (global.json pins the 10.0.100 band)
-cmake --version             # >= 3.20
-c++ --version               # clang/gcc with C++20
 
-# 1. native kernel: configure, build, unit-test, install into artifacts/native
-cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
-cmake --build native/build --parallel
-ctest --test-dir native/build --output-on-failure
-cmake --install native/build                 # -> artifacts/native/libqmbs_kernel.*
-
-# 2. .NET: restore + build every project (copies the native library into each bin/)
+# 1. restore + build every project
 dotnet build Qmbs.slnx -c Release
 
-# 3. tests (QMBS_REQUIRE_NATIVE=1 turns "native missing" into a failure)
-QMBS_REQUIRE_NATIVE=1 dotnet test Qmbs.slnx -c Release --no-build
+# 2. tests
+dotnet test Qmbs.slnx -c Release --no-build
 
-# 4. smoke test: both kernels present and identical
+# 3. smoke test: kernel speed, and the same result on 1 thread as on all cores
 Q="dotnet src/Qmbs.Cli/bin/Release/net10.0/qmbs.dll"
-$Q version                                   # "native kernel: ..." (not "unavailable")
-$Q bench examples/toy_vasicek.json --paths 4000   # parity: max |dRate| = 0
+$Q version
+$Q bench examples/toy_vasicek.json --paths 4000   # determinism: max |dPV| = 0
 \end{lstlisting}
-The C\# build succeeds without step 1: the pricer then runs on the managed kernel, and \code{qmbs version} says
-why the native one is unavailable. After a change, rebuild only what depends on it:
+After a change, rebuild only what depends on it:
 \begin{longtable}{p{4.4cm}p{10.8cm}}
 \toprule
 \textbf{You changed} & \textbf{Do this} \\
 \midrule
 C\# under \code{src/} & \code{dotnet build Qmbs.slnx -c Release}. Notebooks do it automatically: \code{q.run}
-rebuilds the CLI when any \code{.cs}/\code{.csproj} file is newer than \code{qmbs.dll}. \\
-C++ under \code{native/src} & \code{cmake --build native/build \&\& cmake --install native/build}, then
-\code{dotnet build} to copy the new library into \code{bin/}. In Jupyter, restart the kernel before using
-\code{q.NativeKernel}: \code{ctypes} cannot unload a library. \code{q.run} picks the new library up on its next
-call, because every call is a new process. \\
-\code{native\slb include\slb qmbs\slb kernel\db h} (structs or signatures) & Update \code{NativeMethods.cs} and the
-\code{ctypes} structures in \code{qmbs\_nb.py} to match and bump \code{QMBS\_ABI\_VERSION} on both sides
-(§\ref{sec:kernels}). A stale library is then reported as ``unavailable'' instead of corrupting memory. \\
+rebuilds the CLI when any \code{.cs}/\code{.csproj} file is newer than \code{qmbs.dll}, and picks the change up on
+its next call because every call is a new process. \code{q.Kernel} loads the assemblies once per Python process, so
+restart the Jupyter kernel to see kernel changes there. \\
 \code{tests/} & \code{dotnet test Qmbs.slnx -c Release} (builds first). \\
 \code{docs/latex/*.tex} or code quoted in excerpts & \code{scripts/docs.sh}. \\
 \code{notebooks\slb requirements\db txt} & \code{scripts/notebooks.sh} (it re-runs \code{pip install}). \\
 \bottomrule
 \end{longtable}
 \textbf{IDEs.} Open \code{Qmbs.slnx} in Rider, Visual Studio 2022 ($\ge$\,17.13) or VS Code with C\# Dev Kit; all
-three read the \code{slnx} format. Open \code{native/} as a CMake project (CLion, or VS Code with CMake Tools) for
-the C++ side. To step from C\# into C++, build the native kernel with \code{-DCMAKE\_BUILD\_TYPE=Debug}, install it,
-and attach a native debugger (lldb/gdb) to the \code{dotnet} process.
+three read the \code{slnx} format.
 
 \subsection{Working with the notebooks}
 \begin{enumerate}
-\item \textbf{Build once} with \code{scripts/build.sh}. Notebooks need the CLI and, for \code{q.NativeKernel}, the
-installed native library.
+\item \textbf{Build once} with \code{scripts/build.sh}. Notebooks need the CLI build; \code{q.run} and
+\code{q.Kernel} build it themselves when it is missing.
 \item \textbf{Start JupyterLab} with \code{scripts/notebooks.sh}. It creates \code{.venv/} at the repository root
 (first run only), installs \code{notebooks/requirements.txt}, builds the CLI and opens JupyterLab in
 \code{notebooks/}. Start with \code{01\_cashflows\_prepayment.ipynb}.\\
@@ -359,8 +330,8 @@ full stack, JSON in and out. Start from \code{q.load\_example(name)} and vary fi
 \code{q.with\_changes(req, **\{"a.b.c": value\})}; a value of \code{None} removes a setting. \\
 q.data(sub, *args) & Loan database queries (\code{summary}, \code{pool}, \code{speeds}, \code{curve}) as lists or
 dicts, ready for \code{pandas.DataFrame}. \\
-q.NativeKernel() & Path-level work on numpy arrays: path fans, distributions, per-path CPR
-(\code{q.implied\_cpr}), millions of paths for parameter sweeps. \\
+q.Kernel() & Path-level work on numpy arrays: path fans, distributions, per-path CPR
+(\code{q.implied\_cpr}), many runs for parameter sweeps. Same code and random streams as the CLI. \\
 \bottomrule
 \end{longtable}
 \item \textbf{Write the experiment.} For example, how the volatility input moves OAS and option cost for the
@@ -397,7 +368,7 @@ included.
 \toprule
 & \textbf{Code} & \textbf{What happens} \\
 \midrule
-1 & \code{Price} \src{src/Qmbs.Cli/Program.cs}{73} & Parse options; load the JSON (\code{RequestDto.Load}). \\
+1 & \code{Price} \src{src/Qmbs.Cli/Program.cs}{70} & Parse options; load the JSON (\code{RequestDto.Load}). \\
 2 & \code{RequestMapper.Build} \src{src/Qmbs.Cli/RequestMapper.cs}{182} & Curve (quotes $\to$
 \code{CurveBootstrapper}, or the database), Hull--White model with optional calibration, mortgage-rate map, pool,
 structure, prepayment model and settings; all validated. Result: a \code{ValuationRequest}. \\
@@ -406,26 +377,25 @@ zero-volatility scenario (line 62--63). \\
 4 & \code{MonteCarloEngine.Simulate} \src{src/Qmbs.Pricing/MonteCarloEngine.cs}{29} & \code{pool.ToSpec()},
 \code{RateModel.BuildPathSpec} (the exact curve fit, §\ref{sec:fit}), \code{prepayment.ToSpec}, then
 \code{Kernel.Simulate} (line 40). \\
-5 & \code{NativeKernel.Simulate} \src{src/Qmbs.Kernels/NativeKernel.cs}{27} & Pins the arrays and calls
-\code{qmbs\_simulate} (\src{native/src/kernel.cpp}{135}), which runs \code{simulate\_path} for every path in
-parallel. The result is a \code{PathSet}: short rates, interest, scheduled and prepaid principal per path and month. \\
+5 & \code{ManagedKernel.Simulate} \src{src/Qmbs.Kernels/ManagedKernel.cs}{19} & Validates the specs and runs
+\code{SimulatePath} for every path in parallel. The result is a \code{PathSet}: short rates, interest, scheduled and prepaid principal per path and month. \\
 6 & \code{structure.Allocate} (e.g.\ \src{src/Qmbs.Instruments/Cmo.cs}{107}) & Splits collateral cash flows into
 securities: one for a pass-through, IO and PO for strips, tranches for a CMO. \\
 7 & \code{SolveSpread} \src{src/Qmbs.Pricing/MonteCarloEngine.cs}{91} & For securities with a market price: Brent on
-the spread, re-discounting the \emph{same} paths with \code{qmbs\_present\_values}. This gives the OAS, and on
+the spread, re-discounting the \emph{same} paths with \code{Kernel.PresentValues}. This gives the OAS, and on
 the zero-volatility scenario the Z-spread. \\
 8 & \code{AddRisk} \src{src/Qmbs.Pricing/Valuation.cs}{92} & Re-simulates on shifted curves with the same seed
 (parallel $\pm$ shift and key rates) at constant OAS. \\
 9 & back in \code{Price} & Prints the table or JSON. \\
 \bottomrule
 \end{longtable}
-Setting a breakpoint at step 3 in an IDE and stepping down is the fastest way to learn the code base. With
-\code{--kernel managed}, step 5 runs \code{ManagedKernel.SimulatePath} instead, which is plain C\# and easy to step
-through, and the result is bit-for-bit identical.
+Setting a breakpoint at step 3 in an IDE and stepping down is the fastest way to learn the code base. To step
+through one path in step 5 without other threads hitting the breakpoint, set \code{"threads": 1} in
+the request's simulation block; the result is identical.
 
 \subsection{Learning path: the tutorial tests}\label{sec:tutorial}
 The tutorial tests teach the methodology and its implementation one concept at a time, in the order of the theory
-notes. Each concept is one test class (.NET) or one executable (C++), \emph{named after the concept}. Its steps are
+notes. Each concept is one test class, \emph{named after the concept}. Its steps are
 numbered (\code{Step1\_\ldots}, \code{Step2\_\ldots}) and each is a short true statement with a comment saying what it
 shows and which code it exercises. A step can be run alone, stepped through in a debugger, or broken on purpose to see
 which assertion catches the mistake. Each file's header names the theory section and the source files to read next to
@@ -453,75 +423,28 @@ InterestOnlyAndPrincipalOnlyStrips & 10 & IO+PO = pass-through, opposite exposur
 CmoWaterfall & 11 & Conservation, sequential order, coupons and residual, PAC schedule inside the band, support absorbs risk. \\
 WorkedExampleSection12 & 12 & The full request assembled by hand; reproduces the notes' table and reads it. \\
 LoanDataToPricing & 3.2, 4.3 & Parsing, import with masked balances, cohort pool, observed SMM, FRED curve and spread, price. \\
-ManagedAndNativeKernels & 4.5, 8 & Same random numbers, Auto fallback, bit-for-bit simulation, discounting and price, same validation. \\
-\bottomrule
-\end{longtable}
-
-\begin{longtable}{>{\ttfamily\small}p{6.4cm}p{1.5cm}p{7.2cm}}
-\toprule
-\textrm{\textbf{C++ concept (executable \code{tutorial\_\ldots})}} & \textbf{Theory} & \textbf{What the steps show} \\
-\midrule
-\endhead
-01\_uniform\_random\_numbers & 8.1 & SplitMix64 reference value, per-path streams, open interval, moments. \\
-02\_inverse\_normal\_sampling & 7.2, 8.1 & Quantiles, symmetry (and why antithetics negate $Z$ rather than use $1-U$), normal moments. \\
-03\_ornstein\_uhlenbeck\_short\_rate & 7.1--7.2 & $r=\alpha+x$, $x_0=0$, OU variance, stationary cap, mirrored pairs. \\
-04\_level\_payment\_amortization & 2 & Level payment, interest on opening balance, closed-form balance, net coupon. \\
-05\_prepayment\_s\_curve & 4.2--4.4 & Each month's prepayment recomputed by hand: S-curve, ramp, seasonality, burnout. \\
-06\_pool\_cashflow\_recursion & 4.5--4.6 & Principal conservation, interest on balance, rate-path dependence, thread independence. \\
-07\_pathwise\_discounting & 1, 9 & Per-period factors, spread, delay, one PV per path. \\
-08\_monte\_carlo\_price\_and\_error & 8, 12 & Section 12 prices from the bare C ABI, $1/\sqrt n$, antithetics, reproducibility. \\
-09\_c\_abi\_contract & — & ABI version, struct layout, row-major buffers, status codes. \\
+DeterministicParallelKernel & 4.5, 8 & Per-path random streams, the same simulation and discounting on any number of threads, same seed same price, validation. \\
 \bottomrule
 \end{longtable}
 
 \begin{lstlisting}[language=bash,numbers=none]
-dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial"                    # all .NET concepts
+dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial"                    # all concepts
 dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial.RefinancingSCurve"  # one concept
-ctest --test-dir native/build -R tutorial --output-on-failure                   # all C++ concepts
-native/build/tutorial_05_prepayment_s_curve                                     # one, printing its steps
 \end{lstlisting}
-A new C++ concept is a file \code{native/tests/tutorial/NN\_concept\_name.cpp} that includes \code{tutorial.hpp};
-CMake picks it up and registers \code{tutorial\_NN\_concept\_name} with ctest. A new .NET concept is a class in
-\code{tests/Qmbs.Tests/Tutorial/}.
+A new concept is a class in \code{tests/Qmbs.Tests/Tutorial/} named after it, with \code{StepN\_\ldots} methods.
 
 %=====================================================================================================
 \section{Building, running and day-to-day operation}
 %=====================================================================================================
 
 \subsection{Prerequisites and one-command build}
-.NET SDK 10, CMake $\ge$ 3.20, a C++20 compiler; Python $\ge$ 3.12 for notebooks; LuaLaTeX (TeX Live) for this
+.NET SDK 10; Python $\ge$ 3.12 for notebooks; LuaLaTeX (TeX Live) for this
 document. Then:
 \begin{lstlisting}[language=bash,numbers=none]
-scripts/build.sh                 # native (CMake+ctest) -> artifacts/native -> dotnet build -> dotnet test
-CONFIG=Debug scripts/build.sh    # debug build of both halves
+scripts/build.sh                 # dotnet build -> dotnet test
+CONFIG=Debug scripts/build.sh    # debug build
 SKIP_TESTS=1 scripts/build.sh    # build only
 \end{lstlisting}
-\code{build.sh} configures \code{native/} into \code{native/build}, runs \code{ctest}, \emph{installs} the shared
-library into \code{artifacts/native/}, builds \code{Qmbs.slnx} and runs the .NET tests with
-\code{QMBS\_REQUIRE\_NATIVE=1} so native parity tests cannot be skipped silently.
-
-\begin{note}[macOS toolchain]
-If Xcode is installed but its license has not been accepted, the \code{/usr/bin} compiler shims refuse to run and
-CMake reports that the compiler ``is not able to compile a simple test program''. \code{build.sh} detects this
-(\code{xcrun clang --version} fails) and exports \code{DEVELOPER\_DIR=\slb Library\slb Developer\slb CommandLineTools}.
-To use Xcode instead, run \code{sudo xcodebuild -license} once.
-\end{note}
-
-\subsection{How the native library reaches the .NET process}
-\begin{enumerate}
-\item CMake installs \code{libqmbs\_kernel.\{dylib,so\}} / \code{qmbs\_kernel.dll} into \code{artifacts/native}
-      (install prefix set in \src{native/CMakeLists.txt}{19}).
-\item \code{Qmbs.Kernels.csproj} globs \code{\$(QmbsNativeDir)*qmbs\_kernel.*} and copies matches next to the
-      assemblies; if the library has not been built the glob is empty and the build still succeeds.
-\item At run time the DLL-import resolver (\src{src/Qmbs.Kernels/NativeMethods.cs}{100}) tries, in order: the
-      \code{QMBS\_NATIVE\_LIB} environment variable, the normal probing path (application directory), and finally
-      walks up the directory tree looking for \code{artifacts/native}.
-\item \code{NativeMethods.TryLoad} checks \code{qmbs\_abi\_version()} against \code{ExpectedAbiVersion}
-      (\src{src/Qmbs.Kernels/NativeMethods.cs}{58}). A mismatch is reported as ``unavailable'', never as a crash.
-\item \code{KernelFactory\db Create(Auto)} (\src{src/Qmbs.Kernels/KernelFactory.cs}{24}) returns the native kernel if it
-      loaded, otherwise the managed one. \code{--kernel native} on the CLI fails loudly instead of falling back.
-\end{enumerate}
-\excerpt{[Sharp]C}{src/Qmbs.Kernels/NativeMethods.cs}{100}{116}{library resolution order}
 
 \subsection{Command-line interface}
 The executable is \code{src\slb Qmbs\db Cli\slb bin\slb <Config>\slb net10.0\slb qmbs\db dll}; run it with \code{dotnet}. Every command
@@ -530,20 +453,19 @@ takes a JSON request (§\ref{sec:schema}); \code{--json} switches to machine-rea
 \toprule
 \textrm{\textbf{Command}} & \textbf{What it does / where} \\
 \midrule
-price & Full valuation via \code{ValuationService\db Value}. Options: \code{--kernel auto|native|managed},
-\code{--paths N} (override), \code{--cashflows} (include path-mean interest/principal vectors in JSON).
-\src{src/Qmbs.Cli/Program.cs}{73}. \\
+price & Full valuation via \code{ValuationService\db Value}. Options: \code{--paths N} (override), \code{--cashflows} (include path-mean interest/principal vectors in JSON).
+\src{src/Qmbs.Cli/Program.cs}{70}. \\
 profile & Prices every security under parallel shifts at constant OAS (common random numbers):
-\code{--shifts -200:400:50} (bp). \src{src/Qmbs.Cli/Program.cs}{122}. \\
+\code{--shifts -200:400:50} (bp). \src{src/Qmbs.Cli/Program.cs}{119}. \\
 cashflows & Deterministic projection (\code{StaticCashflowProjector}); \code{--psa S} or \code{--cpr C} override the
 model; \code{--price P} adds mortgage yield, BEY and static modified duration. Rate-dependent models are projected
-along the zero-volatility forward path. \src{src/Qmbs.Cli/Program.cs}{141}. \\
-calibrate & Hull--White calibration report (market vs model ATM normal vols). \src{src/Qmbs.Cli/Program.cs}{179}. \\
-bench & Simulates the same request with managed and native kernels, prints timings and the maximum absolute
-difference of rates and path PVs (expected: exactly 0). \src{src/Qmbs.Cli/Program.cs}{202}. \\
+along the zero-volatility forward path. \src{src/Qmbs.Cli/Program.cs}{138}. \\
+calibrate & Hull--White calibration report (market vs model ATM normal vols). \src{src/Qmbs.Cli/Program.cs}{176}. \\
+bench & Times simulation and discounting on all cores, repeats the simulation on one thread and prints the
+maximum absolute difference of path PVs (expected: exactly 0). \src{src/Qmbs.Cli/Program.cs}{199}. \\
 data \textit{sub} & Loan database: \code{init}, \code{import}, \code{fetch-market}, \code{summary}, \code{pool},
 \code{speeds}, \code{curve} (§\ref{sec:data}). \src{src/Qmbs.Cli/DataCommands.cs}{26}. \\
-version & Assembly version and native kernel status/version. \\
+version & Assembly version. \\
 \bottomrule
 \end{longtable}
 Exit codes: 0 success, 1 usage shown, 2 validation/model/data error (message on stderr), 3 \code{data import}
@@ -551,7 +473,7 @@ finished but rejected some lines. Example:
 \begin{lstlisting}[language=bash,numbers=none]
 Q="dotnet src/Qmbs.Cli/bin/Release/net10.0/qmbs.dll"
 $Q price examples/umbs30_hullwhite.json
-kernel=native  model=HullWhite1F  prepay=Refinance S-curve  paths=8192  time=635ms
+kernel=managed  model=HullWhite1F  prepay=Refinance S-curve  paths=8192  time=635ms
 calibrated HW: kappa=0.0457 sigma=125.4bp rmse=0.39bp
 security                face       price     ±se   OAS bp    Z bp  optc bp  effDur   effCvx    WAL
 UMBS30-5.5     10,000,000.00    100.5000  0.0134    127.9   166.9     38.9    5.29    -6.96   6.30
@@ -625,7 +547,7 @@ refers to that period:
       $d(r)=e^{-r\Delta t}$ (\code{Continuous}) or $1/(1+r\Delta t)$ (\code{Simple}); see
       \code{DiscountConvention} (\src{src/Qmbs.Core/DiscountConvention.cs}{4}).
 \item Payment delay $\delta$ (years) multiplies each payment by $d_\delta(r_i+s)$, i.e.\ the period's own rate is used
-      for the extra $\delta$ (\src{src/Qmbs.Kernels/ManagedKernel.cs}{106}).
+      for the extra $\delta$ (\src{src/Qmbs.Kernels/ManagedKernel.cs}{122}).
 \item Loan age in period $i$ is $\mathrm{WALA}+i+1$ (seasoning ramp); calendar month is
       $(\text{start}+i)\bmod 12$ with start $=$ \code{valuationDate\db Month \% 12}, i.e.\ the month \emph{after} the
       valuation date (\src{src/Qmbs.Pricing/MonteCarloEngine.cs}{39}).
@@ -641,10 +563,9 @@ no accrued interest and prices are effectively full prices.
 \subsection{Validation policy}
 Every public entry point validates eagerly with \code{Guard} (\src{src/Qmbs.Core/Guard.cs}{6}), which uses
 \code{CallerArgumentExpression} so messages name the offending argument. Specs validate themselves
-(\code{PoolSpec.Validate}, \src{src/Qmbs.Kernels/Specs.cs}{13}); the native kernel re-validates in
-\code{valid()} (\src{native/src/kernel.cpp}{116}) and returns \code{QMBS\_INVALID\_ARGUMENT}, which the binding turns
-into a \code{QmbsException}. The managed kernel validates before calling native code, so the native check is a
-second line of defence for non-.NET callers (Python \code{ctypes}).
+(\code{PoolSpec.Validate}, \src{src/Qmbs.Kernels/Specs.cs}{13}), and \code{ManagedKernel.Simulate} validates all
+four specs before any path starts, so callers that bypass the pricing layer (the notebooks' \code{q.Kernel}) get the
+same checks.
 
 %=====================================================================================================
 \section{Qmbs.Core — numerics and randomness}
@@ -657,11 +578,11 @@ second line of defence for non-.NET callers (Python \code{ctypes}).
 $|x|\ge 4$, accurate to double precision. .NET has no built-in \code{erf}; Cody's form is the standard choice.
 Tested against Python's \code{math.erfc} to $10^{-13}$ relative (\code{CoreTests\db Erfc\_matches\_reference\_values}).
 \item \code{Cdf} (line 11) $=\tfrac12\,\mathrm{erfc}(-x/\sqrt2)$, used by HW bond options and Bachelier.
-\item \code{InverseCdf} (line 55): Wichura's AS\,241 (PPND16), relative accuracy $\approx10^{-16}$.
+\item \code{InverseCdf} (line 54): Wichura's AS\,241 (PPND16), relative accuracy $\approx10^{-16}$.
 It is the \emph{only} way normals are generated in the kernels, chosen over Box--Muller because
 (i) it maps one uniform to one normal, which makes antithetic sampling exact ($Z\mapsto -Z$ is
-$u\mapsto 1-u$), (ii) it is a pure function, so the C++ copy (\src{native/src/numerics.hpp}{10}) reproduces it
-bit-for-bit, and (iii) it is compatible with quasi-random sequences should they be added later.
+$u\mapsto 1-u$), (ii) it is a pure function of one uniform, so a path's normals depend only on its own stream,
+and (iii) it is compatible with quasi-random sequences should they be added later.
 \end{itemize}
 
 \subsection{Random number streams}
@@ -851,7 +772,7 @@ Euler step; qmbs uses the exact OU transition, which explains differences of a f
 \section{Qmbs.Prepayment — prepayment models}
 %=====================================================================================================
 All models compile to one parametric \code{PrepaymentSpec} (\src{src/Qmbs.Kernels/Specs.cs}{29}) evaluated in the
-kernel by \code{ManagedKernel.Cpr} / \code{cpr()} in C++:
+kernel by \code{ManagedKernel.Cpr}:
 \[
 \begin{aligned}
 \mathrm{CPR}_i&=\min\!\Big(\tfrac{\mathrm{age}_i}{\text{ramp}},1\Big)\Big[\text{turnover}\cdot\text{season}_{m_i}
@@ -905,83 +826,83 @@ shifted scenario, so peak memory is roughly two scenarios. For 50k+ paths prefer
 concurrent ones; \code{PathSet} rejects sizes above \code{Array.MaxLength}.
 \end{note}
 
-\subsection{The managed reference kernel}
+\subsection{The kernel}
 \code{ManagedKernel\db SimulatePath} fuses the rate simulation with the pool recursion of \theory{4.5}: payment
 recomputed on the current balance with the \emph{remaining} term (Lemma 2.5), scheduled principal, prepayment as SMM
 times the post-scheduled balance, net interest, balance update, burnout update, then the OU step.
-\excerpt{[Sharp]C}{src/Qmbs.Kernels/ManagedKernel.cs}{33}{94}{path loop, annuity factor and CPR}
+\excerpt{[Sharp]C}{src/Qmbs.Kernels/ManagedKernel.cs}{34}{95}{path loop, annuity factor and CPR}
 
 Details worth knowing:
 \begin{itemize}
-\item \code{Math\db Min(payment - balance * grossMonthly, balance)} (line 56) guarantees the last period retires the
+\item \code{Math\db Min(payment - balance * grossMonthly, balance)} (line 57) guarantees the last period retires the
 balance exactly even with rounding.
-\item Balances below $10^{-12}B_0$ are snapped to zero (line 64) so later periods are exactly zero and do not
+\item Balances below $10^{-12}B_0$ are snapped to zero (line 65) so later periods are exactly zero and do not
 accumulate floating-point dust.
-\item The random draw happens \emph{after} the cash flows of the period (line 71): $x_i$ is known at $t_i$, as it
+\item The random draw happens \emph{after} the cash flows of the period (line 72): $x_i$ is known at $t_i$, as it
 should be.
-\item \code{PresentValues} (line 96) is a straight loop; \code{PathPresentValue} (line 106) is static and shared with
-tests.
-\item Parallelism: \code{Parallel.For} over paths; each path writes only its own row, so no synchronization is needed.
+\item \code{PresentValues} (line 97) is a \code{Parallel.For} over paths calling the static \code{PathPresentValue}
+(line 122), which tests also call directly. Spans cannot be captured by the lambda, so the method pins the cash-flow
+and output buffers with \code{fixed} for the duration of the loop. An array overload (line 114) serves callers
+that cannot pass spans, such as Python through pythonnet.
+\item Parallelism: \code{Parallel.For} over paths in both loops; each path writes only its own row, so no
+synchronization is needed.
 \end{itemize}
 
-\subsection{The native kernel}
-The C ABI is declared in \code{native\slb include\slb qmbs\slb kernel\db h}; structs mirror the C\# specs field by field.
-\excerpt{C}{native/include/qmbs/kernel.h}{40}{105}{ABI structs and entry points}
-
-\code{simulate\_path} in \code{native/src/kernel.cpp} is a statement-by-statement copy of the managed loop:
-\excerpt{[ISO]C++}{native/src/kernel.cpp}{44}{85}{native path loop}
-
-Threading is a small static-chunk \code{parallel\_for} over \code{std::thread} (\src{native/src/kernel.cpp}{88}); per-path
-work is uniform so static chunks balance well. Exceptions are captured per thread and mapped to
-\code{QMBS\_INTERNAL\_ERROR} at the ABI boundary — no C++ exception ever crosses into .NET or Python.
-
-\subsection{Bit-for-bit parity: how and why}
-Parity is a feature, not an accident. It makes the managed kernel a usable oracle for the native one, makes test
-failures reproducible across machines, and lets notebooks mix CLI and \code{ctypes} results. It rests on:
+\subsection{Determinism: why the thread count never matters}
+A price depends only on the request and the seed, never on the machine's core count or the scheduler. That makes
+test failures reproducible, makes common-random-number risk (effective and key-rate durations) smooth, and lets a notebook compare
+its numbers with the CLI's exactly. It rests on:
 \begin{enumerate}
-\item identical RNG construction and inverse normal (\src{native/src/numerics.hpp}{10}, line 54);
-\item identical expression order in every formula (both files carry a ``keep in sync'' header);
-\item \code{-ffp-contract=off -fno-fast-math} (\src{native/CMakeLists.txt}{36}): without it clang on ARM64 fuses
-\code{a*b+c} into FMA instructions, changing the last bit;
-\item the same libm (\code{exp}, \code{log}, \code{pow}) on a given platform; .NET calls the C runtime for these.
+\item \textbf{one stream per path:} path $k$ (or antithetic pair $k/2$) seeds xoshiro256** from (seed, $k$) via
+SplitMix64 (\src{src/Qmbs.Core/Random/Xoshiro256StarStar.cs}{10}), so its draws do not depend on which thread runs
+it or when;
+\item \textbf{one normal per uniform:} \code{InverseCdf} is a pure function, and the antithetic partner negates
+$Z$;
+\item \textbf{disjoint outputs:} each path writes only its own row of the \code{PathSet} and its own PV slot, and
+reductions (means, standard errors) happen afterwards, single-threaded, in path order.
 \end{enumerate}
-Verified by \code{KernelTests\db Native\_and\_managed\_kernels\_agree\_bit\_for\_bit} (exact array equality) and by
-\code{qmbs bench}: \code{parity: max |Δrate|=0.00E+000  max |ΔPV|=0.00E+000}.
+Verified by \code{KernelTests\db Results\_do\_not\_depend\_on\_thread\_count},
+\code{Discounting\_does\_not\_depend\_on\_thread\_count}, the \code{DeterministicParallelKernel} tutorial and
+\code{qmbs bench}, which prints \code{determinism: max |ΔPV| across thread counts = 0.00E+000}.
+
+\subsection{Calling the kernel from Python}
+\code{notebooks/qmbs\_nb.py} loads the .NET runtime into the Python process with pythonnet (\code{coreclr}, using
+the CLI's \code{qmbs.runtimeconfig.json}), references \code{Qmbs.Core} and \code{Qmbs.Kernels} from the CLI's build
+output, and wraps \code{ManagedKernel} in \code{Kernel} (\src{notebooks/qmbs_nb.py}{145}). numpy arrays cross the
+bridge with one \code{Marshal.Copy} each way (about 20\,ms for a 64k$\times$360 matrix), so the cost is the
+simulation itself. Because it is the same code, a notebook price equals the CLI price to the last digit
+(notebook 04 prints both).
 
 \begin{warn}[Changing the kernel]
-Any change to the cash-flow recursion must be made in \emph{both} \code{ManagedKernel.cs} and \code{kernel.cpp}. Any
-change to a struct layout or signature must bump \code{QMBS\_ABI\_VERSION} (\src{native/include/qmbs/kernel.h}{22}),
-\code{NativeMethods\db ExpectedAbiVersion}, the blittable mirrors in \code{NativeMethods.cs}, and the \code{ctypes}
-structures in \code{notebooks/qmbs\_nb.py}. The parity test will fail if you forget the first; the ABI check makes the
-second fail safe (fallback to managed) rather than corrupting memory.
+\code{ManagedKernel} is the only implementation. A new field in a spec means updating the spec record, its
+\code{Validate}, the model's \code{ToSpec}, and the keyword arguments of \code{Kernel.simulate} in
+\code{qmbs\_nb.py}. The kernel and tutorial tests pin the recursion, so a change in behaviour shows up as a failing
+step.
 \end{warn}
 
 \subsection{Performance}
-Measured on the development machine (Apple Silicon, all cores), 360-month pools:
+\code{qmbs bench examples/umbs30\_hullwhite.json} on the development machine (Apple Silicon, 12 cores), 357-month
+pool, all cores:
 \begin{center}
 \begin{tabular}{lrrr}
 \toprule
 & paths & simulate & discount \\
 \midrule
-managed (C\#) & 20{,}000 & 134\,ms & 131\,ms \\
-native (C++)  & 20{,}000 & 49\,ms  & 52\,ms \\
-native via ctypes & 64{,}000 & 150\,ms & 41\,ms \\
+CLI & 8{,}000 & 41\,ms & 11--23\,ms \\
+CLI & 64{,}000 & 230--256\,ms & 98--100\,ms \\
+Python (\code{q.Kernel}, incl.\ copies) & 64{,}000 & 295\,ms & 103\,ms \\
 \bottomrule
 \end{tabular}
 \end{center}
-About 150 million path-steps per second natively. A full \code{price} with OAS, Z-spread, effective risk and four
-key rates on 8{,}192 paths (11 simulations) takes $\approx 0.6$\,s.
+About 80 million path-steps per second for the fused simulation. A full \code{price} with OAS, Z-spread, effective
+risk and four key rates on 8{,}192 paths (11 simulations) takes well under a second.
 
-\paragraph{Is the native kernel worth it?} It is an optional accelerator, not a dependency. \code{ManagedKernel} is
-the complete reference implementation, \code{KernelPreference.Auto} falls back to it, and the two agree bit for bit.
-A later \code{qmbs bench} run on the Hull--White example (12 cores) measured simulation $1.4$--$1.9\times$ faster
-natively (64k paths: 225 vs 159\,ms) and discounting $2.4$--$4.3\times$ faster (240 vs 102\,ms). Most of the
-discounting gap comes from \code{ManagedKernel.PresentValues} running on one thread while the native version
-uses all cores, so parallelizing that C\# loop would close much of it. The C++ path earns its keep on large runs:
-OAS solves (one discounting per Brent iteration), key-rate risk (2 simulations per key) and batch revaluation. It
-also gives a C ABI that Python (\code{ctypes}) and other hosts can call. Its costs are a CMake/C++ toolchain, two
-implementations kept in lockstep, and an ABI version to maintain. If those costs outweigh the speed for your use,
-build without it: everything works on the managed kernel alone.
+\paragraph{Why there is no C++ kernel.} Until December 2026 the repository also had a C++ kernel behind a C ABI,
+kept bit-identical to \code{ManagedKernel}. It ran the simulation $1.4$--$1.9\times$ faster (64k paths: 159 vs
+225\,ms), but most of its discounting advantage came from the C\# discounting loop being single-threaded. Once that
+loop was parallelized, the C\# kernel matched it on discounting (98 vs 102\,ms), and the remaining simulation gain
+no longer justified a second implementation kept in lockstep, a CMake/C++ toolchain and a versioned ABI. Python
+access moved from \code{ctypes} to pythonnet, which calls the same C\# code the pricer uses.
 
 %=====================================================================================================
 \section{Qmbs.Instruments — pools and structures}
@@ -1283,12 +1204,11 @@ CoreTests & erfc and $\Phi$ against reference values, inverse-CDF round trips, R
 SolverTests & All root finders on $x^3-2x-5$, unbracketed error, minimizers (Rosenbrock for Nelder--Mead). \\
 MarketDataTests & Flat curve, pillar hits, flat-forward extrapolation, bootstrap repricing, parallel and key-rate shifts. \\
 TheoryTests & The notes' results as executable statements: Thm 2.2, Cor 2.3, Prop 2.4, Lemma 2.5, Prop 4.3, PSA, Thm 4.4, Prop 4.6, Prop 4.8, Prop 1.6, Prop 10.1. \\
-KernelTests & Principal conservation on every path, thread independence, antithetic mirroring, native/managed bit parity, invalid input, closed-form PV. \\
+KernelTests & Principal conservation on every path, thread independence of simulation and discounting, antithetic mirroring, invalid input, closed-form PV. \\
 ModelTests & OU moments, exact curve fit, zero-vol forwards, swaption parity, Jamshidian vs MC, calibration round trip, Bachelier inversion. \\
 PricingTests & Section 12 table, option value sign and monotonicity, negative convexity, OAS round trip, option cost $>0$, antithetic variance reduction, IO+PO=PT, CMO conservation, PAC band, static yield, profile monotonicity, KRD sum, invalid inputs. \\
 DataTests & Synthetic files in the published Freddie Mac / Fannie Mae layouts: field mapping and sentinels, zip import in dependency order, masked-balance estimation, idempotent re-import, rejected lines; cohort pool weights; SMM with payoffs and curtailments; CMT curve repricing and mortgage spread; FRED CSV/JSON parsing and a stubbed HTTP collector; pricing a cohort end to end. \\
-native ctest & Inverse normal, principal conservation, thread independence, antithetic mirror, level payment, discounting, invalid arguments. \\
-Tutorial (.NET, C++) & The learning path of §\ref{sec:tutorial}: 18 .NET concept classes (104 tests) and 9 C++ concept executables (\code{tutorial\_*} in ctest). Overlaps the suites above on purpose, written to be read in order. \\
+Tutorial & The learning path of §\ref{sec:tutorial}: 18 concept classes (103 tests). Overlaps the suites above on purpose, written to be read in order. \\
 \bottomrule
 \end{longtable}
 
@@ -1336,27 +1256,24 @@ variance of $\sum r\Delta t$), not from Monte Carlo noise. Both effects are insi
 
 \subsection{Running tests}
 \begin{lstlisting}[language=bash,numbers=none]
-QMBS_REQUIRE_NATIVE=1 dotnet test Qmbs.slnx            # all .NET tests, native must load
+dotnet test Qmbs.slnx                                        # all 201 tests
 dotnet test Qmbs.slnx --filter FullyQualifiedName~TheoryTests
-ctest --test-dir native/build --output-on-failure      # native unit tests + C++ tutorial
-dotnet test Qmbs.slnx --filter FullyQualifiedName~Tutorial   # the .NET learning path
-native/build/qmbs_kernel_bench 50000 8                 # native throughput, 8 threads
+dotnet test Qmbs.slnx --filter FullyQualifiedName~Tutorial   # the learning path
+$Q bench examples/umbs30_hullwhite.json --paths 64000        # kernel throughput + determinism
 \end{lstlisting}
-Native-dependent tests call \code{Fixtures\db NativeOrSkip()} (\src{tests/Qmbs.Tests/Fixtures.cs}{35}): they return
-early when the library is absent, unless \code{QMBS\_REQUIRE\_NATIVE=1}, in which case they fail.
 
 %=====================================================================================================
 \section{Notebooks}
 %=====================================================================================================
 \subsection{The helper module}
-\code{notebooks/qmbs\_nb.py} gives two routes into the pricer:
+\code{notebooks/qmbs\_nb.py} gives three routes into the pricer:
 \begin{itemize}
-\item \code{run(command, request, *args)} (\src{notebooks/qmbs_nb.py}{58}) writes a dict to a temporary JSON file,
-calls the Release CLI with \code{--json} and returns parsed output. \code{ensure\_built()} (line 43) rebuilds the CLI when it is missing or older than any C\# source.
-Combine with \code{load\_example} and \code{with\_changes} (line 95) for scenario sweeps.
-\item \code{NativeKernel} (line 137) binds \code{qmbs\_simulate} / \code{qmbs\_present\_values} through \code{ctypes}
-with numpy buffers. Parameters are keyword arguments; \code{alpha} and \code{mortgage\_intercept} accept scalars or
-arrays. \code{implied\_cpr} (line 197) recovers path CPRs from the cash flows.
+\item \code{run(command, request, *args)} (\src{notebooks/qmbs_nb.py}{56}) writes a dict to a temporary JSON file,
+calls the Release CLI with \code{--json} and returns parsed output. \code{ensure\_built()} (line 40) rebuilds the CLI when it is missing or older than any C\# source.
+Combine with \code{load\_example} and \code{with\_changes} (line 93) for scenario sweeps.
+\item \code{Kernel} (line 145) calls \code{ManagedKernel.Simulate} / \code{PresentValues} in-process through pythonnet,
+copying numpy buffers in and out. Parameters are keyword arguments; \code{alpha} and \code{mortgage\_intercept} accept
+scalars or arrays. \code{implied\_cpr} (line 191) recovers path CPRs from the cash flows.
 \item \code{data(subcommand, *args, db=None)} runs \code{qmbs data \ldots{} --json} against the loan database, e.g.\
 \code{pd.DataFrame(q.data("speeds", "--vintage", "2021"))} for an empirical S-curve (§\ref{sec:data}).
 \end{itemize}
@@ -1364,9 +1281,10 @@ arrays. \code{implied\_cpr} (line 197) recovers path CPRs from the cash flows.
 import qmbs_nb as q
 req = q.load_example("umbs30_hullwhite")
 res = q.run("price", q.with_changes(req, **{"simulation.paths": 16384}), "--cashflows")
-k = q.NativeKernel()
-sim = k.simulate(alpha=0.04, mortgage_intercept=0.057, paths=20000, seed=7)
-k.price(sim)              # identical to the CLI price of examples/toy_vasicek.json
+k = q.Kernel()
+toy = q.load_example("toy_vasicek")
+sim = k.simulate(alpha=0.04, mortgage_intercept=0.057, paths=toy["simulation"]["paths"], seed=toy["simulation"]["seed"])
+k.price(sim)              # identical to q.run("price", toy): same code, same random streams
 \end{lstlisting}
 
 \subsection{Contents}
@@ -1377,7 +1295,7 @@ k.price(sim)              # identical to the CLI price of examples/toy_vasicek.j
 01\_cashflows\_prepayment & PSA and S-curve shapes; static cash flows vs speed; total principal and interest; yield/duration grid. \\
 02\_negative\_convexity & Reproduces \theory{12} against the paper's table; effective duration/convexity vs $r_0$; MC error vs paths with and without antithetics. \\
 03\_oas\_and\_risk & Calibration fit; OAS, Z, option cost; KRDs; OAS vs market price; vol sensitivity at constant OAS; constant-OAS price profile. \\
-04\_native\_kernel & ctypes parity with the CLI; path fans; throughput; S-curve parameter heatmap; burnout. \\
+04\_kernel\_from\_python & The kernel via pythonnet: exact parity with the CLI; path fans; throughput; S-curve parameter heatmap; burnout. \\
 05\_cmo\_structures & Sequential paydown; PAC WAL stability across PSA; where the negative convexity goes. \\
 \bottomrule
 \end{longtable}
@@ -1391,19 +1309,17 @@ and stores outputs (also done in CI).
 \subsection{Add a parameter to the prepayment model (e.g.\ a loan-size multiplier)}
 \begin{enumerate}
 \item Add the field to \code{PrepaymentSpec} and its \code{Validate} (\src{src/Qmbs.Kernels/Specs.cs}{29}).
-\item Use it in \code{ManagedKernel.Cpr} (\src{src/Qmbs.Kernels/ManagedKernel.cs}{86}).
-\item Mirror it in \code{qmbs\_prepay\_spec} (\code{kernel.h}), \code{cpr()} in \code{kernel.cpp}, \code{NativePrepaySpec}
-and the copy in \code{NativeKernel.Simulate}; bump \code{QMBS\_ABI\_VERSION} and \code{ExpectedAbiVersion}.
-\item Update \code{\_PrepaySpec} in \code{qmbs\_nb.py}.
+\item Use it in \code{ManagedKernel.Cpr} (\src{src/Qmbs.Kernels/ManagedKernel.cs}{87}).
+\item Add a keyword argument to \code{Kernel.simulate} in \code{qmbs\_nb.py} and pass it to \code{PrepaymentSpec}.
 \item Expose it on \code{RefinanceModel} and in \code{PrepaymentDto}/\code{RequestMapper\db BuildPrepayment}.
-\item Run \code{scripts/build.sh}; the parity test proves both kernels agree.
+\item Add a step to the \code{RefinancingSCurve} tutorial and run \code{scripts/build.sh}.
 \end{enumerate}
 
 \subsection{Add a new rate model}
 Implement \code{IShortRateModel}. If the model is one-factor Gaussian, \code{BuildPathSpec} just returns new
 $\alpha_i$, intercepts and slope and \emph{no kernel change is needed}. Register a \code{type} string in
 \code{RequestMapper\db BuildRateModel}. For a two-factor model (G2++) extend \code{RatePathSpec} with a second state
-and correlation, and update both kernels and the ABI.
+and correlation, and extend \code{ManagedKernel.SimulatePath}.
 
 \subsection{Add a tranche type (e.g.\ Z-accrual)}
 Add the enum value in \src{src/Qmbs.Instruments/Cmo.cs}{7}. In \code{Allocate}: for a Z tranche, do not pay its
@@ -1426,7 +1342,7 @@ var pool   = new MortgagePool("UMBS30-5.5", 10_000_000, 0.0625, 0.055, 352, 8, P
 var req    = new ValuationRequest(new PassThrough(pool), new RefinanceModel { BurnoutBeta = 15 }, market,
                  new PricingSettings(new SimulationSpec(8192, Seed: 42)),
                  new Dictionary<string, double> { [pool.Id] = 100.5 });
-var report = new ValuationService(new MonteCarloEngine(KernelFactory.Create())).Value(req);
+var report = new ValuationService(new MonteCarloEngine(ManagedKernel.Instance)).Value(req);
 \end{lstlisting}
 All types are immutable records or stateless services and are safe to share across threads; \code{ValuationService}
 can be a singleton. Reuse the curve and calibration across securities priced off the same market.
@@ -1438,9 +1354,8 @@ can be a singleton. Reuse the curve and calibration across securities priced off
 \toprule
 \textbf{Symptom} & \textbf{Cause and fix} \\
 \midrule
-\code{kernel=managed} in output when native expected & Library not built or not found. Run \code{qmbs version}; it prints the loader's reason. Build with \code{scripts/build.sh} or set \code{QMBS\_NATIVE\_LIB}. \\
-``ABI ... does not match'' & Stale library in \code{artifacts/native}. Rebuild native and .NET together. \\
-CMake: compiler cannot compile a simple test program (macOS) & Xcode license not accepted; use \code{build.sh} or \code{DEVELOPER\_DIR=\slb Library\slb Developer\slb CommandLineTools}. \\
+\code{q.Kernel()} fails with ``Failed to create a .NET runtime'' or cannot find \code{Qmbs.Kernels} & pythonnet needs the .NET 10 runtime on the path (\code{dotnet --list-runtimes}) and the CLI build; run \code{scripts/build.sh}, then restart the Jupyter kernel. \\
+\code{q.Kernel} does not see a C\# change & The assemblies load once per Python process; restart the Jupyter kernel. \\
 NU1507 during restore & Multiple machine-wide NuGet sources with central package management; the repo's \code{nuget.config} must be present. \\
 ``Root is not bracketed'' in OAS & Market price outside the attainable range (e.g.\ above the zero-spread price of a PO under extreme inputs) or a typo in the price. Check the model price at OAS 0. \\
 Noisy effective convexity & Too few paths or too small \code{shiftBp}. Increase paths (convexity error $\propto 1/(\sqrt N h^2)$) or use 50\,bp. \\
@@ -1496,20 +1411,20 @@ check that every excerpt still starts and ends on the intended lines; references
 \toprule
 \textbf{Theory notes} & \textbf{Implementation} & \textbf{Verified by} \\
 \midrule
-Def 1.2, Sec 1.3 discounting & \code{ManagedKernel\db PathPresentValue} (\code{ManagedKernel.cs}:106), \code{qmbs\_present\_values} & \code{KernelTests\db Present\_value\_…}, ctest \\
+Def 1.2, Sec 1.3 discounting & \code{ManagedKernel\db PathPresentValue} (\code{ManagedKernel.cs}:122) & \code{KernelTests\db Present\_value\_…} \\
 Prop 1.6 option-free convexity & — & \code{TheoryTests\db Option\_free\_bond\_…} \\
-Thm 2.2 level payment & \code{ManagedKernel\db AnnuityFactor} (:82) & \code{Level\_payment\_amortizes\_…} \\
-Cor 2.3 remaining balance & recursion in \code{SimulatePath} (:52--66) & \code{Remaining\_balance\_closed\_form} \\
-Prop 2.4, Lemma 2.5 & payment recomputed on current balance (:55) & \code{Scheduled\_principal\_grows…}, \code{Annuity\_factor\_…} \\
+Thm 2.2 level payment & \code{ManagedKernel\db AnnuityFactor} (:83) & \code{Level\_payment\_amortizes\_…} \\
+Cor 2.3 remaining balance & recursion in \code{SimulatePath} (:53--67) & \code{Remaining\_balance\_closed\_form} \\
+Prop 2.4, Lemma 2.5 & payment recomputed on current balance (:56) & \code{Scheduled\_principal\_grows…}, \code{Annuity\_factor\_…} \\
 Sec 3.2--3.3 pool, net coupon, delay & \code{MortgagePool}, \code{PaymentDelays} & \code{Invalid\_inputs\_are\_rejected} \\
 Sec 3.2 representative loan from data & \code{CohortPoolBuilder\db Build} & \code{CohortPoolIs\-Balance\-Weighted…} \\
-Prop 4.3 SMM/CPR & \code{PrepaymentMath}, kernel line 60 & \code{Smm\_cpr\_conversion} \\
+Prop 4.3 SMM/CPR & \code{PrepaymentMath}, kernel line 61 & \code{Smm\_cpr\_conversion} \\
 Prop 4.3 observed SMM & \code{PrepaymentSpeeds\db Compute} & \code{SpeedsCountPayoffs…} \\
 Sec 4.3 PSA & \code{PsaModel}, \code{PrepaymentMath.PsaCpr} & \code{Psa\_ramp} \\
-Sec 4.4 S-curve, burnout, seasonality & \code{RefinanceModel}, \code{ManagedKernel.Cpr} (:86), \code{cpr()} & notebooks 01, 04 \\
-Sec 4.5 recursion & \code{SimulatePath} (:33), \code{simulate\_path} (kernel.cpp:44), \code{StaticCashflowProjector} & \code{KernelTests}, ctest \\
+Sec 4.4 S-curve, burnout, seasonality & \code{RefinanceModel}, \code{ManagedKernel.Cpr} (:87) & notebooks 01, 04 \\
+Sec 4.5 recursion & \code{SimulatePath} (:34), \code{StaticCashflowProjector} & \code{KernelTests} \\
 Thm 4.4 survival factor & — & \code{Survival\_factor\_representation} \\
-Prop 4.6 principal fixed & — & \code{Total\_principal\_is\_fixed}, \code{Managed\_kernel\_conserves\_…}, ctest \\
+Prop 4.6 principal fixed & — & \code{Total\_principal\_is\_fixed}, \code{Managed\_kernel\_conserves\_…} \\
 Def 4.7, Prop 4.8 WAL & \code{StaticCashflowProjector\db WeightedAverageLife}, \code{MonteCarloEngine\db WeightedAverageLife} & \code{Wal\_identity\_and\_monotonicity} \\
 Sec 5 negative convexity & \code{ValuationService\db AddRisk}, \code{Profile} & \code{Mbs\_is\_negatively\_convex…}, notebook 02 \\
 Thm 6.1, Eq 2 & \code{MonteCarloEngine} & \code{Reproduces\_worked\_example} \\

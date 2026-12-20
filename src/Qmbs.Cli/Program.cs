@@ -16,8 +16,8 @@ const string Usage = """
 qmbs — agency MBS pricer
 
 Usage:
-  qmbs price      <request.json> [--kernel auto|native|managed] [--paths N] [--json] [--cashflows]
-  qmbs profile    <request.json> --shifts FROM:TO:STEP (bp) [--kernel ...] [--paths N] [--json]
+  qmbs price      <request.json> [--paths N] [--json] [--cashflows]
+  qmbs profile    <request.json> --shifts FROM:TO:STEP (bp) [--paths N] [--json]
   qmbs cashflows  <request.json> [--psa S | --cpr C] [--price P] [--json]
   qmbs calibrate  <request.json> [--json]
   qmbs bench      <request.json> [--paths N]
@@ -64,9 +64,6 @@ catch (Exception ex) when (ex is ArgumentException or InvalidDataException or Fi
 static int Version()
 {
     Console.WriteLine($"qmbs {typeof(ValuationService).Assembly.GetName().Version}");
-    Console.WriteLine(KernelFactory.NativeAvailable
-        ? $"native kernel: {((NativeKernel)KernelFactory.Create(KernelPreference.Native)).Version}"
-        : $"native kernel: unavailable ({KernelFactory.NativeUnavailableReason})");
     return 0;
 }
 
@@ -74,7 +71,7 @@ static int Price(Options o)
 {
     var dto = RequestDto.Load(o.File);
     var (request, calibration) = RequestMapper.Build(dto, o.Paths);
-    var service = new ValuationService(new MonteCarloEngine(KernelFactory.Create(o.Kernel)));
+    var service = new ValuationService(new MonteCarloEngine(ManagedKernel.Instance));
     var report = service.Value(request);
     if (o.Json)
     {
@@ -124,7 +121,7 @@ static int Profile(Options o)
     var dto = RequestDto.Load(o.File);
     var (request, _) = RequestMapper.Build(dto, o.Paths);
     if (o.Shifts is null) throw new ArgumentException("profile requires --shifts FROM:TO:STEP.");
-    var service = new ValuationService(new MonteCarloEngine(KernelFactory.Create(o.Kernel)));
+    var service = new ValuationService(new MonteCarloEngine(ManagedKernel.Instance));
     var points = service.Profile(request with { Settings = request.Settings with { ComputeRisk = false } }, o.Shifts);
     if (o.Json)
     {
@@ -206,31 +203,26 @@ static int Bench(Options o)
     var pool = request.Structure.Collateral;
     var spec = request.Market.RateModel.BuildPathSpec(pool.Wam, 1.0 / 12.0, request.Market.MortgageRate, request.Settings.Discounting);
     var prepay = request.Prepayment.ToSpec(dto.ValuationDate.Month % 12);
-    var kernels = new List<IMbsKernel> { ManagedKernel.Instance };
-    if (KernelFactory.NativeAvailable) kernels.Add(KernelFactory.Create(KernelPreference.Native));
-    else Console.WriteLine($"native kernel unavailable: {KernelFactory.NativeUnavailableReason}");
+    var kernel = ManagedKernel.Instance;
 
-    var results = new Dictionary<string, (PathSet Paths, double[] Pv)>();
-    foreach (var k in kernels)
+    // Timed run on all cores, then a single-threaded simulation that must reproduce it exactly.
+    var results = new List<double[]>();
+    foreach (int threads in new[] { 0, 1 })
     {
-        k.Simulate(pool.ToSpec(), spec, prepay, request.Settings.Simulation with { Paths = 64 }); // warm-up
+        var sim = request.Settings.Simulation with { MaxDegreeOfParallelism = threads };
+        var warm = kernel.Simulate(pool.ToSpec(), spec, prepay, sim with { Paths = 64 });
+        kernel.PresentValues(warm, warm.TotalCashflow(), 0, pool.PaymentDelayYears, new double[warm.Paths]);
         var sw = Stopwatch.StartNew();
-        var paths = k.Simulate(pool.ToSpec(), spec, prepay, request.Settings.Simulation);
+        var paths = kernel.Simulate(pool.ToSpec(), spec, prepay, sim);
         double simMs = sw.Elapsed.TotalMilliseconds;
         sw.Restart();
         var pv = new double[paths.Paths];
-        k.PresentValues(paths, paths.TotalCashflow(), 0, pool.PaymentDelayYears, pv);
+        kernel.PresentValues(paths, paths.TotalCashflow(), 0, pool.PaymentDelayYears, pv);
         double pvMs = sw.Elapsed.TotalMilliseconds;
-        results[k.Name] = (paths, pv);
-        Console.WriteLine($"{k.Name,-8} paths={paths.Paths} simulate={simMs,8:F1}ms  discount={pvMs,7:F1}ms  price={pv.Average() / pool.Balance * 100:F6}");
+        results.Add(pv);
+        Console.WriteLine($"simulate threads={sim.EffectiveThreads,-3} paths={paths.Paths} simulate={simMs,8:F1}ms  discount={pvMs,7:F1}ms  price={pv.Average() / pool.Balance * 100:F6}");
     }
-    if (results.Count == 2)
-    {
-        var (a, b) = (results["managed"], results["native"]);
-        double maxRate = a.Paths.ShortRate.Zip(b.Paths.ShortRate, (x, y) => Math.Abs(x - y)).Max();
-        double maxPv = a.Pv.Zip(b.Pv, (x, y) => Math.Abs(x - y)).Max();
-        Console.WriteLine($"parity: max |Δrate|={maxRate:E2}  max |ΔPV|={maxPv:E2}");
-    }
+    Console.WriteLine($"determinism: max |ΔPV| across thread counts = {results[0].Zip(results[1], (x, y) => Math.Abs(x - y)).Max():E2}");
     return 0;
 }
 
@@ -238,7 +230,6 @@ static int Bench(Options o)
 internal sealed class Options
 {
     public string File { get; private set; } = "";
-    public KernelPreference Kernel { get; private set; } = KernelPreference.Auto;
     public int? Paths { get; private set; }
     public bool Json { get; private set; }
     public bool IncludeCashflows { get; private set; }
@@ -256,7 +247,6 @@ internal sealed class Options
             double Num() => double.Parse(Next(), CultureInfo.InvariantCulture);
             switch (args[i])
             {
-                case "--kernel": o.Kernel = Enum.Parse<KernelPreference>(Next(), ignoreCase: true); break;
                 case "--paths": o.Paths = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                 case "--json": o.Json = true; break;
                 case "--cashflows": o.IncludeCashflows = true; break;

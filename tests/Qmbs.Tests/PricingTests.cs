@@ -45,7 +45,7 @@ public class PricingTests
     [Fact] // Theorem 9.6: OAS is unique and recovers the spread used to generate the price
     public void Oas_round_trip()
     {
-        var engine = new MonteCarloEngine(KernelFactory.Create());
+        var engine = new MonteCarloEngine(ManagedKernel.Instance);
         var req = ToyRequest(0.04);
         var sc = engine.Simulate(req.Structure, req.Prepayment, req.Market, req.Settings);
         var sec = sc.Securities[0];
@@ -77,7 +77,7 @@ public class PricingTests
     [Fact] // IO + PO = pass-through on every path
     public void Strips_sum_to_pass_through()
     {
-        var engine = new MonteCarloEngine(KernelFactory.Create());
+        var engine = new MonteCarloEngine(ManagedKernel.Instance);
         var market = Fixtures.HullWhiteMarket();
         var settings = new PricingSettings(new SimulationSpec(512, 2), ComputeRisk: false);
         var pool = new MortgagePool("P", 1000, 0.0675, 0.06, 356, 4, PaymentDelays.Umbs);
@@ -98,7 +98,7 @@ public class PricingTests
             new TrancheDefinition("B", 300, 0.055),
             new TrancheDefinition("Z", 250, 0.06),
         ]);
-        var engine = new MonteCarloEngine(KernelFactory.Create());
+        var engine = new MonteCarloEngine(ManagedKernel.Instance);
         var settings = new PricingSettings(new SimulationSpec(256, 4), ComputeRisk: false);
         var sc = engine.Simulate(deal, new RefinanceModel(), Fixtures.HullWhiteMarket(), settings);
         var collateral = sc.Paths.TotalCashflow();

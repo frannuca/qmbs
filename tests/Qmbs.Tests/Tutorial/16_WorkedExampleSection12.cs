@@ -30,7 +30,7 @@ public class WorkedExampleSection12
     }
 
     private static double Price(double r0, IPrepaymentModel prepayment)
-        => new ValuationService(new MonteCarloEngine(KernelFactory.Create())).Value(Build(r0, prepayment)).Securities[0].Price;
+        => new ValuationService(new MonteCarloEngine(ManagedKernel.Instance)).Value(Build(r0, prepayment)).Securities[0].Price;
 
     [Theory] // Sec. 12 table: r₀, MBS price, turnover-only price
     [InlineData(0.020, 112.41, 140.82)]

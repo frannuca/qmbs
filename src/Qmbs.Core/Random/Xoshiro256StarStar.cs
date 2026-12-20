@@ -5,7 +5,7 @@ namespace Qmbs.Core.Random;
 /// <summary>
 /// xoshiro256** generator (Blackman &amp; Vigna), seeded with SplitMix64.
 /// Each Monte Carlo path (or antithetic pair) gets its own stream derived from (seed, stream index),
-/// which makes results independent of thread scheduling. The native kernel uses the same construction.
+/// which makes results independent of thread scheduling.
 /// </summary>
 public struct Xoshiro256StarStar
 {

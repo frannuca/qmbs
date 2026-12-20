@@ -9,7 +9,7 @@ Qmbs.Core ◄── Qmbs.Solvers ◄── Qmbs.MarketData ◄── Qmbs.Models
     │                 ▲   ▲                                       │
     │   Qmbs.Prepayment   Qmbs.Instruments ◄── Qmbs.Pricing ◄─────┘ ◄── Qmbs.Cli
     │                                                 (all)
-native/ (C++) ── C ABI ──► Qmbs.Kernels.NativeKernel (P/Invoke)
+notebooks/qmbs_nb.py ── CLI (--json) ──► Qmbs.Cli;  ── pythonnet (in-process) ──► Qmbs.Kernels.ManagedKernel
 
 Qmbs.Data (SQLite: loans, loan-months, market series) ──► Qmbs.MarketData, Qmbs.Instruments; used by Qmbs.Cli
 ```
@@ -51,8 +51,8 @@ Requests opt in with `"database"` and the `fromDatabase` fields (`examples/db_co
 |---|---|---|
 | Thm 2.2, Cor 2.3, Prop 2.4, Lemma 2.5 | `ManagedKernel.AnnuityFactor`, `StaticCashflowProjector` | `TheoryTests` |
 | Prop 4.3, Sec 4.3 (SMM/CPR, PSA) | `PrepaymentMath`, `PsaModel` | `TheoryTests.Smm_cpr_conversion`, `Psa_ramp` |
-| Sec 4.4 (S-curve, burnout, seasonality) | `RefinanceModel`, `ManagedKernel.Cpr`, `kernel.cpp: cpr` | kernel + notebook 04 |
-| Sec 4.5 cash-flow recursion | `ManagedKernel.SimulatePath`, `kernel.cpp: simulate_path` | `KernelTests`, native ctest |
+| Sec 4.4 (S-curve, burnout, seasonality) | `RefinanceModel`, `ManagedKernel.Cpr` | kernel + notebook 04 |
+| Sec 4.5 cash-flow recursion | `ManagedKernel.SimulatePath` | `KernelTests` |
 | Thm 4.4 survival factor | — | `TheoryTests.Survival_factor_representation` |
 | Prop 4.6, 4.8 (principal, WAL) | `StaticCashflowProjector.WeightedAverageLife`, `MonteCarloEngine.WeightedAverageLife` | `TheoryTests` |
 | Prop 5.3 negative convexity | `ValuationService` risk | `PricingTests.Mbs_is_negatively_convex…`, notebook 02 |
@@ -66,20 +66,20 @@ Requests opt in with `"database"` and the `fromDatabase` fields (`examples/db_co
 | Sec 12 worked example | `examples/toy_vasicek.json` | `Reproduces_worked_example`, notebook 02 |
 
 Every row also has a tutorial version, written as a learning path rather than a regression check:
-`tests/Qmbs.Tests/Tutorial/` (18 concepts, `--filter FullyQualifiedName~Tutorial`) and `native/tests/tutorial/`
-(9 concepts, `ctest -R tutorial`).
+`tests/Qmbs.Tests/Tutorial/` (18 concepts, `--filter FullyQualifiedName~Tutorial`).
 
-## Native kernel
+## Kernel
 
-* C ABI in `native/include/qmbs/kernel.h`, versioned by `QMBS_ABI_VERSION`; the managed binding checks it on load.
-* `ManagedKernel` is the reference implementation; `kernel.cpp` mirrors it statement by statement. Both use the
-  same RNG construction (xoshiro256** per path, SplitMix64-seeded from (seed, stream)) and the same AS241 inverse
-  normal, and the C++ build disables FMA contraction, so results agree **bit for bit**
-  (`KernelTests.Native_and_managed_kernels_agree_bit_for_bit`; `qmbs bench` prints the max difference).
-* Results are independent of thread count: every path owns its random stream.
-* Loading: `QMBS_NATIVE_LIB` env var → app directory → `artifacts/native` up the directory tree. If none loads,
-  `KernelFactory.Create(Auto)` uses the managed kernel. CI sets `QMBS_REQUIRE_NATIVE=1` so parity tests cannot be
-  skipped silently.
+* `ManagedKernel` runs both hot loops with `Parallel.For` over paths: simulation (rate path fused with the pool
+  recursion) and discounting (called many times per OAS solve on the same paths).
+* Every path owns its random stream (xoshiro256** SplitMix64-seeded from (seed, path), antithetic pairs share a
+  stream with Z negated) and writes only its own output slots, so results are identical for any thread count
+  (`KernelTests`, tutorial `DeterministicParallelKernel`; `qmbs bench` prints the max difference).
+* The notebooks load the same assemblies into Python with pythonnet (`qmbs_nb.Kernel`); the array overload of
+  `PresentValues` exists for that caller, since spans cannot cross the bridge.
+* A C++ kernel behind a C ABI existed until December 2026. It was bit-identical and 1.4–1.9× faster on simulation;
+  once the managed discounting loop was parallelized, the remaining gain did not justify a second implementation
+  and toolchain, so it was removed.
 
 ## Conventions
 

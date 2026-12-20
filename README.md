@@ -1,8 +1,8 @@
 # qmbs — agency MBS pricer
 
 Monte Carlo pricing and risk for agency mortgage-backed securities: pass-throughs, IO/PO strips and CMOs
-(sequential, PAC/support). .NET 10 for the domain model and orchestration; a C++ kernel (CMake, C ABI) for the
-hot loops; Jupyter notebooks for research. The methodology follows `docs/MBS_Theory.pdf`; see
+(sequential, PAC/support). Everything is .NET 10: the domain model, the orchestration and a parallel
+Monte Carlo kernel for the hot loops. Jupyter notebooks drive it from Python for research. The methodology follows `docs/MBS_Theory.pdf`; see
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for a short design overview and
 [`docs/qmbs_code_guide.pdf`](docs/qmbs_code_guide.pdf) for the full code guide (LaTeX source in `docs/latex/`,
 rebuild with `scripts/docs.sh`).
@@ -10,13 +10,13 @@ rebuild with `scripts/docs.sh`).
 ## Quick start
 
 ```bash
-scripts/build.sh                                   # native kernel + .NET + all tests
+scripts/build.sh                                   # build + all tests
 Q="dotnet src/Qmbs.Cli/bin/Release/net10.0/qmbs.dll"
 $Q price     examples/umbs30_hullwhite.json        # OAS, Z-spread, option cost, eff./key-rate durations
 $Q profile   examples/toy_vasicek.json --shifts -200:400:50   # reproduces the Sec. 12 table
 $Q cashflows examples/umbs30_hullwhite.json --psa 150 --price 100.5
 $Q calibrate examples/umbs30_hullwhite.json        # Hull–White fit to swaption vols
-$Q bench     examples/toy_vasicek.json --paths 20000           # native vs managed speed and parity
+$Q bench     examples/toy_vasicek.json --paths 20000           # kernel speed; checks thread-count determinism
 $Q data help                                       # loan database: import agency files, FRED, cohorts, speeds
 scripts/notebooks.sh                               # JupyterLab on notebooks/
 scripts/docs.sh                                    # rebuild docs/qmbs_code_guide.pdf (needs LuaLaTeX)
@@ -24,29 +24,22 @@ scripts/docs.sh                                    # rebuild docs/qmbs_code_guid
 
 Add `--json` to any command for machine-readable output (that is how the notebooks drive the pricer).
 
-Requirements: .NET SDK 10, CMake ≥ 3.20, a C++20 compiler, Python ≥ 3.12 for the notebooks.
-On macOS, if Xcode is installed but its license is not accepted, `scripts/build.sh` falls back to the
-Command Line Tools automatically.
+Requirements: .NET SDK 10; Python ≥ 3.12 for the notebooks.
 
 ## Learning the code: tutorial tests
 
-The tutorial tests walk through the methodology in the order of the theory notes. Each test class (or C++
-executable) is named after the concept it teaches, and its steps are small true statements you can run, step through in
+The tutorial tests walk through the methodology in the order of the theory notes. Each test class is named
+after the concept it teaches, and its steps are small true statements you can run, step through in
 a debugger, break and fix.
 
-- **.NET:** 18 concepts in [`tests/Qmbs.Tests/Tutorial/`](tests/Qmbs.Tests/Tutorial/README.md). They run from
-  `DiscountingAndPresentValue` and `LevelPaymentMortgage` through `RefinancingSCurve`, `ShortRateModels`,
-  `MonteCarloPricing`, `OptionAdjustedSpread`, `NegativeConvexityAndEffectiveRisk` and `CmoWaterfall`, then on to
-  `WorkedExampleSection12`, `LoanDataToPricing` and `ManagedAndNativeKernels`.
-- **C++:** 9 concepts in [`native/tests/tutorial/`](native/tests/tutorial/README.md): random numbers, inverse-normal
-  sampling, the OU short rate, amortization, the S-curve, the cash-flow recursion, discounting, Monte Carlo error and
-  the C ABI.
+There are 18 concepts in [`tests/Qmbs.Tests/Tutorial/`](tests/Qmbs.Tests/Tutorial/README.md). They run from
+`DiscountingAndPresentValue` and `LevelPaymentMortgage` through `RefinancingSCurve`, `ShortRateModels`,
+`MonteCarloPricing`, `OptionAdjustedSpread`, `NegativeConvexityAndEffectiveRisk` and `CmoWaterfall`, then on to
+`WorkedExampleSection12`, `LoanDataToPricing` and `DeterministicParallelKernel`.
 
 ```bash
-dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial"                      # all .NET concepts
+dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial"                      # all concepts
 dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial.RefinancingSCurve"    # one concept
-ctest --test-dir native/build -R tutorial --output-on-failure                     # all C++ concepts
-native/build/tutorial_05_prepayment_s_curve                                       # one, with its step list
 ```
 
 ## Layout
@@ -59,14 +52,13 @@ native/build/tutorial_05_prepayment_s_curve                                     
 | `src/Qmbs.MarketData` | Discount curves, interpolation, parallel/key-rate shifts, deposit/swap bootstrapper, swaption quotes |
 | `src/Qmbs.Models` | Hull–White 1F (exact discrete curve fit, Jamshidian swaptions, calibration), Vasicek toy, mortgage-rate map |
 | `src/Qmbs.Prepayment` | PSA, constant CPR, refinance S-curve with seasoning, seasonality and burnout |
-| `src/Qmbs.Kernels` | `IMbsKernel` contract, managed reference kernel, P/Invoke binding to the native kernel, factory |
+| `src/Qmbs.Kernels` | `IMbsKernel` contract and `ManagedKernel`: parallel path simulation fused with the pool recursion, path-wise discounting |
 | `src/Qmbs.Instruments` | Pools, static projector, pass-through, IO/PO, CMO waterfall (sequential, PAC, support, residual) |
 | `src/Qmbs.Pricing` | Monte Carlo engine, OAS / Z-spread / option cost, effective and key-rate risk, static yield analytics |
 | `src/Qmbs.Data` | Loan data collection: Freddie Mac / Fannie Mae loan-level parsers, FRED collector, SQLite store, cohort pools, historical speeds, Treasury curve |
 | `src/Qmbs.Cli` | `qmbs` command-line tool, JSON request schema, `qmbs data` commands |
-| `tests/Qmbs.Tests` | xUnit: theorems of the notes as tests, solvers, curves, models, kernel parity, pricing invariants; `Tutorial/` is a step-by-step learning path |
-| `native/` | C++ kernel: `include/qmbs/kernel.h` (C ABI), `src/`, `tests/` (ctest + bench, `tutorial/`), `CMakeLists.txt` |
-| `notebooks/` | Research notebooks and `qmbs_nb.py` (CLI driver + ctypes kernel binding) |
+| `tests/Qmbs.Tests` | xUnit: theorems of the notes as tests, solvers, curves, models, kernel determinism, pricing invariants; `Tutorial/` is a step-by-step learning path |
+| `notebooks/` | Research notebooks and `qmbs_nb.py` (CLI driver + in-process kernel binding via pythonnet) |
 | `examples/` | Request files (all market data is illustrative) |
 | `docs/` | `MBS_Theory.pdf` (theory notes), `qmbs_code_guide.pdf` (code guide) + `latex/` source, `ARCHITECTURE.md` |
 
@@ -114,11 +106,10 @@ are hundreds of millions of rows; import only the vintages you need.
 3. **Import the helper** in the first cell: `import qmbs_nb as q`. It gives you three routes:
    - `q.run("price", req)`: the full pricer through the CLI.
    - `q.data("speeds", ...)`: queries against the loan database.
-   - `q.NativeKernel()`: the C++ kernel directly, on numpy arrays.
-4. **After code changes.**
-   - C# edits are picked up automatically: `q.run` rebuilds the CLI when sources change.
-   - C++ edits need a rebuild (`scripts/build.sh`), and then a Jupyter kernel restart before using
-     `q.NativeKernel`.
+   - `q.Kernel()`: the pricer's Monte Carlo kernel loaded into Python with pythonnet, on numpy arrays. It runs the
+     same code and random streams as the CLI, so its prices match `q.run` exactly.
+4. **After code changes.** `q.run` rebuilds the CLI when C# sources change. `q.Kernel` loads the assemblies once per
+   Python process, so restart the Jupyter kernel to pick up kernel edits.
 
 Section 2 of the [code guide](docs/qmbs_code_guide.pdf) walks through compiling, using the notebooks and how the
 pieces connect, including a file-by-file trace of one valuation.
@@ -129,7 +120,7 @@ pieces connect, including a file-by-file trace of one valuation.
 | `01_cashflows_prepayment` | PSA, S-curve, static cash flows vs speed, WAL/interest checks, yield & duration |
 | `02_negative_convexity` | Section 12 reproduced vs the paper's table; effective duration/convexity vs rates; MC error and antithetics |
 | `03_oas_and_risk` | Calibration fit, OAS/Z/option cost, KRDs, OAS vs price, vol sensitivity, constant-OAS price profile |
-| `04_native_kernel` | ctypes access to the C++ kernel: parity, path fans, throughput, S-curve parameter sweep, burnout |
+| `04_kernel_from_python` | The kernel from Python via pythonnet: CLI parity, path fans, throughput, S-curve parameter sweep, burnout |
 | `05_cmo_structures` | Sequential paydown, PAC band stability, where the negative convexity ends up |
 
 ## Status and limitations

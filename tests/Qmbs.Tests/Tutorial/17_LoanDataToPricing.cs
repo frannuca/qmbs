@@ -120,7 +120,7 @@ public sealed class LoanDataToPricing : IDisposable
         var market = new MarketEnvironment(date, new HullWhiteModel(curve, 0.03, 0.009),
             new MortgageRateModel(MortgageRateKind.TenorYield, 10, dbMarket.MortgageSpread(curve, date)));
         var settings = new PricingSettings(new SimulationSpec(2000, 11), ComputeRisk: false);
-        var v = Fixtures.Service(KernelPreference.Managed).Value(new ValuationRequest(new PassThrough(pool), new RefinanceModel(), market, settings));
+        var v = Fixtures.Service().Value(new ValuationRequest(new PassThrough(pool), new RefinanceModel(), market, settings));
         Assert.InRange(v.Securities[0].Price, 95, 115);
     }
 }

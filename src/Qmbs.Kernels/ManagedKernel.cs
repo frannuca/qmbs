@@ -6,8 +6,9 @@ using Qmbs.Core.Random;
 namespace Qmbs.Kernels;
 
 /// <summary>
-/// Reference C# implementation of <see cref="IMbsKernel"/>. The native kernel (native/src/kernel.cpp) mirrors
-/// this code line by line; keep them in sync.
+/// C# implementation of <see cref="IMbsKernel"/>. Both loops run in parallel over paths; every path owns its random
+/// stream and its output slots, so results do not depend on the thread count. Python reaches it through pythonnet
+/// (notebooks/qmbs_nb.py).
 /// </summary>
 public sealed class ManagedKernel : IMbsKernel
 {
@@ -93,14 +94,29 @@ public sealed class ManagedKernel : IMbsKernel
         return Math.Clamp(cpr, 0.0, 0.9999);
     }
 
-    public void PresentValues(PathSet paths, ReadOnlySpan<double> cashflows, double spread, double paymentDelayYears, Span<double> pvOut)
+    public unsafe void PresentValues(PathSet paths, ReadOnlySpan<double> cashflows, double spread, double paymentDelayYears, Span<double> pvOut)
     {
         ArgumentNullException.ThrowIfNull(paths);
         int n = paths.Paths, steps = paths.Steps;
         if (cashflows.Length != n * steps) throw new ArgumentException("Cash-flow matrix does not match the path set.");
         if (pvOut.Length != n) throw new ArgumentException("Output length must equal the number of paths.");
-        for (int p = 0; p < n; p++)
-            pvOut[p] = PathPresentValue(paths.ShortRate.AsSpan(p * steps, steps), cashflows.Slice(p * steps, steps), paths.Dt, paths.Discounting, spread, paymentDelayYears);
+        fixed (double* cfPtr = cashflows, pvPtr = pvOut)
+        {
+            // Spans cannot cross into the lambda; the buffers stay pinned until Parallel.For returns.
+            nint cf = (nint)cfPtr, pv = (nint)pvPtr;
+            Parallel.For(0, n, p => ((double*)pv)[p] = PathPresentValue(paths.ShortRate.AsSpan(p * steps, steps),
+                new ReadOnlySpan<double>((double*)cf + (long)p * steps, steps), paths.Dt, paths.Discounting, spread, paymentDelayYears));
+        }
+    }
+
+    /// <summary>Array form of <see cref="PresentValues(PathSet, ReadOnlySpan{double}, double, double, Span{double})"/>
+    /// for callers that cannot pass spans (Python through pythonnet).</summary>
+    public double[] PresentValues(PathSet paths, double[] cashflows, double spread, double paymentDelayYears)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        var pv = new double[paths.Paths];
+        PresentValues(paths, cashflows, spread, paymentDelayYears, pv);
+        return pv;
     }
 
     public static double PathPresentValue(ReadOnlySpan<double> shortRate, ReadOnlySpan<double> cashflows, double dt, DiscountConvention discounting, double spread, double delayYears)

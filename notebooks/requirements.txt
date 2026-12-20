@@ -5,3 +5,4 @@ ipykernel>=6.29
 numpy>=2.1
 pandas>=2.2
 matplotlib>=3.9
+pythonnet>=3.2

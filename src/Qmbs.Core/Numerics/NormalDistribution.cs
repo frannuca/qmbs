@@ -50,7 +50,6 @@ public static class NormalDistribution
 
     /// <summary>
     /// Inverse of Φ, Wichura's algorithm AS 241 (PPND16), relative accuracy ~1e-16.
-    /// The native kernel implements the identical algorithm so simulated paths agree across runtimes.
     /// </summary>
     public static double InverseCdf(double p)
     {

@@ -312,7 +312,7 @@ public sealed class DataTests : IDisposable
         var pool = CohortPoolBuilder.Build(db, new CohortFilter(), new PoolOptions(NotAfter: YearMonth.Of(date))).Pool;
         var market = new MarketEnvironment(date, new HullWhiteModel(curve, 0.03, 0.009), new MortgageRateModel(MortgageRateKind.TenorYield, 10, spread));
         var settings = new PricingSettings(new SimulationSpec(2000, 11, true), DiscountConvention.Continuous, ComputeRisk: false);
-        var report = Fixtures.Service(KernelPreference.Managed).Value(
+        var report = Fixtures.Service().Value(
             new ValuationRequest(new PassThrough(pool), new RefinanceModel(), market, settings));
         var price = Assert.Single(report.Securities).Price;
         Assert.InRange(price, 95, 115);

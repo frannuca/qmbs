@@ -27,16 +27,5 @@ internal static class Fixtures
     public static MarketEnvironment HullWhiteMarket(double sigma = 0.0095) =>
         new(Today, new HullWhiteModel(UpwardCurve, 0.03, sigma), new MortgageRateModel(MortgageRateKind.TenorYield, 10, 0.018));
 
-    public static ValuationService Service(KernelPreference k = KernelPreference.Auto) => new(new MonteCarloEngine(KernelFactory.Create(k)));
-
-    /// <summary>
-    /// Native-dependent tests return early when the library is not built, unless QMBS_REQUIRE_NATIVE=1 (CI).
-    /// </summary>
-    public static bool NativeOrSkip()
-    {
-        if (KernelFactory.NativeAvailable) return true;
-        if (Environment.GetEnvironmentVariable("QMBS_REQUIRE_NATIVE") == "1")
-            Assert.Fail($"Native kernel required but unavailable: {KernelFactory.NativeUnavailableReason}");
-        return false;
-    }
+    public static ValuationService Service() => new(new MonteCarloEngine(ManagedKernel.Instance));
 }

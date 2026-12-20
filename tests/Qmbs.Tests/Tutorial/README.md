@@ -25,19 +25,16 @@ Read them in this order. Each file says which theory section it follows and whic
 | 15 | `CmoWaterfall` | Sec. 11 | `Instruments/Cmo.cs` |
 | 16 | `WorkedExampleSection12` | Sec. 12 | everything above, end to end |
 | 17 | `LoanDataToPricing` | Sec. 3.2, 4.3 with data | `src/Qmbs.Data` |
-| 18 | `ManagedAndNativeKernels` | Sec. 4.5, 8 | `Kernels/NativeKernel.cs`, `native/src/kernel.cpp` |
-
-The C++ kernel has its own tutorial in `native/tests/tutorial/`, one executable per concept.
+| 18 | `DeterministicParallelKernel` | Sec. 4.5, 8 | `Kernels/ManagedKernel.cs`, `Core/Random/Xoshiro256StarStar.cs` |
 
 ## Running
 
 ```bash
 dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial"                      # the whole path
 dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial.LevelPaymentMortgage" # one concept
-ctest --test-dir native/build -R tutorial --output-on-failure                     # C++ tutorial
 ```
 
 Ways to learn from them:
 - Change a number in a step and predict whether it still passes before you run it.
 - Set a breakpoint in the production code a step calls and step through it.
-- Copy a step into a notebook cell (via `qmbs_nb.run`) to plot what the assertion only checks.
+- Copy a step into a notebook cell (via `q.run` or `q.Kernel`) to plot what the assertion only checks.

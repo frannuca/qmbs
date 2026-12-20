@@ -8,8 +8,8 @@ namespace Qmbs.Tests.Tutorial;
 /// <summary>
 /// Tutorial 06 — Theory Sec. 4.5–4.8 (the recursion, Thm. 4.4, Prop. 4.6, Def. 4.7, Prop. 4.8).
 /// Each month: scheduled principal from the level payment on the current balance, then prepayment = SMM × (balance −
-/// scheduled), interest at the net coupon, and the balance rolls forward. This one loop is the heart of both kernels
-/// (ManagedKernel.SimulatePath and kernel.cpp simulate_path) and of <see cref="StaticCashflowProjector"/>.
+/// scheduled), interest at the net coupon, and the balance rolls forward. This one loop is the heart of the kernel
+/// (ManagedKernel.SimulatePath) and of <see cref="StaticCashflowProjector"/>.
 /// </summary>
 public class PoolCashflowRecursion
 {

@@ -9,8 +9,5 @@
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
     <Deterministic>true</Deterministic>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <RepoRoot>$(MSBuildThisFileDirectory)</RepoRoot>
-    <!-- Where CMake installs the native kernel (see native/CMakeLists.txt and scripts/build.sh). -->
-    <QmbsNativeDir>$(RepoRoot)artifacts/native/</QmbsNativeDir>
   </PropertyGroup>
 </Project>
