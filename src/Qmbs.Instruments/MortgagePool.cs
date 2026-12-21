@@ -28,6 +28,9 @@ public static class PaymentDelays
 /// <param name="PaymentDelayDays">Investor payment delay beyond month end (see <see cref="PaymentDelays"/>).</param>
 public sealed record MortgagePool(string Id, double Balance, double Wac, double NetCoupon, int Wam, int Wala = 0, int PaymentDelayDays = 0)
 {
+    /// <summary>Positive refinance incentive accumulated before projection, in rate-years.</summary>
+    public double? InitialBurnout { get; init; }
+
     public void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(Id);
@@ -36,6 +39,7 @@ public sealed record MortgagePool(string Id, double Balance, double Wac, double 
         Guard.InRange(NetCoupon, 0, Wac);
         if (Wam is < 1 or > 600) throw new ArgumentOutOfRangeException(nameof(Wam), Wam, "WAM must be between 1 and 600 months.");
         Guard.NonNegative(Wala);
+        if (InitialBurnout is double b) Guard.NonNegative(b);
         Guard.NonNegative(PaymentDelayDays);
     }
 
@@ -47,6 +51,6 @@ public sealed record MortgagePool(string Id, double Balance, double Wac, double 
     public PoolSpec ToSpec()
     {
         Validate();
-        return new PoolSpec(Balance, Wac, NetCoupon, Wam, Wala);
+        return new PoolSpec(Balance, Wac, NetCoupon, Wam, Wala) { InitialBurnout = InitialBurnout };
     }
 }

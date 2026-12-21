@@ -206,6 +206,19 @@ public sealed class DataTests : IDisposable
     }
 
     [Fact]
+    public void Burnout_uses_only_available_history_and_active_loans()
+    {
+        using var db = SeededDatabase();
+        var filter = new CohortFilter { States = ["CA"] };
+        var options = new PoolOptions(AsOf: 202009) { BurnoutThrough = new DateOnly(2020, 9, 15) };
+        Assert.Throws<InvalidDataException>(() => CohortPoolBuilder.Build(db, filter, options));
+        db.UpsertSeries("MORTGAGE30US", Enumerable.Range(3, 7).Select(m => (new DateOnly(2020, m, 1), 3.0))
+            .Append((new DateOnly(2020, 9, 20), 8.0)), "test");
+        var pool = CohortPoolBuilder.Build(db, filter, options).Pool;
+        Assert.Equal(7 * (.03875 - .03) / 12, pool.InitialBurnout!.Value, 12);
+    }
+
+    [Fact]
     public void CohortPoolIsBalanceWeightedRepresentativeLoan()
     {
         using var db = SeededDatabase();

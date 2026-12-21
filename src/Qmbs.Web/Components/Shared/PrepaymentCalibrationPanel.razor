@@ -75,7 +75,11 @@
             </Card>
         </div>
         <div class="btn-row">
-            <button class="btn primary" @onclick="Apply">Use calibrated model in the pricer</button>
+            @if (cal.IncentiveLagMonths != 0 || !cal.Converged)
+            {
+                <p>Pricing requires a converged fit with zero incentive lag.</p>
+            }
+            <button class="btn primary" disabled="@(_busy || !cal.Converged || cal.IncentiveLagMonths != 0)" @onclick="Apply">Use calibrated model in the pricer</button>
             <span class="muted">Sets turnover, S-curve, ramp, burnout and seasonality of the deal's prepayment model. The pricer starts burnout at zero, so a seasoned pool with burnout fitted will prepay faster at first than the history suggests.</span>
         </div>
     }
@@ -154,7 +158,7 @@
             {
                 using var db = LoanDatabase.Open(path, readOnly: true);
                 var cells = PrepaymentCells.Compute(db, filter, options: cellOptions);
-                return Qmbs.Desk.PrepaymentCalibrator.Calibrate(cells, start, options);
+                return Qmbs.Desk.PrepaymentCalibrator.Calibrate(cells, start, options) with { IncentiveLagMonths = cellOptions.IncentiveLagMonths };
             });
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException or IOException or Microsoft.Data.Sqlite.SqliteException)
@@ -169,10 +173,11 @@
 
     private void Apply()
     {
-        if (Ws.Calibration is not { } cal) return;
+        if (Ws.Calibration is not { Converged: true, IncentiveLagMonths: 0 } cal) return;
         var m = cal.Model;
         var p = Ws.Dto.Prepayment;
         p.Type = "refinance";
+        p.IncentiveLagMonths = 0;
         p.TurnoverCpr = Math.Round(m.TurnoverCpr, 5);
         p.RefiMaxCpr = Math.Round(m.RefiMaxCpr, 5);
         p.RefiMidpoint = Math.Round(m.RefiMidpoint, 6);

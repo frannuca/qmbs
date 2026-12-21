@@ -158,12 +158,14 @@ class Kernel:
     def simulate(self, *, balance=100.0, wac=0.065, net_coupon=0.06, wam=360, wala=0,
                  alpha, mortgage_intercept, mortgage_slope=1.0, kappa=0.15, sigma=0.012, dt=1 / 12,
                  discounting=SIMPLE, turnover_cpr=0.06, refi_max_cpr=0.35, refi_midpoint=0.0075, refi_slope=200.0,
-                 ramp_months=30.0, burnout_beta=0.0, seasonality=None, start_month=0,
+                 ramp_months=30.0, burnout_beta=0.0, initial_burnout=None, seasonality=None, start_month=0,
                  paths=4096, seed=7, antithetic=True, threads=0) -> dict:
         """Simulates paths; returns dict of [paths, wam] arrays: short_rate, interest, scheduled, prepayment."""
         k = _dotnet().Kernels
         conv = _dotnet().Core.DiscountConvention.Simple if discounting == self.SIMPLE else _dotnet().Core.DiscountConvention.Continuous
         pool = k.PoolSpec(float(balance), float(wac), float(net_coupon), int(wam), int(wala))
+        if initial_burnout is not None:
+            pool.InitialBurnout = float(initial_burnout)
         rates = k.RatePathSpec(int(wam), float(dt), float(kappa), float(sigma), _to_net(np.broadcast_to(alpha, (wam,))),
                                _to_net(np.broadcast_to(mortgage_intercept, (wam,))), float(mortgage_slope), conv)
         prepay = k.PrepaymentSpec(float(turnover_cpr), float(refi_max_cpr), float(refi_midpoint), float(refi_slope),

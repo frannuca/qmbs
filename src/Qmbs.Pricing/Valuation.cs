@@ -21,7 +21,7 @@ public sealed record SecurityValuation(
     string Name,
     double Face,
     double Price,
-    double StdError,
+    double? StdError,
     double PresentValue,
     double? MarketPrice,
     double? Oas,
@@ -53,6 +53,23 @@ public sealed class ValuationService(MonteCarloEngine engine)
 {
     public MonteCarloEngine Engine { get; } = engine ?? throw new ArgumentNullException(nameof(engine));
 
+    private Dictionary<string, double> ResolveSpreads(ValuationRequest request, Scenario scenario)
+    {
+        var spreads = scenario.Securities.ToDictionary(t => t.Name, _ => request.Oas, StringComparer.Ordinal);
+        if (!double.IsFinite(request.Oas)) throw new InvalidDataException("oas must be finite.");
+        if (request.MarketPrices is not { Count: > 0 } quotes) return spreads;
+        foreach (var (name, price) in quotes)
+        {
+            if (!spreads.ContainsKey(name) || scenario.Security(name).Face <= 0)
+                throw new InvalidDataException($"marketPrices contains unknown or zero-face security '{name}'.");
+            if (!(price > 0 && double.IsFinite(price)))
+                throw new InvalidDataException($"marketPrices['{name}'] must be positive and finite.");
+        }
+        foreach (var (name, price) in quotes)
+            spreads[name] = Engine.SolveSpread(scenario, scenario.Security(name), price);
+        return spreads;
+    }
+
     public ValuationReport Value(ValuationRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -60,18 +77,17 @@ public sealed class ValuationService(MonteCarloEngine engine)
         var s = request.Settings;
         bool anti = s.Simulation.Antithetic;
         var baseScenario = Engine.Simulate(request.Structure, request.Prepayment, request.Market, s);
+        var oas = ResolveSpreads(request, baseScenario);
         var zeroVol = Engine.Simulate(request.Structure, request.Prepayment, request.Market.ZeroVolatility(),
             s with { Simulation = s.Simulation with { Paths = 1, Antithetic = false } });
 
         // Spreads per security: solved from market prices or given.
-        var oas = new Dictionary<string, double>();
         var results = new List<SecurityValuation>();
         foreach (var sec in baseScenario.Securities)
         {
             double? market = request.MarketPrices is not null && request.MarketPrices.TryGetValue(sec.Name, out double mp) ? mp : null;
             bool priced = sec.Face > 0;
-            double spread = priced && market is not null ? Engine.SolveSpread(baseScenario, sec, market.Value) : request.Oas;
-            oas[sec.Name] = spread;
+            double spread = oas[sec.Name];
             var est = Engine.Price(baseScenario, sec, spread, anti);
             double? z = null;
             if (priced && est.Price > 0) z = Engine.SolveSpread(zeroVol, zeroVol.Security(sec.Name), market ?? est.Price);
@@ -118,7 +134,7 @@ public sealed class ValuationService(MonteCarloEngine engine)
                 {
                     if (!(r.Face > 0) || r.Price == 0) continue;
                     if (!krd.TryGetValue(r.Name, out var d)) krd[r.Name] = d = new Dictionary<string, double>();
-                    d[$"{keys[k]:0.##}Y"] = (kd[r.Name] - ku[r.Name]) / (2 * r.Price * h);
+                    d[keys[k].ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "Y"] = (kd[r.Name] - ku[r.Name]) / (2 * r.Price * h);
                 }
             }
         }
@@ -145,11 +161,15 @@ public sealed class ValuationService(MonteCarloEngine engine)
     {
         ArgumentNullException.ThrowIfNull(request);
         var points = new List<ProfilePoint>();
+        // Solve once on the unshifted paths, never on shocked prices.
+        var baseline = Engine.Simulate(request.Structure, request.Prepayment, request.Market, request.Settings);
+        var spreads = ResolveSpreads(request, baseline);
         foreach (double bp in shiftsBp)
         {
+            if (!double.IsFinite(bp)) throw new ArgumentException("Nonfinite curve shift.");
             var market = request.Market.WithCurve(ShiftedCurve.Parallel(request.Market.Curve, bp * 1e-4));
-            var sc = Engine.Simulate(request.Structure, request.Prepayment, market, request.Settings);
-            var prices = sc.Securities.ToDictionary(t => t.Name, t => Engine.Price(sc, t, request.Oas, request.Settings.Simulation.Antithetic).Price);
+            var sc = bp == 0 ? baseline : Engine.Simulate(request.Structure, request.Prepayment, market, request.Settings);
+            var prices = sc.Securities.ToDictionary(t => t.Name, t => Engine.Price(sc, t, spreads[t.Name], request.Settings.Simulation.Antithetic).Price);
             points.Add(new ProfilePoint(bp, market.Curve.ZeroRate(1.0 / 12.0), prices));
         }
         return points;

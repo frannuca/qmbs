@@ -21,11 +21,12 @@ public static class StaticCashflowProjector
     {
         var spec = pool.ToSpec();
         prepayment.Validate();
+        spec.ValidateBurnout(prepayment);
         if (prepayment.RefiMaxCpr > 0 && (mortgageRates is null || mortgageRates.Count < spec.RemainingTerm))
             throw new ArgumentException("A rate-dependent prepayment model needs a mortgage rate for every period.");
 
         var rows = new List<CashflowRow>(spec.RemainingTerm);
-        double gm = spec.GrossRate / 12.0, nm = spec.NetCoupon / 12.0, balance = spec.Balance, burn = 0;
+        double gm = spec.GrossRate / 12.0, nm = spec.NetCoupon / 12.0, balance = spec.Balance, burn = spec.InitialBurnout ?? 0;
         for (int i = 0; i < spec.RemainingTerm; i++)
         {
             if (balance <= 0)

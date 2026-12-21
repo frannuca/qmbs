@@ -30,6 +30,7 @@ public sealed class RequestDto
         PropertyNameCaseInsensitive = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
+        AllowDuplicateProperties = false,
         WriteIndented = true,
         NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
@@ -128,6 +129,7 @@ public sealed class CollateralDto
     public double NetCoupon { get; set; }
     public int Wam { get; set; } = 360;
     public int Wala { get; set; }
+    public double? InitialBurnout { get; set; }
     public int PaymentDelayDays { get; set; }
 
     /// <summary>Aggregate a loan cohort from the loan database instead of the fields above.</summary>
@@ -199,6 +201,7 @@ public sealed class PrepaymentDto
     public double? RefiMidpoint { get; set; }
     public double? RefiSlope { get; set; }
     public double? RampMonths { get; set; }
+    public int IncentiveLagMonths { get; set; }
     public double? BurnoutBeta { get; set; }
 
     /// <summary>"flat", "typical", or 12 explicit multipliers via <see cref="SeasonalityValues"/>.</summary>

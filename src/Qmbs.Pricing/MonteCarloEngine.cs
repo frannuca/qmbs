@@ -14,9 +14,9 @@ public sealed record Scenario(PathSet Paths, RatePathSpec RateSpec, IReadOnlyLis
 }
 
 /// <param name="Price">Price per 100 of face (PV in currency when face is 0).</param>
-/// <param name="StdError">Monte Carlo standard error of <see cref="Price"/> (Prop. 8.1; antithetic pairs averaged first).</param>
+/// <param name="StdError">Monte Carlo standard error of <see cref="Price"/> (Prop. 8.1; antithetic pairs averaged first). Null below two independent samples.</param>
 /// <param name="PresentValue">Mean path present value in currency.</param>
-public readonly record struct PriceEstimate(double Price, double StdError, double PresentValue);
+public readonly record struct PriceEstimate(double Price, double? StdError, double PresentValue);
 
 /// <summary>
 /// Monte Carlo valuation (Sec. 8): simulate rates and collateral cash flows with a kernel, allocate them to
@@ -59,9 +59,11 @@ public sealed class MonteCarloEngine(IMbsKernel kernel)
     public static PriceEstimate Estimate(double[] pathValues, double face, bool antithetic)
     {
         int n = pathValues.Length;
+        if (antithetic && n % 2 != 0) throw new ArgumentException("Incomplete antithetic pair.");
         double mean = pathValues.Average();
-        double stderr;
-        if (antithetic && n >= 4)
+        double? stderr;
+        if ((antithetic ? n / 2 : n) < 2) stderr = null;
+        else if (antithetic)
         {
             int pairs = n / 2;
             double m = 0, s2 = 0;
@@ -74,12 +76,11 @@ public sealed class MonteCarloEngine(IMbsKernel kernel)
             }
             stderr = Math.Sqrt(s2 / (pairs - 1) / pairs);
         }
-        else if (n > 1)
+        else
         {
             double s2 = pathValues.Sum(v => (v - mean) * (v - mean)) / (n - 1);
             stderr = Math.Sqrt(s2 / n);
         }
-        else stderr = 0;
         double scale = face > 0 ? 100.0 / face : 1.0;
         return new PriceEstimate(mean * scale, stderr * scale, mean);
     }

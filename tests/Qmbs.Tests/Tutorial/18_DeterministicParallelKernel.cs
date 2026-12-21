@@ -20,7 +20,7 @@ public class DeterministicParallelKernel
     private static (PoolSpec, RatePathSpec, PrepaymentSpec) Inputs()
     {
         var market = Fixtures.HullWhiteMarket();
-        var pool = new MortgagePool("P", 100, 0.065, 0.06, 357, 3);
+        var pool = new MortgagePool("P", 100, 0.065, 0.06, 357, 3) { InitialBurnout = 0 };
         var rates = market.RateModel.BuildPathSpec(pool.Wam, 1.0 / 12, market.MortgageRate, DiscountConvention.Continuous);
         return (pool.ToSpec(), rates, new RefinanceModel { BurnoutBeta = 5, Seasonality = RefinanceModel.TypicalSeasonality }.ToSpec(4));
     }

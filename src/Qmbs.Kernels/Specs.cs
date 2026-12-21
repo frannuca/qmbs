@@ -10,8 +10,17 @@ namespace Qmbs.Kernels;
 /// <param name="Age">WALA in months; used for the seasoning ramp.</param>
 public readonly record struct PoolSpec(double Balance, double GrossRate, double NetCoupon, int RemainingTerm, int Age)
 {
+    public double? InitialBurnout { get; init; }
+
+    public void ValidateBurnout(PrepaymentSpec prepayment)
+    {
+        if (Age > 0 && prepayment.BurnoutBeta > 0 && prepayment.RefiMaxCpr > 0 && InitialBurnout is null)
+            throw new InvalidDataException("Seasoned refinance collateral requires collateral.initialBurnout in rate-years. Supply zero only for an intentional reset.");
+    }
+
     public void Validate()
     {
+        if (InitialBurnout is double b) Guard.NonNegative(b);
         Guard.Positive(Balance);
         Guard.InRange(GrossRate, 0, 1);
         Guard.InRange(NetCoupon, 0, 1);

@@ -60,7 +60,10 @@ public sealed record PrepaymentCalibration(
     IReadOnlyList<string> FittedNames, IReadOnlyList<IReadOnlyList<double>> Correlation, FitStatistics InSample, FitStatistics? Holdout, int? HoldoutFrom,
     int Iterations, bool Converged,
     IReadOnlyList<FitBucket> ByIncentive, IReadOnlyList<FitBucket> ByAge, IReadOnlyList<FitBucket> ByCalendarMonth,
-    IReadOnlyList<FitBucket> ByPeriod);
+    IReadOnlyList<FitBucket> ByPeriod)
+{
+    public int IncentiveLagMonths { get; init; }
+}
 
 /// <summary>
 /// Calibrates the structural <see cref="RefinanceModel"/> — turnover, S-curve, seasoning ramp, burnout and seasonality,

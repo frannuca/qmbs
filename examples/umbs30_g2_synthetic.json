@@ -204,7 +204,7 @@
     "wac": 0.0625,
     "netCoupon": 0.055,
     "wam": 352,
-    "wala": 8,
+    "wala": 8, "initialBurnout": 0,
     "paymentDelayDays": 24
   },
   "structure": {

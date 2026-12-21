@@ -15,10 +15,17 @@ namespace Qmbs.Requests;
 /// <summary>Turns the JSON request into domain objects, with validation and clear error messages.</summary>
 public static class RequestMapper
 {
+    private static bool Choice(string? input, string field, string first, string second)
+    {
+        if (string.Equals(input, first, StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(input, second, StringComparison.OrdinalIgnoreCase)) return false;
+        throw new InvalidDataException($"{field}: expected {first} or {second}, got '{input}'.");
+    }
+
     public static IDiscountCurve BuildCurve(RequestDto dto)
     {
         var c = dto.Market.Curve;
-        var interp = c.Interpolation.Equals("linearZeroRate", StringComparison.OrdinalIgnoreCase)
+        var interp = Choice(c.Interpolation, "market.curve.interpolation", "linearZeroRate", "logLinearDiscount")
             ? CurveInterpolation.LinearZeroRate : CurveInterpolation.LogLinearDiscount;
         if (c.FromDatabase is { } source)
         {
@@ -36,7 +43,7 @@ public static class RequestMapper
         if (c.Quotes is { Count: > 0 } quotes)
         {
             var rq = quotes.Select(q => new RateQuote(
-                q.Type.Equals("deposit", StringComparison.OrdinalIgnoreCase) ? RateInstrumentKind.Deposit : RateInstrumentKind.Swap,
+                Choice(q.Type, "market.curve.quotes.type", "deposit", "swap") ? RateInstrumentKind.Deposit : RateInstrumentKind.Swap,
                 Tenor.ToYears(q.Tenor), q.Rate, q.FixedFrequency));
             return CurveBootstrapper.Bootstrap(dto.ValuationDate, rq, interp);
         }
@@ -46,6 +53,8 @@ public static class RequestMapper
     public static (IShortRateModel Model, HullWhiteCalibration? Calibration) BuildRateModel(RequestDto dto, IDiscountCurve curve)
     {
         var m = dto.Market.RateModel;
+        if (m.Calibrate is { Swaptions.Count: 0 })
+            throw new InvalidDataException("Calibration needs a nonempty swaption panel.");
         if (m.Calibrate?.QuoteDate is DateOnly date && date > dto.ValuationDate)
             throw new InvalidDataException("Swaption quotes cannot be later than the valuation date.");
         switch (m.Type.ToLowerInvariant())
@@ -78,7 +87,7 @@ public static class RequestMapper
     public static MortgageRateModel BuildMortgageRate(RequestDto dto, IDiscountCurve curve)
     {
         var m = dto.Market.MortgageRate;
-        var kind = m.Kind.Equals("shortRateProxy", StringComparison.OrdinalIgnoreCase) ? MortgageRateKind.ShortRateProxy : MortgageRateKind.TenorYield;
+        var kind = Choice(m.Kind, "market.mortgageRate.kind", "shortRateProxy", "tenorYield") ? MortgageRateKind.ShortRateProxy : MortgageRateKind.TenorYield;
         double spread = m.Spread;
         if (m.SpreadFromDatabase is { } series)
         {
@@ -107,7 +116,12 @@ public static class RequestMapper
             NetCoupon: c.NetCoupon, FeeStrip: c.FeeStrip, MaxDelinquencyMonths: c.MaxDelinquencyMonths,
             PaymentDelayDays: c.PaymentDelayDays, Id: dto.Collateral.Id == new CollateralDto().Id ? null : dto.Collateral.Id);
         using var db = OpenDatabase(dto);
-        return CohortPoolBuilder.Build(db, filter, options);
+        var initial = dto.Collateral.InitialBurnout;
+        if (initial is null && BuildPrepayment(dto) is RefinanceModel { BurnoutBeta: > 0, RefiMaxCpr: > 0 })
+            options = options with { BurnoutThrough = dto.ValuationDate };
+        var cohort = CohortPoolBuilder.Build(db, filter, options);
+        if (initial is null) return cohort;
+        return cohort with { Pool = cohort.Pool with { InitialBurnout = Guard.NonNegative(initial.Value) } };
     }
 
     public static LoanDatabase OpenDatabase(RequestDto dto)
@@ -120,7 +134,7 @@ public static class RequestMapper
     private static MortgagePool BuildExplicitPool(RequestDto dto)
     {
         var c = dto.Collateral;
-        var pool = new MortgagePool(c.Id, c.Balance, c.Wac, c.NetCoupon, c.Wam, c.Wala, c.PaymentDelayDays);
+        var pool = new MortgagePool(c.Id, c.Balance, c.Wac, c.NetCoupon, c.Wam, c.Wala, c.PaymentDelayDays) { InitialBurnout = c.InitialBurnout };
         pool.Validate();
         return pool;
     }
@@ -161,6 +175,8 @@ public static class RequestMapper
             case "cpr":
                 return new ConstantCprModel(p.Cpr ?? throw new InvalidDataException("prepayment.cpr is required for type cpr."));
             case "refinance":
+                if (p.IncentiveLagMonths != 0)
+                    throw new InvalidDataException("Pricing requires contemporaneous incentive. Refit with zero lag.");
                 var d = new RefinanceModel();
                 return d with
                 {
@@ -171,7 +187,7 @@ public static class RequestMapper
                     RampMonths = p.RampMonths ?? d.RampMonths,
                     BurnoutBeta = p.BurnoutBeta ?? d.BurnoutBeta,
                     Seasonality = p.SeasonalityValues
-                        ?? (string.Equals(p.Seasonality, "typical", StringComparison.OrdinalIgnoreCase) ? RefinanceModel.TypicalSeasonality : d.Seasonality),
+                        ?? (Choice(p.Seasonality ?? "flat", "prepayment.seasonality", "typical", "flat") ? RefinanceModel.TypicalSeasonality : d.Seasonality),
                 };
             default:
                 throw new InvalidDataException($"Unknown prepayment.type '{p.Type}'. Use refinance, psa or cpr.");
@@ -181,7 +197,7 @@ public static class RequestMapper
     public static PricingSettings BuildSettings(RequestDto dto, int? pathsOverride = null)
     {
         var s = dto.Simulation;
-        var discounting = s.Discounting.Equals("simple", StringComparison.OrdinalIgnoreCase) ? DiscountConvention.Simple : DiscountConvention.Continuous;
+        var discounting = Choice(s.Discounting, "simulation.discounting", "simple", "continuous") ? DiscountConvention.Simple : DiscountConvention.Continuous;
         var settings = new PricingSettings(
             new SimulationSpec(pathsOverride ?? s.Paths, s.Seed, s.Antithetic, s.Threads),
             discounting, dto.Risk.ShiftBp, dto.Risk.Compute, dto.Risk.KeyRateTenors);
