@@ -4,22 +4,29 @@ Start with the [methodology learning plan](METHODOLOGY.md) for worked examples a
 
 ## Reading the model alongside the UI
 
-Start with the [code guide](qmbs_code_guide.pdf), Section 16. Each screen maps inputs to JSON, calculations and results. The [theory companion](MBS_Theory.pdf) extends the original notes on pages 22–26.
+Both PDFs open with the [eight-stage learning path](latex/learning_path.tex) on pages 2–8. Use the [code guide](qmbs_code_guide.pdf), Section 16 for screen inputs and the [theory guide](MBS_Theory.pdf), Section 13 for structural prepayment calibration. The five numerical supplements follow the glossary.
 
 | Question | Theory | Code guide | Implementation |
 |---|---|---|---|
-| Where does the first payment come from? | A, p. 22 | 16.1, 16.3 | [Monthly recursion](../src/Qmbs.Kernels/ManagedKernel.cs) |
-| How do quotes determine rates? | B, p. 23 | 16.2 | [Hull–White](../src/Qmbs.Models/HullWhiteModel.cs) |
-| What does the historical fit measure? | C, p. 24 | 16.7 | [Fit and aggregation](../src/Qmbs.Desk/PrepaymentHistory.cs) |
-| How do I reconcile price and sensitivity? | D, p. 25 | 16.4–16.6 | [Valuation](../src/Qmbs.Pricing/Valuation.cs) |
-| How do I calibrate several expiries and tenors? | E, p. 26 | 8.7, 16.8 | [ATM normal volatility fit](../src/Qmbs.Models/HullWhiteCalibrator.cs) |
+| Where does the first payment come from? | A | 16.1, 16.3 | [Monthly recursion](../src/Qmbs.Kernels/ManagedKernel.cs) |
+| How do quotes determine rates? | B | 16.2 | [Hull–White](../src/Qmbs.Models/HullWhiteModel.cs) |
+| What does the historical fit measure? | C | 16.7 | [Fit and aggregation](../src/Qmbs.Desk/PrepaymentHistory.cs) |
+| How do I reconcile price and sensitivity? | D | 16.4–16.6 | [Valuation](../src/Qmbs.Pricing/Valuation.cs) |
+| How do I calibrate several expiries and tenors? | E | 8.7, 16.8 | [ATM normal volatility fit](../src/Qmbs.Models/HullWhiteCalibrator.cs) |
 
 The default UMBS request supplies a 10-year tenor slice. Section 8.7 gives a multi-tenor JSON example. Each observed ATM node contributes one squared normal-volatility error. The fitted parameters are common across nodes. A direct volatility scan scales Hull–White σ or both G2++ volatilities without refitting market quotes. The G2++ all-parameter calibration requires multiple tenors and expiries.
 
 ### Rebuilding the guides
 
 Run `bash scripts/docs.sh` from the repository root for the code guide. The [desk reference](latex/desk_reference.tex) and [surface example](latex/vol_surface.tex) are included at build time.
-For the theory guide, run `cd docs/latex`, then `mkdir -p build`, `lualatex -halt-on-error -output-directory=build model_notes.tex` and `python3 assemble_theory.py` with pypdf installed. The assembler preserves the original 21 pages from the archived Git revision and replaces the supplement. The original theory source is unavailable in this checkout.
+For the theory guide, install pypdf and run the following from the repository root. The assembler recompiles the five modelling notes with continuous page numbers and adds bookmarks. Rebuild both PDFs after changing the shared learning path.
+
+```bash
+cd docs/latex
+mkdir -p build
+latexmk -pdf -interaction=nonstopmode -halt-on-error -outdir=build mbs_theory.tex
+python3 assemble_theory.py
+```
 
 ## Dependency graph
 

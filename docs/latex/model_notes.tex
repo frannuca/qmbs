@@ -9,7 +9,8 @@
 \newcommand{\topic}[1]{\section*{\color{ink}#1}}
 \newcommand{\subt}[1]{\subsection*{\color{ink}#1}}
 \begin{document}
-\setcounter{page}{22}
+\providecommand{\firstnotepage}{1}
+\setcounter{page}{\firstnotepage}
 \topic{A \quad Reconcile the first cash flow}
 Use this companion to Sections 2--4 alongside the Pricer. Start with the
 \texttt{umbs30\_hullwhite} template. To make the calculation reproducible by hand,
@@ -184,7 +185,7 @@ portfolio decreases with the Gaussian state. Solve for $x^*$ where its value
 is one. Every component then crosses its own strike $P(T,t_j;x^*)$ in the
 same direction. This common exercise event explains why the sum of weighted
 zero-bond puts gives the option price. Convert that price back to normal
-volatility using the inversion on page 23.
+volatility using the inversion in note B.
 \subt{Read errors in both directions}
 Using the illustrative UMBS curve and the four quotes in code guide
 Section 8.7, the Release CLI joint fit gives $\kappa=0.036834$ and

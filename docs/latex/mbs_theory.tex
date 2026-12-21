@@ -2,6 +2,8 @@
 \usepackage[margin=2.5cm]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{mathpazo}
+\renewcommand{\ttdefault}{lmtt}
+\renewcommand{\sfdefault}{lmss}
 \usepackage{microtype}
 \usepackage{amsmath,amssymb,amsthm}
 \usepackage{booktabs}
@@ -49,6 +51,7 @@
 This document explains, from first principles, what a mortgage-backed security (MBS) is, how its cash flows are generated, why those cash flows are uncertain, and how the security is priced. Every abbreviation is written out the first time it appears, and Section~\ref{sec:glossary} collects all terms in a glossary. Statements that are not obvious are proved. Section~\ref{sec:calibration} shows in detail how the prepayment model (SMM/CPR as a function of incentive, age, season and burnout) is calibrated to the agencies' loan-level history: measurement, likelihood, estimation, uncertainty and validation. The mathematics needed is: geometric series, derivatives, Taylor expansion, expected value and variance, a little statistics (likelihood, central limit theorem), and (for Section~\ref{sec:rates} only) a little stochastic calculus, all introduced where they are used.
 \end{abstract}
 
+\input{learning_path}
 \tableofcontents
 \newpage
 
@@ -882,3 +885,4 @@ for t in range(1, n + 1):
 \end{description}
 
 \end{document}
+

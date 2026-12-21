@@ -3,15 +3,21 @@ followed by the quantitative modelling notes (model_notes.tex).
 
     cd docs/latex
     pdflatex -output-directory build mbs_theory.tex     # run three times for references and the table of contents
-    lualatex -output-directory build model_notes.tex
     python assemble_theory.py
 """
 from pathlib import Path
+import subprocess
 
 from pypdf import PdfReader, PdfWriter
 
 here = Path(__file__).resolve().parent
 intro = PdfReader(here / "build/mbs_theory.pdf")
+# Continue the printed numbers even when the length of the introduction changes.
+subprocess.run(
+    ["lualatex", "-halt-on-error", "-interaction=nonstopmode", "-output-directory=build",
+     "-jobname=model_notes", rf"\def\firstnotepage{{{len(intro.pages) + 1}}}\input{{model_notes.tex}}"],
+    cwd=here, check=True,
+)
 notes = PdfReader(here / "build/model_notes.pdf")
 titles = ["First cash flow", "Curve and volatility", "Refinancing",
           "Price, spread and risk", "ATM volatility surface"]

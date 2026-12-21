@@ -1,0 +1,347 @@
+% Shared by the mathematical introduction and the implementation guide.
+\clearpage
+\begingroup
+\definecolor{studyblue}{HTML}{174F70}
+\definecolor{studyteal}{HTML}{08685F}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{3em}
+\setlength{\parskip}{6pt}
+\newcommand{\studytitle}[2]{%
+  \phantomsection\addcontentsline{toc}{subsection}{#2}%
+  {\small\sffamily\bfseries\color{studyteal}QMBS \quad / \quad LEARNING PATH \hfill #1\par}
+  {\LARGE\bfseries\color{studyblue}#2\par}
+  {\color{studyteal}\hrule height 0.8pt}\vspace{3pt}}
+\newcommand{\studyhead}[1]{\par\smallskip{\large\bfseries\color{studyblue}#1}\par\nobreak}
+\newcommand{\studycheck}[2]{\begin{tcolorbox}[colback=studyteal!5,colframe=studyteal!55,boxrule=.5pt,arc=1.5pt,left=7pt,right=7pt,top=5pt,bottom=5pt]\small\textbf{\color{studyteal}#1}\quad #2\end{tcolorbox}}
+\phantomsection\addcontentsline{toc}{section}{Learning path from cash flows to stress testing}
+\studytitle{START}{How to work through the eight stages}
+When mortgage rates fall, a borrower can refinance. The investor then receives
+principal sooner and loses future interest. How much of the gain from lower
+discount rates will that cost? Follow one \$10 million pool through both effects.
+
+\ifdefined\qmbscode
+\textbf{Developer route.} Run each tutorial, step into the named method and
+compare its intermediate values with the worksheet. Use the numbered chapters
+after this path for source excerpts and the desk screen reference.
+\else
+\textbf{Quantitative route.} Predict the sign of each change before calculating it.
+Read the numbered theory sections alongside the exercises. The five modelling
+notes at the end contain further numerical checks.
+\fi
+
+\studyhead{A worksheet for each stage}
+The section numbers below refer to \emph{MBS Theory}. Test numbers refer to
+\path{tests/Qmbs.Tests/Tutorial}. Keep four columns for input units,
+prediction, engine result and explanation of the difference.
+
+{\small\renewcommand{\arraystretch}{1.32}
+\begin{tabular}{@{}p{.28\linewidth}p{.23\linewidth}p{.41\linewidth}@{}}
+\toprule
+Stage & Theory / tests & Evidence to produce\\\midrule
+1\quad Mortgage & \S\S1--3 / 01--03 & Borrower and investor ledger\\
+2\quad Prepayment & \S4 / 04--07 & Two months and a restart check\\
+3\quad Market inputs & \S7 / 08--10 & Curve and volatility residuals\\
+4\quad Rate paths & \S\S6--8 / 11 & Discount factors and G2++ limit\\
+5\quad Price and spread & \S9 / 12 & Model price and quote round trip\\
+6\quad Structures & \S\S10--11 / 14--15 & Conservation by payment date\\
+7\quad Stress testing & \S\S5, 8, 12 / 13, 16 & Reconciled profit and loss (P\&L)\\
+8\quad Validation & \S13 / 17--18 & Holdout and uncertainty report\\
+\bottomrule
+\end{tabular}\par}
+
+\studyhead{Prepare the example}
+Start with compound interest, geometric series, means and variances. Review
+conditional Gaussian distributions before stage 4. Use .NET 10 from the
+repository root. Run the following commands in one Bash session.
+{\small
+\begin{verbatim}
+bash scripts/build.sh
+Q=src/Qmbs.Cli/bin/Release/net10.0/qmbs.dll
+R=examples/umbs30_hullwhite.json
+dotnet "$Q" price "$R" --json
+\end{verbatim}
+}
+\studycheck{Keep a baseline.}{The example uses illustrative quotes, a 5.50\% coupon,
+8,192 paths and seed 20261219. Save the original request and output. Work on
+a copy for each experiment. Rates are annual decimals unless labelled bp.
+One basis point equals 0.0001. Prices are per 100 of current face.}
+
+\clearpage
+\studytitle{01 / 02}{Follow the money through two payments}
+Use a flat continuous zero rate of 3.70\%, a 180 bp mortgage spread and
+Hull--White volatility zero. Remove \texttt{calibrate} from the rate model
+and \texttt{marketPrices} from the request. Set \texttt{oas} and
+\texttt{collateral.initialBurnout} to zero. Keep the original seasonal factors.
+
+\studyhead{Separate the borrower payment from investor income}
+For balance $B=10{,}000{,}000$, monthly borrower rate $j=0.0625/12$ and
+$n=352$ remaining payments, summing the geometric series gives
+\[
+ B=A\sum_{k=1}^{n}(1+j)^{-k}
+ \quad\Longrightarrow\quad A=\frac{Bj}{1-(1+j)^{-n}},\qquad S=A-jB .
+\]
+The borrower pays interest $jB$. The investor receives $0.055B/12$.
+The difference is \$6,250 in fees. Only scheduled principal $S$ and
+unscheduled principal $U$ reduce the balance.
+
+\studyhead{Translate an annual speed into cash}
+The gross coupon exceeds the 5.50\% mortgage proxy by 75 bp, exactly the
+refinancing midpoint. January is payment month nine. Its turnover multiplier
+is 0.80. The annual conditional prepayment rate $q$ and monthly mortality $m$
+satisfy
+\[
+ q=\frac{9}{30}(0.065\cdot0.80+0.40/2)=0.0756,\quad
+ (1-m)^{12}=1-q,\quad U=(B-S)m .
+\]
+{\centering\small\renewcommand{\arraystretch}{1.14}
+\begin{tabular}{@{}lr@{\qquad}lr@{}}\toprule
+Scheduled principal & 9,968.08 & Unscheduled principal & 65,229.48\\
+Investor interest & 45,833.33 & Total received & 121,030.89\\
+Closing balance & 9,924,802.44 & Remaining months & 351\\\bottomrule
+\end{tabular}\par}
+Recompute February's instalment on the unrounded closing balance. Accumulated
+positive incentive is now $0.0075/12$ rate-years. Multiply February's
+refinancing component by $\exp(-15\cdot0.0075/12)$. Turnover has its own
+seasonal multiplier. A 24-day investor delay affects discounting.
+
+\studycheck{Restart exercise.}{After 24 months at 100 bp positive incentive,
+$b=24(0.01)/12=0.02$. At $\beta=15$ the refinancing multiplier is
+$e^{-0.30}=0.7408$. Resume with this exposure, the closing balance, updated age,
+month and remaining term. Compare every later payment with an uninterrupted
+projection in \texttt{ProductionRiskTests}.}
+\textbf{Check.} The controlled price is about 107.27794. Repeat with zero
+prepayments and 100 PSA (annual speed rises by 0.2 percentage points per month
+to 6\%). Total principal must be unchanged. Compare principal-weighted
+payment times in \texttt{StaticCashflowProjector} and \texttt{ManagedKernel}.
+
+\clearpage
+\studytitle{03 / 04}{Connect market quotes to borrower decisions}
+Restore the original request. Run \texttt{dotnet "\$Q" calibrate "\$R"}.
+Follow \texttt{RequestMapper} from curve construction to rate model and
+mortgage proxy. Keep a table of input, model value and residual for each node.
+
+\studyhead{Recover discount factors and option volatility}
+A simple deposit implies $P(T)=1/(1+rT)$. For each single-curve swap,
+check $K\sum_i\Delta_iP(t_i)=1-P(T)$. A 10-year mortgage proxy observed
+in year 25 requires the curve at year 35. Inspect extrapolation beyond the
+last pillar.
+
+At the money, the normal payer swaption value is $V=A\sigma_N\sqrt{T/(2\pi)}$,
+where $A$ is the discounted swap annuity. Invert this expression and convert
+the result to basis points. The six 10-year-tenor quotes give
+$\kappa\simeq0.0457011$, $\sigma\simeq0.0125385$ and root mean square
+error $0.39486$ normal bp. The request provides starting values for this fit.
+
+\studyhead{What changes when a second factor is added?}
+For Hull--White write $r=\alpha+x$. With $\Delta=1/12$ and
+$L(k,t)=(1-e^{-kt})/k$, the exact monthly update is
+\[
+ x'=e^{-\kappa\Delta}x+\epsilon_x,\qquad
+ \operatorname{Var}(\epsilon_x)=\sigma^2 L(2\kappa,\Delta).
+\]
+G2++ adds $y$ with reversion $b$ and volatility $\eta$. Integrating the two
+exponential shock weights against correlated Brownian increments gives
+\[
+ \operatorname{Cov}(\epsilon_x,\epsilon_y)
+ =\rho\sigma\eta\int_0^\Delta e^{-(\kappa+b)u}\,du
+ =\rho\sigma\eta L(\kappa+b,\Delta).
+\]
+Divide by both innovation standard deviations to correlate the two Gaussian
+draws. The short rate loads on both factors with weight one. The $H$-year
+mortgage proxy uses $-\log P(t,t+H)/H$ plus mortgage spread, with
+factor weights $L(\kappa,H)/H$ and $L(b,H)/H$. This allows refinancing
+and discounting to respond differently to the same shock.
+
+\studycheck{Two independent checks.}{With continuous discounting, no delay
+and zero spread, compare average path discounts at years 1, 5 and 10 with
+the input curve. Then set $b=\kappa$. Bond and swaption values should agree
+with one factor at volatility $\sqrt{\sigma^2+\eta^2+2\rho\sigma\eta}$.
+See \texttt{G2Tests} and \texttt{G2Model.BuildPathSpec}.}
+For a five-parameter \texttt{g2pp} fit use mode \texttt{all} and at least five
+distinct nodes spanning multiple expiries and tenors. Repeat from several
+starts and reprice withheld nodes. The example's single tenor is insufficient.
+
+\clearpage
+\studytitle{05 / 06}{Price the collateral, then split the cash flows}
+\studyhead{Why discount on each path?}
+A path with low rates may return principal early. That changes both the cash flow
+and its discount factor. Since $E[CD]=E[C]E[D]+\operatorname{Cov}(C,D)$,
+discounting average payments with average discounts loses a term.
+With current face $F$, continuous discounting and delay $d=24/365$, use
+\[
+ P(s)=\frac{100}{F}\,E\!\left[\sum_{i=1}^{n}
+ C_i\exp\!\left(-\sum_{j=1}^{i}(r_j+s)\Delta-(r_i+s)d\right)\right].
+\]
+Here $r_i$ is the interval rate used for payment $i$. The engine freezes it
+over the delay. The mortgage spread affects $C_i$ through refinancing. The
+option-adjusted spread (OAS) $s$ changes only the discount factors.
+
+\studyhead{Three valuations of the same pass-through}
+Keep the random draws and payments fixed during each spread solve. Increasing
+$s$ reduces the contribution of each positive future payment. This monotonicity
+lets \texttt{SolveSpread} bracket and solve for the root.
+
+{\small\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{}p{.27\linewidth}p{.41\linewidth}r@{}}\toprule
+Question & Experiment & Result\\\midrule
+Model price & Remove quote, set OAS to zero & 106.839735\\
+Implied OAS & Restore price 100.50, fit spread & 127.943616 bp\\
+Z-spread & Zero volatility, same target & 166.886702 bp\\\bottomrule
+\end{tabular}\par}
+The model's spread cost of the option is $Z-\mathrm{OAS}=38.943086$ bp.
+For a dollar comparison specify two cash-flow models and a common spread.
+Recovering the input quote checks the inversion. Compare independent marks
+to assess predictive accuracy.
+
+\studyhead{Which investor receives each dollar?}
+For each date and path, interest goes to the interest-only strip (IO), and
+principal to the principal-only strip (PO). Discount both at a common spread.
+Their dollar present values must add to the pass-through value. Hold rates
+fixed and increase prepayments. The IO loses coupons while the PO gets
+principal sooner.
+\studycheck{Waterfall exercise.}{In \texttt{CmoDeal.Allocate}, follow planned
+amortization class (PAC) principal to its target, then non-PAC tranches in order,
+then any additional PAC principal. Run below and above the PSA band. Find the
+first missed target. Include residual R in each reconciliation. R has zero face,
+so use currency PV. Check the implementation's pro-rata interest shortfalls
+against the actual deal terms.}
+
+\clearpage
+\studytitle{07}{Reconcile a stress before reporting P\&L}
+Use the original request. The CLI resolves the unshifted OAS for each quoted
+security and holds it fixed across shocks. The request spread applies to
+unquoted rows. Each shift rebuilds rate paths and payments with common
+random draws. Re-solving to the old price at every shift would erase the risk.
+{\small
+\begin{verbatim}
+dotnet "$Q" profile "$R" --shifts -100:100:25 --json
+\end{verbatim}
+}
+Repeat on a copy without \texttt{marketPrices} and with \texttt{oas} set to zero.
+Compare selected rows. The P\&L column uses the fitted spread throughout.
+
+{\centering\small\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}rrrr@{}}\toprule
+Shift (bp) & Zero OAS & Fitted OAS & Long \$10m P\&L (\$)\\\midrule
+$-100$ &112.550576&105.917633&$+541{,}763$\\
+$-25$ &108.168567&101.827561&$+132{,}756$\\
+\textbf{0} & \textbf{106.839735}&\textbf{100.500000}&\textbf{0}\\
+$+25$ &105.541497&99.168065&$-133{,}194$\\
+$+100$ &101.692192&95.095635&$-540{,}436$\\\bottomrule
+\end{tabular}\par}
+
+\studycheck{Stop if zero fails.}{Multiply the price change by signed current
+face divided by 100. Mixing the zero-spread profile with the market base would
+create a fictitious \$633,973.47 gain before rates move. At identical settings,
+check each security against \texttt{Value}, \texttt{Profile} and
+\texttt{DeskEngine.RateShocks} within solver tolerance.}
+
+\studyhead{Derive and test the local approximation}
+Expand $P(y\pm h)$ to second order. Subtraction cancels the even terms,
+while addition cancels the odd terms. For $h=25/10{,}000$ and unrounded prices,
+\[
+ D=\frac{P_- - P_+}{2hP_0}=5.29253,\qquad
+ C=\frac{P_-+P_+-2P_0}{h^2P_0}=-6.96474 .
+\]
+A one-basis-point rise costs approximately
+$5.29253\times10{,}050{,}000\times10^{-4}=\$5{,}319$.
+At $+100$ bp the estimate $P_0(-D\Delta y+C\Delta y^2/2)$ is
+$-5.3540$ points. Full revaluation gives $-5.4044$ points. The approximation
+understates loss by about \$5,037. Inspect first-year CPR and weighted average
+life across shocks to interpret the changing exposure.
+
+\textbf{Repeat.} Halve the bump. Compare summed key-rate durations with
+parallel duration. The triangular key weights extend across the end tenors.
+Finite shocks leave nonlinear differences. Keep precise tenor identifiers
+when exporting adjacent buckets such as 1.001Y and 1.002Y.
+
+\clearpage
+\studytitle{08}{Build the evidence for a pricing decision}
+\studyhead{Design isolated and joint stress scenarios}
+Save the base deal, fitted spreads and random seed. Predict each response
+before running the experiment. Custom combinations use the pricing API.
+
+{\small\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}p{.23\linewidth}p{.32\linewidth}p{.37\linewidth}@{}}
+\toprule
+Experiment & Change & Control and diagnostic\\\midrule
+Curve shape & Opposite 2Y and 10Y zero shifts & Freeze model parameters and spreads. Compare key exposures.\\
+Spread risk & Add 50 bp to fitted OAS & Reuse payments. Positive cash flows should lose value.\\
+Mortgage basis & Add 50 bp to borrower proxy & Keep discount curve and OAS. Recompute incentive, CPR and life.\\
+Volatility & Scale by 0.8 and 1.2 & Hold OAS fixed. Scale both G2++ volatilities together.\\
+Joint scenario & Rate rise, spread widening and lower turnover & Subtract isolated P\&Ls from joint P\&L to measure interaction.\\
+\bottomrule
+\end{tabular}\par}
+
+A quote shock requires bootstrapping again. An instantaneous zero shift
+does not include time passing. A horizon loss distribution also needs
+real-world scenarios, roll-down, interim payments and position changes.
+
+\studyhead{Separate numerical precision from model accuracy}
+\textbf{Sampling.} Try 8,192 and 32,768 paths across independent seeds.
+Subtract base from shocked PV on each path. Average antithetic partners to
+obtain $M$ independent pair differences $d_k$. Estimate
+\[
+ \operatorname{SE}(\bar d)=
+ \sqrt{\frac{\sum_{k=1}^M(d_k-\bar d)^2}{M(M-1)}} .
+\]
+With fewer than two independent draws the sampling error is unavailable.
+A single antithetic pair is one draw. Deterministic reruns check reproducibility.
+
+\textbf{Behaviour.} Hold out the latest months. Compare realized and predicted
+speeds by vintage, age and incentive. Divide unscheduled principal by
+post-scheduled exposure. Separate voluntary payoff, buyout and missing
+observation. Check convergence and rate reversals before using a fit.
+
+\studycheck{Release exercise.}{Archive inputs, commit, publication dates, pool
+factor, current face, settlement convention and seed. Deliver the ledger,
+calibration residuals, stress table and uncertainty report. Reconcile cash flows,
+accrued interest, payment dates and risk to independent benchmarks under
+pre-agreed tolerances. The engine assumes valuation at settlement without
+accrued interest. Record any remaining differences.}
+\clearpage
+\studytitle{PRACTICAL}{Test the six production safeguards}
+Run the following tests from the repository root. Each case isolates a source
+of pricing error. Work on copies of the example and save the request alongside
+its result. For the database case, use a controlled history with known dates.
+{\small
+\begin{verbatim}
+dotnet test tests/Qmbs.Tests/Qmbs.Tests.csproj \
+  --filter "FullyQualifiedName~ProductionRiskTests"
+dotnet test tests/Qmbs.Tests/Qmbs.Tests.csproj \
+  --filter "FullyQualifiedName~Burnout_uses_only"
+\end{verbatim}
+}
+\studyhead{Change one input and predict the outcome}
+\begin{enumerate}[leftmargin=1.7em,itemsep=6pt,topsep=2pt]
+\item \textbf{Spread basis.} Supply different prices for the IO and PO of a
+stripped pool. Check that the zero row recovers both targets. Remove only
+the PO quote. Its spread should now equal the request OAS while the IO
+keeps its own fitted spread. Inspect \texttt{ValuationService.ResolveSpreads}.
+\item \textbf{Quote identity.} In the original request rename only the
+quote key from \texttt{UMBS30-5.5} to \texttt{UMBS30-5.50}. Expect rejection.
+The same applies to a residual with zero face, a nonpositive target or
+duplicate JSON properties. Check the named field before rerunning.
+\item \textbf{Prior exposure.} For explicit collateral, omit initial
+burnout with positive age, refinancing and burnout coefficient. Expect a
+validation error. For a fixed-rate database cohort, compare the reconstructed
+value with a balance-weighted calculation by first payment and note rate.
+Remove a required mortgage rate observation for a whole month. The request
+must fail. In Python use \texttt{initial\_burnout} in \texttt{Kernel.simulate}.
+\item \textbf{Calibration.} Give the joint Hull--White fit a single node,
+a repeated node or a forced iteration limit of one on the test panel.
+No calibrated price should be published. Check optimizer status, penalty
+bounds and the Jamshidian root separately. Convergence alone does not
+guarantee that the fitted parameters are stable.
+\item \textbf{Bucket identity.} Request 1.001Y and 1.002Y. Verify that two
+distinct entries survive in the result and downstream aggregation. Round
+only for presentation.
+\item \textbf{Precision.} With one antithetic pair the price exists and
+\texttt{StdError} is null. Try four path values $(1,3,3,5)$ on face 100.
+Pair averages are 2 and 4, so the mean is 3 and the standard error is 1.
+\end{enumerate}
+\studycheck{Pass criterion.}{Explain each outcome and locate the relevant test.
+A successful regression run establishes behaviour on these inputs. Independent
+cash-flow, market-price and hedge comparisons remain separate release checks.}
+\clearpage
+\endgroup

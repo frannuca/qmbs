@@ -2,7 +2,7 @@
 \section{Desk reference by screen}\label{sec:deskref}
 Open \code{examples/umbs30\_hullwhite.json} through the Template menu.
 The figures below come from that illustrative request unless labelled as
-defaults. Theory pages 22--25 give numerical checks. Screen files live in
+defaults. Theory supplements A--D give numerical checks. Screen files live in
 \code{src/Qmbs.Web/Components/Pages/}. Field paths below follow
 \code{Qmbs.Requests/RequestDto.cs}. Use \code{RequestMapper.cs} to see which
 inputs win when several are present.
@@ -49,6 +49,7 @@ Prepayment model & \code{prepayment.type} selects \code{psa}, \code{cpr} or \cod
 Speed / CPR & \code{speed} defaults to 100 PSA, reaching 6\% CPR at age 30. \code{cpr} is required for constant CPR. After switching, explicitly enter the desired value and check JSON. The displayed 6\% fallback can leave the field unset.\\
 Turnover / refi max & \code{turnoverCpr} and \code{refiMaxCpr} each lie in $[0,1]$. The template uses 6.5\% and 40\%. These are additive contributions before seasoning and clipping. At zero incentive the logistic contribution can still be positive.\\
 Midpoint / slope & \code{refiMidpoint} is 75 bp or 0.0075. \code{refiSlope} is 180 per decimal rate unit. Increasing midpoint shifts the curve right. Increasing slope sharpens the transition around it.\\
+Initial burnout & \code{collateral.initialBurnout} is prior positive incentive in rate-years. Supply it for seasoned pools with active burnout. Zero explicitly resets exposure. Database cohorts can reconstruct it from PMMS history.\\
 Ramp / burnout & \code{rampMonths} is 30 here. Zero gives full seasoning. \code{burnoutBeta} is 15 here. Zero removes historical incentive dependence. Both parameters must be nonnegative.\\
 Seasonality & \code{seasonality} selects flat or typical turnover. JSON \code{seasonalityValues} overrides the selector. Remove the array to restore the selector. Custom values are 12 nonnegative multipliers starting in January.\\
 Paths / seed & \code{simulation.paths} defaults to 4,096 and the template uses 8,192. \code{seed} identifies streams. Compare scenarios with matching paths and seed. Change seed for independent checks. JSON \code{threads}=0 uses available processors for simulation.\\
@@ -90,7 +91,7 @@ with the Pricer. Common random numbers reduce noise in differences.
 Rate shifts / paths & Default \code{-300:300:50} bp. Rebuild shifted zero curves, mortgage rates and cash flows using the base model parameters and each security's spread. Match the Pricer path count to reproduce its zero row.\\
 Position face / P\&L & Currency change equals face times price difference divided by 100 for the first security. Each $\Delta$ column is in price points. The dashed line uses base duration only. Local duration uses neighbouring rows. Local convexity requires equal spacing and both neighbours.\\
 Mtg rate / projected speed & Initial mortgage proxy after the shock. First-year CPR pools prepayments across paths and months, divides by total post-scheduled exposure, then annualizes the ratio.\\
-Vol multipliers & Default \code{0.25:2:0.25}. Multiply fitted short-rate $\sigma$, keeping $\kappa$ fixed. Price uses base OAS. OAS at market re-solves against each available quote. This scan bypasses swaption refitting.\\
+Vol multipliers & Default \code{0.25:2:0.25}. Multiply fitted short-rate $\sigma$, and, in G2++, $\eta$ by the same factor. Keep mean reversions fixed. Price uses base OAS. OAS at market re-solves against each available quote. This scan bypasses swaption refitting.\\
 Speed multipliers & Default \code{0.5:2:0.25}. Scale turnover and refi maximum together, constant CPR or PSA speed. CPR parameters cap at 0.99. Midpoint, slope, seasoning and burnout remain fixed. Compare $\Delta$ with the unit multiplier.\\
 Paths / horizon & \code{Paths.razor} defaults to 4,096 paths and 30 display years. Horizon changes the plotted window. The calculation still values the full term.\\
 Rate and CPR fans & \code{PathStatistics.Analyze} reconstructs the mortgage proxy from $r_i-\alpha_i$ and recovers speed from cash flows. Bands show pointwise 5/25/50/75/95 percentiles. Joining percentiles across time does not produce one simulated path.\\

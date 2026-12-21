@@ -629,11 +629,11 @@ with prices instead of speeds as data.
   \item \textbf{Same incentive in history and simulation.} History uses PMMS; the kernel uses its simulated mortgage
         rate (a Treasury yield plus a spread). The spread should be set so that the simulated rate equals PMMS today
         (the Data page's ``Use this market'' does this), otherwise every incentive is shifted and the midpoint with it.
-  \item \textbf{Same lag.} A lag used in calibration but not in pricing makes the model react to rates one or two months
-        early.
-  \item \textbf{Burnout at the start.} The kernel starts every pool at $b=0$. A seasoned pool that has already been in
-        the money has $b>0$ in history; with $\beta>0$ fitted the simulation will then prepay faster at first than
-        history suggests. Either fit without burnout for seasoned collateral or treat early projected speeds with care.
+  \item \textbf{Same lag.} Pricing consumes contemporaneous incentive. Use a converged zero-lag fit. The request mapper rejects exported nonzero incentive lags.
+  \item \textbf{Burnout at the start.} For a seasoned pool with active burnout, supply \path{collateral.initialBurnout} in rate-years. In the database route, when this field is absent, the engine groups active fixed-rate loans by first payment and note rate. It sums positive incentive divided by twelve through the collateral snapshot using monthly PMMS available by valuation, then weights by current balance. Missing required months fail. Explicit zero deliberately resets exposure.
+  \item \textbf{Aggregation error.} For normalized balance weights $w_j$ and exposures $b_j$, convexity implies
+  $\exp(-\beta\sum_j w_j b_j)\leq\sum_j w_j\exp(-\beta b_j)$.
+  Even with equal current incentive, applying decay to mean burnout can understate the average refinancing multiplier. Compare narrower cohorts and verify publication dates and revisions separately.
   \item \textbf{Regimes.} The 2020--21 refinancing wave (record-low rates, capacity limits at originators, streamlined
         refinancing), policy changes (fees, LLPAs, forbearance), technology (faster digital refinancing) and the
         lock-in of 2023--24 are not in the model. A calibration spanning several regimes averages them; weighting recent
