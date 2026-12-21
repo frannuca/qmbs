@@ -1,6 +1,31 @@
 # Production review of agency MBS pricing and stress
 
-Reviewed revision `b802abf11f8b38ecf81e4a731e14bbe6db7a553a`. This is an engineering review of selected pricing, calibration, data and risk paths. The findings below describe that revision. The documentation changes leave runtime behaviour unchanged.
+## Implementation and migration
+
+The six code findings below have regression coverage in [ProductionRiskTests](../tests/Qmbs.Tests/ProductionRiskTests.cs) and [DataTests](../tests/Qmbs.Tests/DataTests.cs). The original review is preserved below to explain the failure modes. Use the [current worked example](METHODOLOGY.md) for expected outputs.
+
+| Area | Current behaviour | Migration |
+|---|---|---|
+| Scenario spreads | Profile solves once per quoted security at the base curve and keeps those spreads across shocks. | For a flat spread scan, remove marketPrices and specify oas as a decimal. |
+| Input validation | Unknown, zero-face or invalid quotes fail. Duplicate JSON properties and unsupported curve, discounting and proxy conventions fail. | Match security names exactly. For partial quoting, omit unquoted IDs. |
+| Seasoned collateral | Both static and simulated projections start from the same positive incentive exposure in rate-years. | See below for explicit and database inputs. |
+| Calibration | Nonconvergence, penalized optima, duplicate nodes and underspecified joint fits fail. The Jamshidian solve checks its status. | Treat failures as unavailable prices. Investigate inputs before rerunning. |
+| Key-rate labels | Invariant round-trip tenor values preserve separate buckets. | Accept more than two fractional digits before Y. |
+| Sampling error | PriceEstimate.StdError and SecurityValuation.StdError are nullable. | With fewer than two independent observations, display unavailable. An antithetic pair is one observation. |
+
+### Initial exposure and history
+
+For a seasoned explicit pool with positive burnout coefficient and active refinancing, supply `collateral.initialBurnout` as the sum of prior monthly positive incentives divided by 12. A value of zero deliberately resets history. The kernel Python helper accepts `initial_burnout`. Lagged calibration exports retain the lag so pricing can reject incompatible fits. Use a zero-lag fit for the current projection model.
+
+For a database cohort with active burnout and no explicit override, the mapper reconstructs exposure from first payment through the collateral as-of month. It uses MORTGAGE30US monthly observations dated no later than valuation, grouped fixed note rates and current UPB weights. Missing required months fail. This is a representative-pool approximation. Applying exponential decay to average exposure differs from averaging loan-level decays. Check dispersion and stratify pools where material. Supply a separately reconstructed exposure for changing note rates. Confirm snapshot freshness, publication times and data revisions separately.
+
+### Remaining release work
+
+Run independent cash-flow and market benchmarks, approve calibration tolerances and fallback policy, verify dated data provenance, and compare scenario P&L against desk systems. These controls require production inputs. The regression cases establish internal consistency.
+
+## Historical findings at b802abf
+
+Reviewed revision `b802abf11f8b38ecf81e4a731e14bbe6db7a553a`. This is an engineering review of selected pricing, calibration, data and risk paths. The findings below describe that revision. This section describes the original behaviour and proposed controls at that commit.
 
 **Recommendation:** keep the reviewed workflows in parallel valuation until the applicable controls below pass. The illustrative UMBS example tests internal consistency. Approval for independent pricing requires separate cash-flow, market and risk benchmarks.
 

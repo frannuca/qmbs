@@ -82,6 +82,7 @@ public static class G2Calibration
 
     public static HullWhiteCalibration Fit(G2Model start, IReadOnlyList<SwaptionQuote> quotes, string mode)
     {
+        HullWhiteCalibrator.Validate(quotes);
         int n = mode.ToLowerInvariant() switch
         {
             "sigma" => 1, "kappasigma" => 2, "all" => 5,
@@ -113,10 +114,11 @@ public static class G2Calibration
         }
         if (Loss(initial[..n]) >= 1e15) throw new ArgumentException("G2++ initial parameters outside calibration range.");
         var fit = NelderMead.Minimize(Loss, initial[..n], steps[..n], 1e-9, 2500);
-        if (!fit.Converged && fit.Value > 1e-12) throw new InvalidOperationException("G2++ fit did not converge. Try different initial parameters.");
+        if (!fit.Converged || !double.IsFinite(fit.Value) || fit.Value >= 1e15) throw new InvalidOperationException("G2++ fit did not converge. Try different initial parameters.");
         var model = Model(fit.Arguments);
         var vols = quotes.Select(q => ModelAtmVol(model, q)).ToArray();
         double rmse = 1e4 * Math.Sqrt(vols.Zip(quotes, (v, q) => Math.Pow(v - q.NormalVol, 2)).Average());
+        Guard.NonNegative(rmse);
         return new HullWhiteCalibration(model.Kappa, model.Sigma, rmse, vols) { B = model.B, Eta = model.Eta, Rho = model.Rho };
     }
 }

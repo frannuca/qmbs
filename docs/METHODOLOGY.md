@@ -86,7 +86,7 @@ For a CMO, pay the planned amortization class (PAC) to its target, then non-PAC 
 
 ## 7. Reconcile a stress before aggregating it
 
-**Start at zero.** At revision `b802abf`, [Value and AddRisk](../src/Qmbs.Pricing/Valuation.cs) use the fitted spread for each quoted security. [DeskEngine.RateShocks](../src/Qmbs.Desk/DeskEngine.cs) carries those spreads forward. CLI `profile` applies the single request OAS, which defaults to zero even when a market price is supplied. Use the same seed, path count, model and spreads throughout.
+**Start at zero.** [Value, AddRisk and Profile](../src/Qmbs.Pricing/Valuation.cs) and [DeskEngine.RateShocks](../src/Qmbs.Desk/DeskEngine.cs) hold each quoted security at its fitted base OAS. Unquoted rows use the request OAS. Use the same seed, path count, model and spreads throughout. A quote key must match the security name exactly.
 
 Run this diagnostic from the same shell as above.
 
@@ -94,7 +94,7 @@ Run this diagnostic from the same shell as above.
 dotnet "$Q" profile examples/umbs30_hullwhite.json --shifts -100:100:25 --json
 ```
 
-For the second column below leave the request unchanged. For the third, make a copy, remove `marketPrices` and set the top-level `"oas": 0.012794361625662758`. Run the command on the copy. For multiple quoted tranches use the desk's per-security spreads. A single scalar cannot represent different fitted spreads.
+The unchanged request produces the third column. For the second column remove `marketPrices` and set `oas` to 0. As a cross-check for this single pass-through, remove the quote and set `oas` to 0.012794361625662758. This should reproduce the third column. A single scalar cannot generally match multiple quoted tranches.
 
 | Parallel zero shift (bp) | Request OAS 0 | Fitted OAS | Long 10m P&L at fitted OAS |
 |---:|---:|---:|---:|
@@ -131,8 +131,8 @@ Construct custom joint shocks in the pricing API. Preserve base security spreads
 - **Data.** Record the commit, input snapshot, source and publication times, pool factor, current face, WAC, WAM, WALA, settlement and price convention. The engine assumes settlement at valuation with no accrued interest. Reconcile delayed payments, accrued interest and agency calendars independently.
 - **Behaviour.** Match historical cohorts by age and incentive. Compute realized SMM using principal remaining after scheduled amortization. Separate voluntary payoffs from buyouts and data exits. Fit on earlier months and compare held-out CPR and WAL by cohort, including rate reversals. Record missing coverage.
 - **Numerics.** Repeat at 8,192 and 32,768 paths across independent seeds. Within a run pair each shocked path with its base path, then average antithetic partners. Estimate P&L error from the sample standard deviation of these pair means divided by the square root of the pair count. Repeating a seed checks reproducibility. Changing seeds measures sampling variation.
-- **Release exercise.** Deliver a ledger, calibration residuals, base-to-stress table and independent benchmark comparison. Agree tolerances for each instrument and purpose before testing. Investigate differences in cash flows before attributing them to spreads. Use the [production review](PRODUCTION_REVIEW.md) to identify remaining code changes.
+- **Release exercise.** Deliver a ledger, calibration residuals, base-to-stress table and independent benchmark comparison. Agree tolerances for each instrument and purpose before testing. Investigate differences in cash flows before attributing them to spreads. Use the [production review](PRODUCTION_REVIEW.md) for input changes and remaining validation work.
 
-**Seasoned pool exercise.** Compare [historical cells](../src/Qmbs.Data/Analytics/PrepaymentCells.cs) and the [structural fit](../src/Qmbs.Desk/PrepaymentCalibrator.cs) with the pricing kernel. Hold out the latest months, inspect convergence and compare exposure-weighted errors by incentive and age. The historical fit can include prior burnout and a lagged incentive. At the reviewed revision the projection starts with zero burnout and uses contemporaneous incentive. Quantify that difference before transferring fitted parameters.
+**Seasoned pool exercise.** Compare [historical cells](../src/Qmbs.Data/Analytics/PrepaymentCells.cs) and the [structural fit](../src/Qmbs.Desk/PrepaymentCalibrator.cs) with the pricing kernel. Hold out the latest months, inspect convergence and compare exposure-weighted errors by incentive and age. The historical fit can include prior burnout and a lagged incentive. Projection uses contemporaneous incentive. Refit with zero lag before pricing. The explicit examples set `collateral.initialBurnout` to zero to preserve the controlled exercise. Try 0.02 instead (two years of 100 bp incentive), remove the price target, hold OAS fixed and compare first-year CPR, WAL and price. A fixed market price would hide the impact in the solved spread.
 
 For implementation details continue to the [architecture map](ARCHITECTURE.md).

@@ -127,12 +127,13 @@ public sealed class LoanDatabase : IDisposable
     }
 
     /// <summary>Monthly averages of a series keyed by yyyymm (e.g. the PMMS rate for each performance month).</summary>
-    public IReadOnlyDictionary<int, double> MonthlyAverages(string seriesId)
+    public IReadOnlyDictionary<int, double> MonthlyAverages(string seriesId, DateOnly? through = null)
     {
         using var cmd = Prepare("""
             SELECT CAST(substr(obs_date, 1, 4) || substr(obs_date, 6, 2) AS INTEGER) AS ym, AVG(value)
-            FROM market_series WHERE series_id = $s GROUP BY ym;
-            """, "$s");
+            FROM market_series WHERE series_id = $s AND obs_date <= $end GROUP BY ym;
+            """, "$s", "$end");
+        cmd.Parameters[1].Value = (through ?? DateOnly.MaxValue).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         cmd.Parameters[0].Value = seriesId;
         using var r = cmd.ExecuteReader();
         var result = new Dictionary<int, double>();

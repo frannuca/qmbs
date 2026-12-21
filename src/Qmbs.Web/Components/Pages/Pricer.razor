@@ -210,6 +210,7 @@
                         <ScaledInput Label="Midpoint" Unit="bp" Scale="10000" Value="Dto.Prepayment.RefiMidpoint ?? d.RefiMidpoint" ValueChanged="v => Set(() => Dto.Prepayment.RefiMidpoint = v)" Hint="Incentive at which refinancing runs at half its maximum" />
                         <ScaledInput Label="Slope" Value="Dto.Prepayment.RefiSlope ?? d.RefiSlope" ValueChanged="v => Set(() => Dto.Prepayment.RefiSlope = v)" Hint="Steepness of the S-curve per unit incentive" />
                         <ScaledInput Label="Ramp" Unit="months" Value="Dto.Prepayment.RampMonths ?? d.RampMonths" ValueChanged="v => Set(() => Dto.Prepayment.RampMonths = v)" />
+                        <ScaledInput Label="Initial burnout (rate-years)" Nullable="true" Hint="For a database cohort leave blank to reconstruct from PMMS. Use zero only for an intentional reset." Value="Dto.Collateral.InitialBurnout" ValueChanged="v => Set(() => Dto.Collateral.InitialBurnout = v)" />
                         <ScaledInput Label="Burnout β" Value="Dto.Prepayment.BurnoutBeta ?? d.BurnoutBeta" ValueChanged="v => Set(() => Dto.Prepayment.BurnoutBeta = v)" />
                         <label class="field">
                             <span>Seasonality</span>

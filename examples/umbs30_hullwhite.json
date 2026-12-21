@@ -39,7 +39,7 @@
     },
     "mortgageRate": { "kind": "tenorYield", "tenorYears": 10, "spread": 0.018 }
   },
-  "collateral": { "id": "UMBS30-5.5", "balance": 10000000, "wac": 0.0625, "netCoupon": 0.055, "wam": 352, "wala": 8, "paymentDelayDays": 24 },
+  "collateral": { "id": "UMBS30-5.5", "balance": 10000000, "wac": 0.0625, "netCoupon": 0.055, "wam": 352, "wala": 8, "initialBurnout": 0, "paymentDelayDays": 24 },
   "structure": { "type": "passThrough" },
   "prepayment": {
     "type": "refinance",

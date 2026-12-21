@@ -1,6 +1,6 @@
 # Architecture and methodology
 
-Start with the [methodology learning plan](METHODOLOGY.md) for worked examples and the [production review](PRODUCTION_REVIEW.md) for open issues. Use this map to locate the implementation at each stage.
+Start with the [methodology learning plan](METHODOLOGY.md) for worked examples and the [production review](PRODUCTION_REVIEW.md) for migration and validation. Use this map to locate the implementation at each stage.
 
 ## Reading the model alongside the UI
 
@@ -76,7 +76,7 @@ editable request, the last valuation and the analyses run on it; work runs on th
 6. **Analytics** — OAS (Brent on fixed paths), Z-spread on the σ = 0 path, option cost, effective
    duration/convexity and key-rate durations by re-simulating shifted curves with common random numbers.
 
-**Scenario convention.** At the reviewed revision, CLI profile uses one request OAS even when marketPrices is present. Desk rate shocks and effective risk use each security's base spread. Follow the [zero-shock check](METHODOLOGY.md) before comparing prices.
+**Scenario convention.** CLI profile, desk rate shocks and effective risk all hold each quoted security at its own unshifted OAS. The request spread applies to unquoted securities. Follow the [zero-shock check](METHODOLOGY.md) before comparing prices.
 
 ## Theory-to-code map
 

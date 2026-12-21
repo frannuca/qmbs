@@ -52,9 +52,9 @@ public class MonteCarloPricing
     public void Step3_The_standard_error_falls_like_one_over_root_paths()
     {
         // Prop. 8.1: SE = s/√n. Four times the paths, half the error.
-        double se1 = Engine.Price(Simulate(4000), Simulate(4000).Securities[0], 0, true).StdError;
+        double se1 = Engine.Price(Simulate(4000), Simulate(4000).Securities[0], 0, true).StdError!.Value;
         var big = Simulate(16000);
-        double se4 = Engine.Price(big, big.Securities[0], 0, true).StdError;
+        double se4 = Engine.Price(big, big.Securities[0], 0, true).StdError!.Value;
         Assert.Equal(2.0, se1 / se4, 0.3);
     }
 
@@ -65,8 +65,8 @@ public class MonteCarloPricing
         // monotone in the rate shocks. The error is estimated on pair averages, never on the raw paths.
         var plain = Simulate(8000, antithetic: false);
         var anti = Simulate(8000, antithetic: true);
-        double sePlain = Engine.Price(plain, plain.Securities[0], 0, false).StdError;
-        double seAnti = Engine.Price(anti, anti.Securities[0], 0, true).StdError;
+        double sePlain = Engine.Price(plain, plain.Securities[0], 0, false).StdError!.Value;
+        double seAnti = Engine.Price(anti, anti.Securities[0], 0, true).StdError!.Value;
         Assert.True(seAnti < 0.6 * sePlain, $"antithetic {seAnti} vs plain {sePlain}");
     }
 

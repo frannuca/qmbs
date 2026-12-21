@@ -223,7 +223,7 @@ internal static class DataCommands
         var m = cal.Model;
         var prepayment = new PrepaymentDto
         {
-            Type = "refinance", TurnoverCpr = Math.Round(m.TurnoverCpr, 5), RefiMaxCpr = Math.Round(m.RefiMaxCpr, 5),
+            Type = "refinance", IncentiveLagMonths = o.Lag ?? 0, TurnoverCpr = Math.Round(m.TurnoverCpr, 5), RefiMaxCpr = Math.Round(m.RefiMaxCpr, 5),
             RefiMidpoint = Math.Round(m.RefiMidpoint, 6), RefiSlope = Math.Round(m.RefiSlope, 2), RampMonths = Math.Round(m.RampMonths, 2),
             BurnoutBeta = Math.Round(m.BurnoutBeta, 3), SeasonalityValues = m.Seasonality.Select(v => Math.Round(v, 4)).ToArray(),
         };

@@ -69,8 +69,8 @@ public class PricingTests
     public void Antithetic_sampling_reduces_standard_error()
     {
         var svc = Fixtures.Service();
-        double anti = svc.Value(ToyRequest(0.05)).Securities[0].StdError;
-        double plain = svc.Value(ToyRequest(0.05) with { Settings = Fixtures.ToySettings(8000, antithetic: false) }).Securities[0].StdError;
+        double anti = svc.Value(ToyRequest(0.05)).Securities[0].StdError!.Value;
+        double plain = svc.Value(ToyRequest(0.05) with { Settings = Fixtures.ToySettings(8000, antithetic: false) }).Securities[0].StdError!.Value;
         Assert.True(anti < plain, $"antithetic {anti} vs plain {plain}");
     }
 

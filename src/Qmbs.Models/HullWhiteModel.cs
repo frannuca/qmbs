@@ -88,7 +88,10 @@ public sealed class HullWhiteModel : IShortRateModel
             return v - 1.0;
         }
         var (lo, hi) = Bracketing.Expand(BondValue, -0.05, 0.05);
-        double xStar = BrentRootFinder.Instance.Solve(BondValue, lo, hi, new SolverOptions(1e-14, 1e-15)).Root;
+        var root = BrentRootFinder.Instance.Solve(BondValue, lo, hi, new SolverOptions(1e-14, 1e-15));
+        if (!root.Converged || !double.IsFinite(root.Root) || !double.IsFinite(root.FunctionValue))
+            throw new InvalidOperationException("Jamshidian root solve failed.");
+        double xStar = root.Root;
 
         double price = 0;
         for (int i = 0; i < n; i++)

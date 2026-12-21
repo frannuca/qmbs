@@ -16,7 +16,10 @@ namespace Qmbs.Data.Analytics;
 /// </param>
 public sealed record PoolOptions(
     int? AsOf = null, int? NotAfter = null, double? NetCoupon = null, double FeeStrip = 0.0075,
-    int? MaxDelinquencyMonths = 3, int PaymentDelayDays = PaymentDelays.Umbs, string? Id = null);
+    int? MaxDelinquencyMonths = 3, int PaymentDelayDays = PaymentDelays.Umbs, string? Id = null)
+{
+    public DateOnly? BurnoutThrough { get; init; }
+}
 
 /// <summary>A cohort aggregated into one representative loan, with descriptive statistics.</summary>
 public sealed record CohortPool(
@@ -35,11 +38,15 @@ public static class CohortPoolBuilder
         int asOf = options.AsOf ?? LatestPeriod(db, filter, options.NotAfter)
             ?? throw new InvalidDataException($"No performance data for cohort '{filter.Describe()}'.");
 
-        var sql = new StringBuilder("""
+        if (options.NotAfter is int limit && asOf > limit)
+            throw new InvalidDataException("Cohort as-of is later than valuation.");
+        const string aggregates = """
             SELECT COUNT(*), SUM(m.upb), SUM(m.upb * m.rate), SUM(m.upb * m.remaining_months), SUM(m.upb * m.loan_age),
                    SUM(l.orig_upb), SUM(CASE WHEN l.fico IS NOT NULL THEN m.upb * l.fico END), SUM(CASE WHEN l.fico IS NOT NULL THEN m.upb END),
                    SUM(CASE WHEN l.ltv IS NOT NULL THEN m.upb * l.ltv END), SUM(CASE WHEN l.ltv IS NOT NULL THEN m.upb END),
                    SUM(CASE WHEN m.upb_reported = 1 THEN m.upb ELSE 0 END)
+            """;
+        var sql = new StringBuilder("""
             FROM loan_month m JOIN loan l ON l.loan_id = m.loan_id
             WHERE m.period = $asof AND m.zero_balance_code IS NULL AND m.upb > 0 AND m.remaining_months > 0
             """);
@@ -51,7 +58,7 @@ public static class CohortPoolBuilder
         }
         filter.AppendSql(sql, parameters);
 
-        using var r = db.Reader(sql.ToString(), [.. parameters]);
+        using var r = db.Reader(aggregates + " " + sql, [.. parameters]);
         r.Read();
         long loans = r.GetInt64(0);
         if (loans == 0) throw new InvalidDataException($"Cohort '{filter.Describe()}' has no active loans in {YearMonth.Format(asOf)}.");
@@ -65,6 +72,29 @@ public static class CohortPoolBuilder
         string id = options.Id ?? $"{description} @{YearMonth.Format(asOf)}";
         double netCoupon = options.NetCoupon ?? Math.Max(0, wac - options.FeeStrip);
         var pool = new MortgagePool(id, balance, wac, netCoupon, wam, wala, options.PaymentDelayDays);
+        if (options.BurnoutThrough is DateOnly cutoff)
+        {
+            // Same active loans and filters as the pool. Group fixed-rate loans before replaying PMMS.
+            var rates = db.MonthlyAverages("MORTGAGE30US", cutoff);
+            var groups = "SELECT l.first_payment, m.rate, SUM(m.upb) " +
+                sql +
+                " GROUP BY l.first_payment, m.rate";
+            using var rows = db.Reader(groups, [.. parameters]);
+            double weighted = 0;
+            while (rows.Read())
+            {
+                int first = rows.GetInt32(0);
+                double rate = rows.GetDouble(1), exposure = 0;
+                for (int month = first; month <= asOf; month = YearMonth.AddMonths(month, 1))
+                {
+                    if (!rates.TryGetValue(month, out double pmms))
+                        throw new InvalidDataException($"Missing MORTGAGE30US for {month}. Supply collateral.initialBurnout explicitly.");
+                    exposure += Math.Max(rate - pmms / 100, 0) / 12;
+                }
+                weighted += rows.GetDouble(2) * exposure;
+            }
+            pool = pool with { InitialBurnout = weighted / balance };
+        }
         pool.Validate();
         return new CohortPool(pool, asOf, loans, r.GetDouble(5), Ratio(6, 7), Ratio(8, 9), r.GetDouble(10) / balance, description);
     }

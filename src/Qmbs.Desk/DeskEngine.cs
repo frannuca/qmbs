@@ -92,7 +92,7 @@ public sealed class DeskEngine(ValuationService service)
         var rows = new List<StackRow>();
         foreach (double c in coupons)
         {
-            var p = new MortgagePool($"{c * 100:0.0#}", pool.Balance, c + gross, c, pool.Wam, pool.Wala, pool.PaymentDelayDays);
+            var p = new MortgagePool($"{c * 100:0.0#}", pool.Balance, c + gross, c, pool.Wam, pool.Wala, pool.PaymentDelayDays) { InitialBurnout = pool.InitialBurnout };
             var request = new ValuationRequest(new PassThrough(p), deal.Request.Prepayment, deal.Request.Market, settings, null, oas);
             var v = Service.Value(request).Securities[0];
             var sc = Engine.Simulate(request.Structure, request.Prepayment, request.Market, settings);

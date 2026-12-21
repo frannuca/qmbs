@@ -26,7 +26,7 @@ public sealed record PricingSettings(
             double prev = 0;
             foreach (double k in KeyRateTenors)
             {
-                if (!(k > prev)) throw new ArgumentException("Key-rate tenors must be positive and increasing.");
+                if (!double.IsFinite(k) || !(k > prev)) throw new ArgumentException("Key-rate tenors must be positive and increasing.");
                 prev = k;
             }
         }

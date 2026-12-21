@@ -19,6 +19,7 @@ public sealed class ManagedKernel : IMbsKernel
     public PathSet Simulate(PoolSpec pool, RatePathSpec rates, PrepaymentSpec prepayment, SimulationSpec simulation)
     {
         pool.Validate();
+        pool.ValidateBurnout(prepayment);
         rates.Validate();
         prepayment.Validate();
         simulation.Validate();
@@ -48,7 +49,7 @@ public sealed class ManagedKernel : IMbsKernel
         double sy = second == null ? 0 : OuStdDev(second.B, second.Eta, rates.Dt);
         double corr = second?.InnovationCorrelation ?? 0;
         double independent = Math.Sqrt(Math.Max(0, 1 - corr * corr));
-        double x = 0, y = 0, balance = pool.Balance, burn = 0;
+        double x = 0, y = 0, balance = pool.Balance, burn = pool.InitialBurnout ?? 0;
         for (int i = 0; i < steps; i++)
         {
             double r = rates.Alpha[i] + x;
