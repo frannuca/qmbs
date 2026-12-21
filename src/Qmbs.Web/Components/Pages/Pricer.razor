@@ -118,14 +118,29 @@
             <div class="grid2">
                 <label class="field">
                     <span>Model</span>
-                    <select @bind="Dto.Market.RateModel.Type" @bind:after="Edited">
+                    <select @bind="Dto.Market.RateModel.Type" @bind:after="ChangeModel">
                         <option value="hullWhite">Hull–White 1F</option>
+                        <option value="g2pp">Hull–White 2F (G2++)</option>
                         <option value="vasicekToy">Vasicek (toy)</option>
                     </select>
                 </label>
                 <ScaledInput Label="κ mean reversion" Value="Dto.Market.RateModel.Kappa" ValueChanged="v => Set(() => Dto.Market.RateModel.Kappa = v ?? Dto.Market.RateModel.Kappa)" />
-                <ScaledInput Label="σ" Unit="bp/yr" Scale="10000" Value="Dto.Market.RateModel.Sigma" ValueChanged="v => Set(() => Dto.Market.RateModel.Sigma = v ?? Dto.Market.RateModel.Sigma)" Disabled="@(Dto.Market.RateModel.Calibrate is not null)" Hint="Normal short-rate volatility; overwritten when calibrating" />
+                <ScaledInput Label="σ" Unit="bp/√yr" Scale="10000" Value="Dto.Market.RateModel.Sigma" ValueChanged="v => Set(() => Dto.Market.RateModel.Sigma = v ?? Dto.Market.RateModel.Sigma)" Hint="First factor volatility or calibration starting value" />
+                @if (Two)
+                {
+                    <ScaledInput Label="b mean reversion" Value="Rate.B" ValueChanged="v => Set(() => Rate.B = v ?? Rate.B)" />
+                    <ScaledInput Label="η" Unit="bp/√yr" Scale="10000" Value="Rate.Eta" ValueChanged="v => Set(() => Rate.Eta = v ?? Rate.Eta)" />
+                    <ScaledInput Label="ρ correlation" Value="Rate.Rho" ValueChanged="v => Set(() => Rate.Rho = v ?? Rate.Rho)" />
+                }
             </div>
+            @if (Rate.Type != "vasicekToy")
+            {
+                <div class="btn-row">
+                    <button class="btn small" @onclick="Synthetic">Replace with synthetic grid</button>
+                    <a href="data">Stored quotes</a>
+                </div>
+                @if (_panelError != null) { <p class="error">@_panelError</p> }
+            }
             @if (Dto.Market.RateModel.Calibrate is { } cal)
             {
                 <div class="grid2">
@@ -134,10 +149,12 @@
                         <select @bind="cal.Mode" @bind:after="Edited">
                             <option value="sigma">σ only</option>
                             <option value="kappaSigma">κ and σ</option>
+                            @if (Two) { <option value="all">All five parameters</option> }
                         </select>
                     </label>
                     <label class="field check"><input type="checkbox" checked @onchange="() => Set(() => Dto.Market.RateModel.Calibrate = null)" /> <span>use calibration</span></label>
                 </div>
+                <p class="note">@(cal.Source ?? "Request quotes") @cal.QuoteDate?.ToString("yyyy-MM-dd") · @cal.Swaptions.Count nodes. Fitted fields are starting guesses. @(Two ? "Full fit needs b > κ and several tenors." : "")</p>
                 <table class="mini">
                     <thead><tr><th>Expiry</th><th>Tenor</th><th>Normal vol bp</th></tr></thead>
                     <tbody>
@@ -146,7 +163,7 @@
                             <tr>
                                 <td>@sw.Expiry</td>
                                 <td>@sw.Tenor</td>
-                                <td><input class="cell" type="number" step="any" value="@sw.NormalVolBp.ToString(CultureInfo.InvariantCulture)" @onchange="e => SetRate(e, v => sw.NormalVolBp = v, 1)" /></td>
+                                <td><input class="cell" type="number" step="any" value="@sw.NormalVolBp.ToString(CultureInfo.InvariantCulture)" @onchange="e => SetRate(e, v => EditVol(cal, sw, v), 1)" /></td>
                             </tr>
                         }
                     </tbody>
@@ -250,7 +267,7 @@
                 <Tile Label="Refi incentive" Value="@Fmt.Bp(deal.Market.Incentive)" Unit="bp" Sub="@($"WAC {Fmt.Pct(deal.Market.Pool.Wac)} vs mtg {Fmt.Pct(deal.Market.MortgageRate)}")" Tone="@(deal.Market.Incentive > 0.005 ? "warn" : null)" />
             </div>
 
-            <Card Title="Securities" Subtitle="@($"{deal.Report.Paths:N0} paths · {deal.Report.RateModel} (κ {deal.Market.Kappa:F4}, σ {deal.Market.Sigma * 1e4:F1}bp) · {deal.Report.PrepaymentModel} · {deal.Report.ElapsedMs:N0} ms")">
+            <Card Title="Securities" Subtitle="@($"{deal.Report.Paths:N0} paths · {deal.Report.RateModel} (κ {deal.Market.Kappa:F4}, σ {deal.Market.Sigma * 1e4:F1}bp{SecondLabel(deal)}) · {deal.Report.PrepaymentModel} · {deal.Report.ElapsedMs:N0} ms")">
                 <div class="table-wrap">
                     <table class="data">
                         <thead>
@@ -307,9 +324,9 @@
                 <Card Title="Initial curve" Subtitle="Continuously compounded zero rate and 1-month forward; dashed: today's mortgage rate">
                     <Chart Series="CurveSeries(deal)" XLabel="years" YFormat="@(y => (y * 100).ToString("0.00", CultureInfo.InvariantCulture) + "%")" />
                 </Card>
-                @if (deal.Calibration is { } c && Dto.Market.RateModel.Calibrate is { } q && q.Swaptions.Count == c.ModelVols.Count)
+                @if (deal.Calibration is { } c && deal.Dto.Market.RateModel.Calibrate is { } q && q.Swaptions.Count == c.ModelVols.Count)
                 {
-                    <Card Title="Vol calibration" Subtitle="@($"κ {c.Kappa:F4}, σ {c.Sigma * 1e4:F1}bp, RMSE {c.RmseBp:F2}bp")">
+                    <Card Title="Vol calibration" Subtitle="@($"κ {c.Kappa:F4}, σ {c.Sigma * 1e4:F1}bp{SecondLabel(deal)}, RMSE {c.RmseBp:F2}bp")">
                         <table class="data">
                             <thead><tr><th>Expiry × tenor</th><th>Market bp</th><th>Model bp</th><th>Error bp</th></tr></thead>
                             <tbody>
@@ -327,6 +344,38 @@
 </div>
 
 @code {
+    private RateModelDto Rate => Dto.Market.RateModel;
+    private bool Two => Rate.Type.Equals("g2pp", StringComparison.OrdinalIgnoreCase);
+    private string? _panelError;
+    private static string SecondLabel(PricedDeal d) => d.Request.Market.RateModel is Qmbs.Models.G2Model g
+        ? $", b {g.B:F4}, η {g.Eta * 1e4:F1}bp, ρ {g.Rho:F4}" : "";
+
+    private void ChangeModel()
+    {
+        _panelError = null;
+        if (!Two && Rate.Calibrate?.Mode == "all") Rate.Calibrate.Mode = "kappaSigma";
+        if (Rate.Type == "vasicekToy")
+        {
+            Rate.Calibrate = null;
+            Dto.Market.MortgageRate.Kind = "shortRateProxy";
+            Dto.Market.MortgageRate.SpreadFromDatabase = null;
+        }
+        Edited();
+    }
+
+    private static void EditVol(CalibrationDto cal, SwaptionDto node, double value)
+    {
+        node.NormalVolBp = value;
+        cal.Source = "Edited quotes";
+    }
+
+    private void Synthetic()
+    {
+        _panelError = null;
+        try { Rate.Calibrate = CalibrationPanels.Synthetic(RequestMapper.BuildCurve(Dto), Two); Edited(); }
+        catch (Exception e) when (e is not OutOfMemoryException) { _panelError = e.Message; }
+    }
+
     private string? _selected;
     private RequestDto Dto => Ws.Dto;
 

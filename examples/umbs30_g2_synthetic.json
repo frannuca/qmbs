@@ -1,0 +1,244 @@
+{
+  "valuationDate": "2026-12-18",
+  "market": {
+    "curve": {
+      "quotes": [
+        {
+          "type": "deposit",
+          "tenor": "1M",
+          "rate": 0.039,
+          "fixedFrequency": 1
+        },
+        {
+          "type": "deposit",
+          "tenor": "3M",
+          "rate": 0.0385,
+          "fixedFrequency": 1
+        },
+        {
+          "type": "deposit",
+          "tenor": "6M",
+          "rate": 0.0378,
+          "fixedFrequency": 1
+        },
+        {
+          "type": "swap",
+          "tenor": "1Y",
+          "rate": 0.0368,
+          "fixedFrequency": 1
+        },
+        {
+          "type": "swap",
+          "tenor": "2Y",
+          "rate": 0.0352,
+          "fixedFrequency": 1
+        },
+        {
+          "type": "swap",
+          "tenor": "3Y",
+          "rate": 0.0349,
+          "fixedFrequency": 1
+        },
+        {
+          "type": "swap",
+          "tenor": "5Y",
+          "rate": 0.0353,
+          "fixedFrequency": 1
+        },
+        {
+          "type": "swap",
+          "tenor": "7Y",
+          "rate": 0.0362,
+          "fixedFrequency": 1
+        },
+        {
+          "type": "swap",
+          "tenor": "10Y",
+          "rate": 0.0375,
+          "fixedFrequency": 1
+        },
+        {
+          "type": "swap",
+          "tenor": "15Y",
+          "rate": 0.0388,
+          "fixedFrequency": 1
+        },
+        {
+          "type": "swap",
+          "tenor": "20Y",
+          "rate": 0.0392,
+          "fixedFrequency": 1
+        },
+        {
+          "type": "swap",
+          "tenor": "30Y",
+          "rate": 0.0385,
+          "fixedFrequency": 1
+        }
+      ],
+      "interpolation": "logLinearDiscount"
+    },
+    "rateModel": {
+      "type": "g2pp",
+      "kappa": 0.03,
+      "sigma": 0.009,
+      "b": 0.35,
+      "eta": 0.007,
+      "rho": -0.5,
+      "calibrate": {
+        "mode": "all",
+        "source": "Synthetic G2++",
+        "swaptions": [
+          {
+            "expiry": "1Y",
+            "tenor": "1Y",
+            "normalVolBp": 99.62097533701662
+          },
+          {
+            "expiry": "1Y",
+            "tenor": "2Y",
+            "normalVolBp": 98.4655488321496
+          },
+          {
+            "expiry": "1Y",
+            "tenor": "5Y",
+            "normalVolBp": 95.71020384494992
+          },
+          {
+            "expiry": "1Y",
+            "tenor": "10Y",
+            "normalVolBp": 89.84754378248158
+          },
+          {
+            "expiry": "1Y",
+            "tenor": "20Y",
+            "normalVolBp": 78.50687447807591
+          },
+          {
+            "expiry": "2Y",
+            "tenor": "1Y",
+            "normalVolBp": 98.84445632499776
+          },
+          {
+            "expiry": "2Y",
+            "tenor": "2Y",
+            "normalVolBp": 97.95848586904768
+          },
+          {
+            "expiry": "2Y",
+            "tenor": "5Y",
+            "normalVolBp": 95.20692709807261
+          },
+          {
+            "expiry": "2Y",
+            "tenor": "10Y",
+            "normalVolBp": 89.11497972850867
+          },
+          {
+            "expiry": "2Y",
+            "tenor": "20Y",
+            "normalVolBp": 77.83388551324468
+          },
+          {
+            "expiry": "5Y",
+            "tenor": "1Y",
+            "normalVolBp": 97.1253205682613
+          },
+          {
+            "expiry": "5Y",
+            "tenor": "2Y",
+            "normalVolBp": 96.13088986392893
+          },
+          {
+            "expiry": "5Y",
+            "tenor": "5Y",
+            "normalVolBp": 92.76249068159268
+          },
+          {
+            "expiry": "5Y",
+            "tenor": "10Y",
+            "normalVolBp": 86.20120350627758
+          },
+          {
+            "expiry": "5Y",
+            "tenor": "20Y",
+            "normalVolBp": 75.16506690079854
+          },
+          {
+            "expiry": "10Y",
+            "tenor": "1Y",
+            "normalVolBp": 91.64805707535864
+          },
+          {
+            "expiry": "10Y",
+            "tenor": "2Y",
+            "normalVolBp": 90.39273081651189
+          },
+          {
+            "expiry": "10Y",
+            "tenor": "5Y",
+            "normalVolBp": 86.45605772016211
+          },
+          {
+            "expiry": "10Y",
+            "tenor": "10Y",
+            "normalVolBp": 79.82485940619677
+          },
+          {
+            "expiry": "10Y",
+            "tenor": "20Y",
+            "normalVolBp": 69.18039715443388
+          }
+        ]
+      }
+    },
+    "mortgageRate": {
+      "kind": "tenorYield",
+      "tenorYears": 10,
+      "spread": 0.018
+    }
+  },
+  "collateral": {
+    "id": "UMBS30-5.5",
+    "balance": 10000000,
+    "wac": 0.0625,
+    "netCoupon": 0.055,
+    "wam": 352,
+    "wala": 8,
+    "paymentDelayDays": 24
+  },
+  "structure": {
+    "type": "passThrough"
+  },
+  "prepayment": {
+    "type": "refinance",
+    "turnoverCpr": 0.065,
+    "refiMaxCpr": 0.4,
+    "refiMidpoint": 0.0075,
+    "refiSlope": 180,
+    "rampMonths": 30,
+    "burnoutBeta": 15,
+    "seasonality": "typical"
+  },
+  "simulation": {
+    "paths": 8192,
+    "seed": 20261219,
+    "antithetic": true,
+    "threads": 0,
+    "discounting": "continuous"
+  },
+  "risk": {
+    "compute": true,
+    "shiftBp": 25,
+    "keyRateTenors": [
+      2,
+      5,
+      10,
+      30
+    ]
+  },
+  "marketPrices": {
+    "UMBS30-5.5": 100.5
+  },
+  "oas": 0
+}

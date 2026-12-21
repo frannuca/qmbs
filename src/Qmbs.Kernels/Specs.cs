@@ -53,7 +53,7 @@ public sealed record PrepaymentSpec(
 }
 
 /// <summary>
-/// Discretized one-factor Gaussian short-rate model on a uniform grid t_i = i·Dt.
+/// Discretized Gaussian short-rate model on a uniform grid t_i = i·Dt.
 /// The state x follows an exact Ornstein–Uhlenbeck transition x_{i+1} = e^{−κΔt} x_i + σ√((1−e^{−2κΔt})/2κ) Z_i, x₀ = 0.
 /// Short rate r_i = Alpha[i] + x_i; market mortgage rate R_i = MortgageIntercept[i] + MortgageSlope · x_i.
 /// Both affine maps are produced by the rate model (see Qmbs.Models), so the kernel stays model-agnostic.
@@ -68,8 +68,17 @@ public sealed record RatePathSpec(
     double MortgageSlope,
     DiscountConvention Discounting)
 {
+    public SecondFactor? Second { get; init; }
+
     public void Validate()
     {
+        if (Second is { } f)
+        {
+            Guard.Positive(f.B);
+            Guard.NonNegative(f.Eta);
+            Guard.InRange(f.InnovationCorrelation, -1, 1);
+            Guard.Finite(f.MortgageSlope);
+        }
         Guard.Positive(Steps);
         Guard.Positive(Dt);
         Guard.NonNegative(Kappa);
@@ -79,6 +88,9 @@ public sealed record RatePathSpec(
         if (MortgageIntercept is null || MortgageIntercept.Length < Steps) throw new ArgumentException("MortgageIntercept must cover all steps.");
     }
 }
+
+/// <summary>Correlation of exact discrete OU innovations, distinct from Brownian correlation.</summary>
+public sealed record SecondFactor(double B, double Eta, double InnovationCorrelation, double MortgageSlope);
 
 /// <summary>Monte Carlo controls.</summary>
 /// <param name="Paths">Number of paths (even when antithetic).</param>

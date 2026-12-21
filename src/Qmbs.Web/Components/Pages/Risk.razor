@@ -76,11 +76,11 @@
         @if (Ws.Result<IReadOnlyList<VolRow>>("risk.vol") is { } vol)
         {
             var names = deal.Quoted.Select(s => s.Name).ToList();
-            <Card Title="Volatility" Subtitle="Higher vol makes the borrowers' call worth more: lower price at constant OAS, or a lower OAS for the same market price.">
-                <Chart Series="VolPriceSeries(vol, names)" XLabel="short-rate σ (bp)" YLabel="price at constant OAS" />
+            <Card Title="Volatility" Subtitle="The multiplier scales both G2++ volatilities together. The horizontal axis shows first-factor σ.">
+                <Chart Series="VolPriceSeries(vol, names)" XLabel="factor 1 σ (bp)" YLabel="price at constant OAS" />
                 @if (vol.Any(v => v.OasAtMarket.Count > 0))
                 {
-                    <Chart Series="VolOasSeries(vol, names)" XLabel="short-rate σ (bp)" YLabel="OAS at market price (bp)" />
+                    <Chart Series="VolOasSeries(vol, names)" XLabel="factor 1 σ (bp)" YLabel="OAS at market price (bp)" />
                 }
                 <table class="data">
                     <thead><tr><th>σ ×</th><th>σ bp</th>@foreach (var n in names) { <th>@n</th><th>OAS @@ mkt</th> }</tr></thead>

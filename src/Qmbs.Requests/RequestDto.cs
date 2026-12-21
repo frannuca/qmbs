@@ -88,6 +88,9 @@ public sealed class RateModelDto
     public string Type { get; set; } = "hullWhite";
     public double Kappa { get; set; } = 0.03;
     public double Sigma { get; set; } = 0.009;
+    public double B { get; set; } = 0.35;
+    public double Eta { get; set; } = 0.007;
+    public double Rho { get; set; } = -0.5;
     public CalibrationDto? Calibrate { get; set; }
 }
 
@@ -95,6 +98,8 @@ public sealed class CalibrationDto
 {
     /// <summary>"sigma" (κ fixed) or "kappaSigma".</summary>
     public string Mode { get; set; } = "sigma";
+    public string? Source { get; set; }
+    public DateOnly? QuoteDate { get; set; }
     public List<SwaptionDto> Swaptions { get; set; } = [];
 }
 

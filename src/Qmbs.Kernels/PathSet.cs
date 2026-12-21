@@ -28,6 +28,8 @@ public sealed class PathSet
     public DiscountConvention Discounting { get; }
 
     public double[] ShortRate { get; }
+    // Two different factor loadings prevent reconstruction from the short rate alone.
+    public double[]? MortgageRate { get; internal set; }
 
     /// <summary>Net interest to investors, c/12 · B_{i}.</summary>
     public double[] Interest { get; }

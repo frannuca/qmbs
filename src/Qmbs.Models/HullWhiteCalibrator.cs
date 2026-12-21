@@ -8,7 +8,12 @@ namespace Qmbs.Models;
 /// <param name="Sigma">Short-rate volatility.</param>
 /// <param name="RmseBp">Root-mean-square error of model vs market ATM normal vols, in basis points.</param>
 /// <param name="ModelVols">Model-implied ATM normal vol for each input quote, same order.</param>
-public sealed record HullWhiteCalibration(double Kappa, double Sigma, double RmseBp, IReadOnlyList<double> ModelVols);
+public sealed record HullWhiteCalibration(double Kappa, double Sigma, double RmseBp, IReadOnlyList<double> ModelVols)
+{
+    public double? B { get; init; }
+    public double? Eta { get; init; }
+    public double? Rho { get; init; }
+}
 
 /// <summary>Calibrates Hull–White to ATM swaption normal volatilities.</summary>
 public static class HullWhiteCalibrator

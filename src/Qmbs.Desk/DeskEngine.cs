@@ -59,7 +59,7 @@ public sealed class DeskEngine(ValuationService service)
         return multipliers.Select(m =>
         {
             double sigma = deal.Request.Market.RateModel.Sigma * m;
-            var market = deal.Request.Market with { RateModel = deal.Request.Market.RateModel.WithSigma(sigma) };
+            var market = deal.Request.Market with { RateModel = deal.Request.Market.RateModel.ScaleVolatility(m) };
             var sc = Engine.Simulate(deal.Request.Structure, deal.Request.Prepayment, market, settings);
             var prices = new Dictionary<string, double>();
             var oas = new Dictionary<string, double>();

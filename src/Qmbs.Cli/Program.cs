@@ -21,6 +21,8 @@ Usage:
   qmbs profile    <request.json> --shifts FROM:TO:STEP (bp) [--paths N] [--json]
   qmbs cashflows  <request.json> [--psa S | --cpr C] [--price P] [--json]
   qmbs calibrate  <request.json> [--json]
+  qmbs synthetic  <request.json>                 (emit request with synthetic ATM quotes)
+  qmbs cme-2018   <request.json> <workbook.xlsx> (emit request with historical USD quotes)
   qmbs bench      <request.json> [--paths N]
   qmbs data       <subcommand> ...   (loan database; 'qmbs data help')
   qmbs version
@@ -42,6 +44,19 @@ try
             return args.Length == 1 ? 1 : 0;
         }
         return DataCommands.Run(args[1..]);
+    }
+    if (args[0] is "synthetic" or "cme-2018")
+    {
+        if (args.Length != (args[0] == "synthetic" ? 2 : 3)) throw new ArgumentException(Usage);
+        var template = RequestDto.Load(args[1]);
+        var rate = template.Market.RateModel;
+        if (rate.Type.ToLowerInvariant() is not ("g2pp" or "hullwhite")) throw new ArgumentException("Choose g2pp or hullWhite.");
+        bool two = rate.Type.Equals("g2pp", StringComparison.OrdinalIgnoreCase);
+        rate.Calibrate = args[0] == "synthetic"
+            ? CalibrationPanels.Synthetic(RequestMapper.BuildCurve(template), two)
+            : CalibrationPanels.FromSurface(Qmbs.Data.Sources.SwaptionSurface.ReadArchive(File.ReadAllBytes(args[2])), two);
+        Console.WriteLine(JsonSerializer.Serialize(template, RequestDto.JsonOptions));
+        return 0;
     }
     var opts = Options.Parse(args.Skip(1).ToArray());
     return args[0] switch
@@ -102,7 +117,7 @@ static int Price(Options o)
                           $"  mortgage spread={request.Market.MortgageRate.Spread * 1e4:F0}bp");
     }
     if (calibration is not null)
-        Console.WriteLine($"calibrated HW: kappa={calibration.Kappa:F4} sigma={calibration.Sigma * 1e4:F1}bp rmse={calibration.RmseBp:F2}bp");
+        Console.WriteLine($"calibrated {report.RateModel}: kappa={calibration.Kappa:F4} sigma={calibration.Sigma * 1e4:F1}bp rmse={calibration.RmseBp:F2}bp" + (calibration.B is null ? "" : $" b={calibration.B:F5} eta={calibration.Eta:F6} rho={calibration.Rho:F5}"));
     Console.WriteLine();
     Console.WriteLine($"{"security",-12}{"face",16}{"price",12}{"±se",8}{"OAS bp",9}{"Z bp",8}{"optc bp",9}{"effDur",8}{"effCvx",9}{"WAL",7}");
     foreach (var s in report.Securities)
@@ -185,12 +200,12 @@ static int Calibrate(Options o)
     {
         Console.WriteLine(JsonSerializer.Serialize(new
         {
-            calibration.Kappa, calibration.Sigma, calibration.RmseBp,
+            calibration.Kappa, calibration.Sigma, calibration.B, calibration.Eta, calibration.Rho, calibration.RmseBp,
             Quotes = quotes.Select((q, i) => new { q.Expiry, q.Tenor, MarketBp = q.NormalVolBp, ModelBp = calibration.ModelVols[i] * 1e4 }),
         }, RequestDto.JsonOptions));
         return 0;
     }
-    Console.WriteLine($"{model.Name}: kappa={calibration.Kappa:F5} sigma={calibration.Sigma:F6} ({calibration.Sigma * 1e4:F1}bp)  rmse={calibration.RmseBp:F2}bp");
+    Console.WriteLine($"{model.Name}: kappa={calibration.Kappa:F5} sigma={calibration.Sigma:F6} ({calibration.Sigma * 1e4:F1}bp)  rmse={calibration.RmseBp:F2}bp" + (calibration.B is null ? "" : $" b={calibration.B:F5} eta={calibration.Eta:F6} rho={calibration.Rho:F5}"));
     Console.WriteLine($"{"expiry",8}{"tenor",8}{"market",10}{"model",10}");
     for (int i = 0; i < quotes.Count; i++)
         Console.WriteLine($"{quotes[i].Expiry,8}{quotes[i].Tenor,8}{quotes[i].NormalVolBp,10:F1}{calibration.ModelVols[i] * 1e4,10:F1}");

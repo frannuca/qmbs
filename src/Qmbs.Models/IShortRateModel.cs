@@ -5,7 +5,7 @@ using Qmbs.MarketData;
 namespace Qmbs.Models;
 
 /// <summary>
-/// A one-factor Gaussian short-rate model that can be discretized into a <see cref="RatePathSpec"/> for the kernels.
+/// A Gaussian short-rate model that can be discretized into a <see cref="RatePathSpec"/> for the kernels.
 /// </summary>
 public interface IShortRateModel
 {
@@ -13,6 +13,8 @@ public interface IShortRateModel
     IDiscountCurve Curve { get; }
     double Kappa { get; }
     double Sigma { get; }
+
+    IShortRateModel ScaleVolatility(double multiplier) => WithSigma(Sigma * multiplier);
 
     RatePathSpec BuildPathSpec(int steps, double dt, MortgageRateModel mortgageRate, DiscountConvention discounting);
 

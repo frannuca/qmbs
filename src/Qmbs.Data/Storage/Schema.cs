@@ -14,6 +14,11 @@ internal static class Schema
             value TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS swaption_surface (
+            as_of TEXT NOT NULL, source TEXT NOT NULL, payload BLOB NOT NULL,
+            PRIMARY KEY(as_of, source)
+        );
+
         -- One row per successfully imported file. A file with the same name and SHA-256 is skipped unless forced.
         CREATE TABLE IF NOT EXISTS import_log (
             id           INTEGER PRIMARY KEY,

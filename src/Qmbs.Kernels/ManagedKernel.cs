@@ -26,6 +26,7 @@ public sealed class ManagedKernel : IMbsKernel
 
         int steps = pool.RemainingTerm;
         var set = new PathSet(simulation.Paths, steps, rates.Dt, rates.Discounting);
+        if (rates.Second != null) set.MortgageRate = new double[set.ShortRate.Length];
         var options = new ParallelOptions { MaxDegreeOfParallelism = simulation.EffectiveThreads };
         Parallel.For(0, simulation.Paths, options, p => SimulatePath(p, steps, pool, rates, prepayment, simulation, set));
         return set;
@@ -42,11 +43,22 @@ public sealed class ManagedKernel : IMbsKernel
         double grossMonthly = pool.GrossRate / 12.0, netMonthly = pool.NetCoupon / 12.0;
 
         int offset = path * steps;
-        double x = 0, balance = pool.Balance, burn = 0;
+        var second = rates.Second;
+        double phiY = second == null ? 0 : Math.Exp(-second.B * rates.Dt);
+        double sy = second == null ? 0 : OuStdDev(second.B, second.Eta, rates.Dt);
+        double corr = second?.InnovationCorrelation ?? 0;
+        double independent = Math.Sqrt(Math.Max(0, 1 - corr * corr));
+        double x = 0, y = 0, balance = pool.Balance, burn = 0;
         for (int i = 0; i < steps; i++)
         {
             double r = rates.Alpha[i] + x;
             double mortgageRate = rates.MortgageIntercept[i] + rates.MortgageSlope * x;
+            if (second != null)
+            {
+                r += y;
+                mortgageRate += second.MortgageSlope * y;
+                set.MortgageRate![offset + i] = mortgageRate;
+            }
             set.ShortRate[offset + i] = r;
 
             double interest = 0, scheduled = 0, prepaid = 0;
@@ -71,6 +83,11 @@ public sealed class ManagedKernel : IMbsKernel
 
             double z = sign * NormalDistribution.InverseCdf(rng.NextOpenUniform());
             x = phi * x + stdev * z;
+            if (second != null)
+            {
+                double z2 = sign * NormalDistribution.InverseCdf(rng.NextOpenUniform());
+                y = phiY * y + sy * (corr * z + independent * z2);
+            }
         }
     }
 

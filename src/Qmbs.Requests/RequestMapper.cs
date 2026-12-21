@@ -46,13 +46,23 @@ public static class RequestMapper
     public static (IShortRateModel Model, HullWhiteCalibration? Calibration) BuildRateModel(RequestDto dto, IDiscountCurve curve)
     {
         var m = dto.Market.RateModel;
+        if (m.Calibrate?.QuoteDate is DateOnly date && date > dto.ValuationDate)
+            throw new InvalidDataException("Swaption quotes cannot be later than the valuation date.");
         switch (m.Type.ToLowerInvariant())
         {
             case "vasicektoy":
                 return (new VasicekToyModel(curve, m.Kappa, m.Sigma), null);
+            case "g2pp":
+                var g2 = new G2Model(curve, m.Kappa, m.Sigma, m.B, m.Eta, m.Rho);
+                if (m.Calibrate is not { Swaptions.Count: > 0 } panel) return (g2, null);
+                var nodes = panel.Swaptions.Select(s => new SwaptionQuote(Tenor.ToYears(s.Expiry), Tenor.ToYears(s.Tenor), s.NormalVolBp * 1e-4)).ToList();
+                var fitted = G2Calibration.Fit(g2, nodes, panel.Mode);
+                return (new G2Model(curve, fitted.Kappa, fitted.Sigma, fitted.B!.Value, fitted.Eta!.Value, fitted.Rho!.Value), fitted);
             case "hullwhite":
                 if (m.Calibrate is { Swaptions.Count: > 0 } cal)
                 {
+                    if (cal.Mode.ToLowerInvariant() is not ("sigma" or "kappasigma"))
+                        throw new InvalidDataException("Hull–White 1F calibration requires sigma or kappaSigma.");
                     var quotes = cal.Swaptions.Select(s => new SwaptionQuote(Tenor.ToYears(s.Expiry), Tenor.ToYears(s.Tenor), s.NormalVolBp * 1e-4)).ToList();
                     var result = cal.Mode.Equals("kappaSigma", StringComparison.OrdinalIgnoreCase)
                         ? HullWhiteCalibrator.CalibrateKappaSigma(curve, quotes, m.Kappa, m.Sigma)
@@ -61,7 +71,7 @@ public static class RequestMapper
                 }
                 return (new HullWhiteModel(curve, m.Kappa, m.Sigma), null);
             default:
-                throw new InvalidDataException($"Unknown rateModel.type '{m.Type}'. Use hullWhite or vasicekToy.");
+                throw new InvalidDataException($"Unknown rateModel.type '{m.Type}'. Use hullWhite, g2pp or vasicekToy.");
         }
     }
 

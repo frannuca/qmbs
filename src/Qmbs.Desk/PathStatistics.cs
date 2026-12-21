@@ -33,7 +33,7 @@ public static class PathStatistics
             {
                 int k = p * steps + i;
                 // The kernel's mortgage rate is affine in the OU state x = r − α.
-                mortgage[k] = spec.MortgageIntercept[i] + spec.MortgageSlope * (ps.ShortRate[k] - spec.Alpha[i]);
+                mortgage[k] = ps.MortgageRate?[k] ?? spec.MortgageIntercept[i] + spec.MortgageSlope * (ps.ShortRate[k] - spec.Alpha[i]);
                 double net = b - ps.ScheduledPrincipal[k];
                 double smm = net > 1e-9 * balance ? ps.Prepayment[k] / net : 0;
                 cpr[k] = 1 - Math.Pow(1 - smm, 12);

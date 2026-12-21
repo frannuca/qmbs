@@ -1,0 +1,101 @@
+@using Qmbs.Data.Sources
+@using Qmbs.Data.Storage
+@inject Workspace Ws
+@inject IConfiguration Config
+@implements IDisposable
+
+<Card Title="USD swaption calibration" Subtitle="ATM normal volatility in bp. Downloading stores dated quotes only. Choose a snapshot to apply it to the deal.">
+    <div class="controls">
+        <button class="btn" disabled="@_busy" @onclick="Archive">Download CME · 10 Apr 2018</button>
+        <button class="btn primary" disabled="@(_busy || string.IsNullOrWhiteSpace(Feed))" @onclick="Latest">Update from feed</button>
+        <label class="field"><span>Import dated JSON</span><InputFile accept=".json" OnChange="Upload" disabled="@_busy" /></label>
+    </div>
+    @if (string.IsNullOrWhiteSpace(Feed))
+    {
+        <p class="note">The CME archive is historical. Configure Qmbs__SwaptionFeed with an HTTPS JSON endpoint for newer quotes, or upload a snapshot.</p>
+    }
+    @if (_busy) { <p>Loading quotes…</p> }
+    @if (_error != null) { <p class="error">@_error</p> }
+    @if (_surfaces.Count > 0)
+    {
+        <div class="controls">
+            <label class="field">
+                <span>Saved snapshots · newest 100</span>
+                <select @bind="_index">
+                    @for (int i = 0; i < _surfaces.Count; i++)
+                    {
+                        var item = _surfaces[i];
+                        <option value="@i">@item.Date.ToString("yyyy-MM-dd") · @item.Source · @item.Quotes.Count nodes</option>
+                    }
+                </select>
+            </label>
+            <button class="btn" disabled="@(_busy || Current.Date > Ws.Dto.ValuationDate)" @onclick="Apply">Use in Pricer</button>
+        </div>
+        @if (Current.Date != Ws.Dto.ValuationDate)
+        {
+            <p class="note">Quote date differs from valuation (@Ws.Dto.ValuationDate.ToString("yyyy-MM-dd")). Align the curve and date for historical tests. Future quotes are disabled.</p>
+        }
+        <details><summary>Inspect quotes</summary>
+            <table class="data"><thead><tr><th>Expiry</th><th>Tenor</th><th>Normal vol bp</th></tr></thead>
+                <tbody>@foreach (var q in Current.Quotes) { <tr><td>@q.Expiry</td><td>@q.Tenor</td><td>@Fmt.Num(q.NormalVolBp, 3)</td></tr> }</tbody>
+            </table>
+        </details>
+    }
+    @if (_status != null) { <p class="note">@_status</p> }
+</Card>
+
+@code {
+    [Parameter, EditorRequired] public string Database { get; set; } = "";
+    private readonly CancellationTokenSource _stop = new();
+    private string? Feed => Config["Qmbs:SwaptionFeed"];
+    private List<SwaptionSurface> _surfaces = [];
+    private SwaptionSurface Current => _surfaces[_index];
+    private int _index;
+    private bool _busy;
+    private string? _error, _status;
+
+    protected override void OnInitialized()
+    {
+        try { using var db = LoanDatabase.Open(Database, readOnly: true); _surfaces = SwaptionSurface.History(db); }
+        catch (Exception e) { _error = e.Message; }
+    }
+
+    private Task Archive() => Store(() => SwaptionSurface.DownloadAsync(new Uri(SwaptionSurface.Archive), _stop.Token));
+    private Task Latest() => Store(() => SwaptionSurface.DownloadAsync(new Uri(Feed!), _stop.Token));
+    private Task Upload(InputFileChangeEventArgs e) => Store(async () =>
+    {
+        await using var stream = e.File.OpenReadStream(SwaptionSurface.MaxBytes, _stop.Token);
+        using var bytes = new MemoryStream();
+        await stream.CopyToAsync(bytes, _stop.Token);
+        return SwaptionSurface.Parse(bytes.ToArray());
+    });
+
+    private async Task Store(Func<Task<SwaptionSurface>> load)
+    {
+        _busy = true;
+        _status = _error = null;
+        try
+        {
+            var surface = await load();
+            _stop.Token.ThrowIfCancellationRequested();
+            using var db = LoanDatabase.Open(Database);
+            surface.Save(db);
+            _surfaces = SwaptionSurface.History(db);
+            _index = Math.Max(0, _surfaces.FindIndex(s => s.Date == surface.Date && s.Source == surface.Source));
+            _status = $"Stored {surface.Quotes.Count} nodes from {surface.Source} dated {surface.Date:yyyy-MM-dd}.";
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { _error = e.Message; }
+        finally { _busy = false; }
+    }
+
+    private void Apply()
+    {
+        var model = Ws.Dto.Market.RateModel;
+        if (model.Type.Equals("vasicekToy", StringComparison.OrdinalIgnoreCase)) model.Type = "hullWhite";
+        model.Calibrate = CalibrationPanels.FromSurface(Current, model.Type.Equals("g2pp", StringComparison.OrdinalIgnoreCase));
+        Ws.MarkEdited();
+        _status = $"Applied {Current.Date:yyyy-MM-dd}. Re-price on the Pricer page.";
+    }
+
+    public void Dispose() { _stop.Cancel(); _stop.Dispose(); }
+}
