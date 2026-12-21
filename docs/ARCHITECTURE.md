@@ -1,5 +1,7 @@
 # Architecture and methodology
 
+Start with the [methodology learning plan](METHODOLOGY.md) for worked examples and the [production review](PRODUCTION_REVIEW.md) for open issues. Use this map to locate the implementation at each stage.
+
 ## Reading the model alongside the UI
 
 Start with the [code guide](qmbs_code_guide.pdf), Section 16. Each screen maps inputs to JSON, calculations and results. The [theory companion](MBS_Theory.pdf) extends the original notes on pages 22–26.
@@ -12,7 +14,7 @@ Start with the [code guide](qmbs_code_guide.pdf), Section 16. Each screen maps i
 | How do I reconcile price and sensitivity? | D, p. 25 | 16.4–16.6 | [Valuation](../src/Qmbs.Pricing/Valuation.cs) |
 | How do I calibrate several expiries and tenors? | E, p. 26 | 8.7, 16.8 | [ATM normal volatility fit](../src/Qmbs.Models/HullWhiteCalibrator.cs) |
 
-The default UMBS request supplies a 10-year tenor slice. Section 8.7 gives a multi-tenor JSON example. Each observed ATM node contributes one squared normal-volatility error. The fitted parameters are common across nodes. A direct volatility scan changes model sigma without refitting market quotes.
+The default UMBS request supplies a 10-year tenor slice. Section 8.7 gives a multi-tenor JSON example. Each observed ATM node contributes one squared normal-volatility error. The fitted parameters are common across nodes. A direct volatility scan scales Hull–White σ or both G2++ volatilities without refitting market quotes. The G2++ all-parameter calibration requires multiple tenors and expiries.
 
 ### Rebuilding the guides
 
@@ -66,12 +68,15 @@ editable request, the last valuation and the analyses run on it; work runs on th
    (Jamshidian + Bachelier, Brent or Nelder–Mead). Discretized on a monthly grid with
    r_i = α_i + x_i, x an exact OU process, and α chosen so that E[exp(−Σ r_j Δt)] = P(0,t_i) *exactly* in
    discrete time (`BuildPathSpec`). The mortgage rate is affine in x: the model's 10-year zero yield + spread.
+   The [G2++ alternative](../src/Qmbs.Models/G2Model.cs) adds a correlated OU factor with its own reversion and volatility. Both factors enter discounting and the mortgage proxy. See [G2 calibration](../src/Qmbs.Models/G2Calibration.cs) for ATM normal pricing and the parameter constraints.
 3. **Simulation** — kernel fuses rate paths with the pool recursion of Sec. 4.5 (payment recomputed on the
    current balance; SMM from the CPR model; burnout state accumulated per path).
 4. **Allocation** — `ICashflowStructure` splits collateral cash flows into securities (pass-through, IO/PO, CMO).
 5. **Discounting** — kernel discounts each path at short rate + spread, with the investor payment delay.
 6. **Analytics** — OAS (Brent on fixed paths), Z-spread on the σ = 0 path, option cost, effective
    duration/convexity and key-rate durations by re-simulating shifted curves with common random numbers.
+
+**Scenario convention.** At the reviewed revision, CLI profile uses one request OAS even when marketPrices is present. Desk rate shocks and effective risk use each security's base spread. Follow the [zero-shock check](METHODOLOGY.md) before comparing prices.
 
 ## Theory-to-code map
 

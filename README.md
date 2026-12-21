@@ -8,6 +8,10 @@ drive it from Python for research. The methodology follows `docs/MBS_Theory.pdf`
 [`docs/qmbs_code_guide.pdf`](docs/qmbs_code_guide.pdf) for the full code guide (LaTeX source in `docs/latex/`,
 rebuild with `scripts/docs.sh`).
 
+## Learn the methodology
+
+Follow the [eight-stage learning plan](docs/METHODOLOGY.md) from a single mortgage payment to a reconciled UMBS stress. It connects the theory PDF, tutorial tests and implementation. Read the [production review](docs/PRODUCTION_REVIEW.md) before using scenario prices for portfolio P&L.
+
 ## Quick start
 
 ```bash
