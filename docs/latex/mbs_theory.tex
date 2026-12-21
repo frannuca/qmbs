@@ -1,0 +1,884 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathpazo}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{listings}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\setlength{\parskip}{0.5em}
+\setlength{\parindent}{0pt}
+
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+\newtheorem{assumption}[theorem]{Assumption}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newtcolorbox{intuition}{colback=blue!4,colframe=blue!40!black,boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,title=Intuition,fonttitle=\bfseries\small}
+
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,frame=single,rulecolor=\color{black!30},backgroundcolor=\color{black!3},breaklines=true,keywordstyle=\color{blue!60!black}\bfseries,commentstyle=\color{green!40!black},language=Python}
+
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Q}{\mathbb{Q}}
+\newcommand{\SMM}{\mathrm{SMM}}
+\newcommand{\CPR}{\mathrm{CPR}}
+\newcommand{\OAS}{\mathrm{OAS}}
+
+\title{\textbf{Mortgage-Backed Securities}\\[0.3em]\large Payoff, Prepayment and Pricing --- a Self-Contained Introduction with Proofs}
+\author{Prepared for Fran}
+\date{17 December 2026, calibration section added 21 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This document explains, from first principles, what a mortgage-backed security (MBS) is, how its cash flows are generated, why those cash flows are uncertain, and how the security is priced. Every abbreviation is written out the first time it appears, and Section~\ref{sec:glossary} collects all terms in a glossary. Statements that are not obvious are proved. Section~\ref{sec:calibration} shows in detail how the prepayment model (SMM/CPR as a function of incentive, age, season and burnout) is calibrated to the agencies' loan-level history: measurement, likelihood, estimation, uncertainty and validation. The mathematics needed is: geometric series, derivatives, Taylor expansion, expected value and variance, a little statistics (likelihood, central limit theorem), and (for Section~\ref{sec:rates} only) a little stochastic calculus, all introduced where they are used.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Foundations: bonds, discounting and options}
+\label{sec:foundations}
+%=====================================================================
+
+Before mortgages, we need the vocabulary of fixed income (the part of finance that deals with securities paying scheduled amounts of money).
+
+\subsection{Bonds and cash flows}
+
+\begin{definition}[Bond]
+A \emph{bond} is a contract in which the issuer (borrower) receives money today and promises to pay the holder (lender, investor) a sequence of fixed amounts at fixed future dates. The amounts are called \emph{cash flows}. The amount borrowed is the \emph{principal} (also \emph{face value} or \emph{par value}); the periodic interest payments are \emph{coupons}, and the annual coupon divided by the principal is the \emph{coupon rate}.
+\end{definition}
+
+An \emph{amortizing} bond repays principal gradually over its life instead of all at once at the end (\emph{maturity}). A mortgage is an amortizing loan.
+
+\subsection{Time value of money and discounting}
+
+One franc today is worth more than one franc in a year, because today's franc can be invested and earn interest. If the interest rate per period is $i$, then $1$ unit today grows to $(1+i)^t$ after $t$ periods. Turning this around, a payment $X$ received at time $t$ is worth
+\[
+  PV = \frac{X}{(1+i)^t}
+\]
+today. $PV$ is the \emph{present value} and $d_t = (1+i)^{-t}$ is the \emph{discount factor} for time $t$.
+
+\begin{definition}[Price of a set of cash flows]
+If cash flows $CF_1,\dots,CF_n$ are received at times $1,\dots,n$ and the discount factors are $d_1,\dots,d_n$, the price is
+\[
+  P = \sum_{t=1}^{n} d_t\, CF_t .
+\]
+\end{definition}
+
+When the discount rate is the same for every date and the price is known, the rate $y$ that solves $P=\sum_t CF_t (1+y)^{-t}$ is the bond's \emph{yield} (more precisely, \emph{yield to maturity}). Yield is a single summary number; it is not the same as the expected return unless the cash flows are certain and reinvested at $y$.
+
+A bond trades at \emph{par} if $P$ equals its principal, at a \emph{premium} if $P$ is above principal, and at a \emph{discount} if $P$ is below principal. A bond trades at a premium when its coupon rate is above the current market yield.
+
+\subsection{Interest rates are not constant: the term structure}
+
+In reality the rate used for discounting depends on the horizon. The function $t \mapsto$ (rate for a zero-coupon payment at $t$) is the \emph{term structure} or \emph{yield curve}. A \emph{zero-coupon bond} pays one amount at one date; its price is the discount factor $d_t$. The \emph{short rate} $r_t$ is the interest rate for borrowing over the next instant (in practice, the next short period) starting at $t$. If the short rate were known in advance, the discount factor would be
+\[
+  d_t = \prod_{s=0}^{t-1} \frac{1}{1+r_s\,\Delta t}
+  \qquad\text{or, in continuous time,}\qquad
+  d_t = \exp\!\Big(-\int_0^t r_s\,ds\Big).
+\]
+Because future short rates are random, Section~\ref{sec:pricing} explains how to handle this uncertainty.
+
+\subsection{Options}
+
+\begin{definition}[Call option]
+A \emph{call option} gives its holder the right, but not the obligation, to buy an asset at a fixed price $K$ (the \emph{strike}). If the holder may exercise at any time up to expiry, the option is \emph{American}; if only at expiry, it is \emph{European}. An option is \emph{in the money} if exercising now would be profitable.
+\end{definition}
+
+A \emph{callable bond} is a bond the issuer may repay early at a fixed price (often par). The issuer is long (owns) a call option on the bond; the investor is short (has sold) that option. The central fact of this document is that \textbf{a mortgage is a callable bond}: the homeowner can repay the outstanding balance at any time.
+
+\subsection{Duration and convexity}
+\label{sec:durconv}
+
+Investors care how much the price moves when rates move.
+
+\begin{definition}[Duration and convexity]
+Let $P(y)$ be the price as a function of a rate level $y$. Then
+\[
+  D = -\frac{1}{P}\frac{dP}{dy}, \qquad C = \frac{1}{P}\frac{d^2P}{dy^2}.
+\]
+$D$ is the (\emph{modified}) \emph{duration}: the approximate percentage price change for a 1-unit change in $y$. $C$ is the \emph{convexity}: how fast duration itself changes.
+\end{definition}
+
+\begin{proposition}[Second-order price approximation]
+\label{prop:taylor}
+For a small rate change $\Delta y$,
+\[
+  \frac{\Delta P}{P} \approx -D\,\Delta y + \tfrac12 C\,(\Delta y)^2 .
+\]
+\end{proposition}
+\begin{proof}
+Taylor's theorem gives $P(y+\Delta y) = P(y) + P'(y)\Delta y + \tfrac12 P''(y)(\Delta y)^2 + O(\Delta y^3)$. Subtract $P(y)$, divide by $P(y)$ and substitute $P'/P = -D$ and $P''/P = C$.
+\end{proof}
+
+\begin{intuition}
+Positive convexity is good for an investor: when rates fall the price rises \emph{more} than duration predicts, and when rates rise it falls \emph{less}. Negative convexity is the opposite: you gain less on the way up and lose more on the way down. MBS have negative convexity over important ranges of rates, which we will prove in Section~\ref{sec:negconv}.
+\end{intuition}
+
+\begin{proposition}[Option-free bonds have positive convexity]
+\label{prop:posconv}
+Let $P(y) = \sum_{t} CF_t\, e^{-y t}$ with all $CF_t \ge 0$, not all zero, and cash flows that do not depend on $y$. Then $P''(y) > 0$, so $C>0$.
+\end{proposition}
+\begin{proof}
+Differentiate term by term: $P'(y) = -\sum_t t\,CF_t e^{-yt}$ and $P''(y) = \sum_t t^2 CF_t e^{-yt}$. Every term is non-negative and at least one is strictly positive (since $t\ge1$), so $P''(y)>0$.
+\end{proof}
+
+The proof uses continuous compounding for clean derivatives; with $(1+y)^{-t}$ the second derivative is $\sum_t t(t+1)CF_t(1+y)^{-t-2}>0$, the same conclusion. The key hypothesis is that \emph{cash flows do not depend on $y$}. For an MBS they do, and this is exactly where positive convexity breaks.
+
+%=====================================================================
+\section{The mortgage: a single level-payment loan}
+\label{sec:mortgage}
+%=====================================================================
+
+\subsection{Set-up and notation}
+
+A standard fixed-rate mortgage (the dominant type in the US MBS market) has:
+\begin{itemize}[nosep]
+  \item original balance $B_0$ (the amount borrowed),
+  \item annual mortgage rate $R$, so monthly rate $r = R/12$,
+  \item term $n$ months (typically $n=360$, i.e.\ 30 years),
+  \item a constant monthly payment $M$ that covers interest and part of the principal.
+\end{itemize}
+$B_t$ denotes the balance still owed just after the $t$-th payment, with $B_n = 0$.
+
+Each month, interest accrues on the balance outstanding during that month, $rB_{t-1}$. The payment $M$ first pays this interest, and the remainder repays principal:
+\begin{equation}
+\label{eq:amort}
+  \text{interest}_t = r B_{t-1},\qquad
+  SP_t = M - r B_{t-1},\qquad
+  B_t = B_{t-1} - SP_t = (1+r)B_{t-1} - M .
+\end{equation}
+$SP_t$ is the \emph{scheduled principal} in month $t$.
+
+\subsection{The level payment}
+
+\begin{lemma}[Finite geometric series]
+For $q\neq 1$, $\displaystyle\sum_{k=0}^{m-1} q^k = \frac{1-q^m}{1-q}$.
+\end{lemma}
+\begin{proof}
+Let $S=\sum_{k=0}^{m-1}q^k$. Then $qS = \sum_{k=1}^{m} q^k$, and $S - qS = 1 - q^m$. Divide by $1-q$.
+\end{proof}
+
+\begin{theorem}[Level payment formula]
+\label{thm:payment}
+The constant payment that brings the balance to exactly zero after $n$ months is
+\[
+  M = B_0\,\frac{r}{1-(1+r)^{-n}} .
+\]
+Equivalently, $B_0$ equals the present value of the $n$ payments discounted at the mortgage rate: $B_0 = \sum_{t=1}^{n} M(1+r)^{-t}$.
+\end{theorem}
+\begin{proof}
+Unroll the recursion $B_t = (1+r)B_{t-1}-M$:
+\[
+  B_t = (1+r)^t B_0 - M\sum_{k=0}^{t-1}(1+r)^k = (1+r)^t B_0 - M\,\frac{(1+r)^t-1}{r}.
+\]
+(This is checked by induction: it holds at $t=0$, and applying the recursion to the formula at $t-1$ gives the formula at $t$.) Setting $B_n=0$ gives $(1+r)^nB_0 = M\big((1+r)^n-1\big)/r$; dividing by $(1+r)^n$ yields the claim. For the second statement, $\sum_{t=1}^n (1+r)^{-t} = (1+r)^{-1}\frac{1-(1+r)^{-n}}{1-(1+r)^{-1}} = \frac{1-(1+r)^{-n}}{r}$ by the lemma, so $\sum_t M(1+r)^{-t} = M\frac{1-(1+r)^{-n}}{r} = B_0$.
+\end{proof}
+
+\begin{corollary}[Remaining balance]
+\label{cor:balance}
+\[
+  B_t = B_0\,\frac{(1+r)^n - (1+r)^t}{(1+r)^n - 1},
+\]
+and $B_t$ equals the present value, at rate $r$, of the remaining $n-t$ payments.
+\end{corollary}
+\begin{proof}
+Substitute $M$ from Theorem~\ref{thm:payment} into the unrolled formula and simplify. For the second claim, apply Theorem~\ref{thm:payment} to a fresh loan of size $B_t$ with $n-t$ months left: the payment it would require is $B_t \frac{r}{1-(1+r)^{-(n-t)}}$, and one checks this equals $M$; hence $B_t$ is the PV of $n-t$ payments of $M$.
+\end{proof}
+
+\begin{proposition}[Principal grows over time]
+\label{prop:spgrows}
+$SP_{t+1} = (1+r)\,SP_t$. Hence $SP_t = SP_1 (1+r)^{t-1}$: early payments are mostly interest, late payments mostly principal.
+\end{proposition}
+\begin{proof}
+$SP_{t+1} = M - rB_t = M - r(B_{t-1} - SP_t) = (M - rB_{t-1}) + r\,SP_t = SP_t + r\,SP_t$.
+\end{proof}
+
+\begin{lemma}[Payment is proportional to balance]
+\label{lem:proportional}
+For a fixed remaining term $m$, the level payment is $M = B\cdot a_m$ with $a_m = r/(1-(1+r)^{-m})$, which does not depend on $B$. Consequently the scheduled principal $SP = B(a_m - r)$ is also proportional to $B$.
+\end{lemma}
+\begin{proof}
+Theorem~\ref{thm:payment} applied to a balance $B$ with $m$ months remaining.
+\end{proof}
+This simple lemma is what makes prepayment modelling tractable (Section~\ref{sec:survival}).
+
+%=====================================================================
+\section{From mortgages to a mortgage-backed security}
+\label{sec:pool}
+%=====================================================================
+
+\subsection{Securitization}
+
+\emph{Securitization} means pooling many loans and selling securities whose payments come from the pool. A bank (the \emph{originator}) lends to homeowners, sells the loans to an issuer, and the issuer places them in a legal entity (a trust) that issues the MBS. In the US the main issuers are the government agency Ginnie Mae (GNMA, Government National Mortgage Association) and the GSEs (government-sponsored enterprises) Fannie Mae (FNMA, Federal National Mortgage Association) and Freddie Mac (FHLMC, Federal Home Loan Mortgage Corporation). MBS from these are called \emph{agency MBS}; the issuer guarantees timely payment of principal and interest, so investors bear essentially no credit (default) risk. MBS without such a guarantee are \emph{non-agency} or \emph{private-label} MBS.
+
+\begin{remark}
+For agency MBS, a defaulted loan is bought out of the pool by the guarantor at its balance. From the investor's point of view a default therefore looks exactly like a prepayment. This is why, for agency MBS, ``prepayment risk'' is the dominant risk and ``credit risk'' is small.
+\end{remark}
+
+\subsection{Pool characteristics}
+
+A pool contains loans with slightly different rates and ages. It is summarized by:
+\begin{itemize}[nosep]
+  \item \textbf{WAC (weighted average coupon)}: the average mortgage rate the borrowers pay, weighted by balance: $\text{WAC} = \sum_j B^{(j)}R^{(j)}/\sum_j B^{(j)}$.
+  \item \textbf{WAM (weighted average maturity)}: the balance-weighted average remaining term in months.
+  \item \textbf{WALA (weighted average loan age)}: the balance-weighted average number of months since origination.
+\end{itemize}
+For modelling, the pool is usually treated as a single representative loan with rate WAC and term WAM.
+
+\subsection{The pass-through and the net coupon}
+
+The simplest MBS is a \emph{pass-through}: every investor owns a proportional share of all cash flows of the pool. The investor does not receive the full WAC; two fees are taken out:
+\begin{itemize}[nosep]
+  \item the \emph{servicing fee}, paid to the company that collects payments from homeowners,
+  \item the \emph{guarantee fee} (g-fee), paid to the agency for the credit guarantee.
+\end{itemize}
+The rate the investor receives is the \emph{pass-through rate} or \emph{net coupon} $c = \text{WAC} - \text{fees}$, typically $0.25\%$--$0.75\%$ below the WAC. So the investor receives interest at rate $c$ but all of the principal.
+
+\begin{remark}[Payment delay]
+Real MBS pay investors with a delay (for example about 24 days after the month for Fannie Mae, 45 days for Ginnie Mae I) after the homeowner pays. This slightly lowers the value. We ignore it here; including it just shifts each discount factor.
+\end{remark}
+
+%=====================================================================
+\section{Prepayment}
+\label{sec:prepay}
+%=====================================================================
+
+\subsection{Why borrowers prepay}
+
+A borrower may repay more than the scheduled amount. Reasons:
+\begin{enumerate}[nosep]
+  \item \textbf{Refinancing}: market mortgage rates fall below the loan rate, so the borrower takes a new, cheaper loan and repays the old one. This is the economically dominant, rate-dependent component.
+  \item \textbf{Turnover}: the borrower sells the house (moving, job change, family), and the loan is repaid from the sale. Fairly stable, around $5$--$8\%$ per year, higher in summer.
+  \item \textbf{Curtailment}: extra partial payments.
+  \item \textbf{Default} (for agency MBS, treated as prepayment, see above).
+\end{enumerate}
+
+\subsection{Measuring prepayment speed: SMM and CPR}
+
+\begin{definition}[SMM]
+The \emph{single monthly mortality} $\SMM_t$ is the fraction of the balance that was still scheduled to be outstanding at the end of month $t$ which is instead prepaid in month $t$:
+\[
+  PP_t = \SMM_t\,(B_{t-1} - SP_t),
+\]
+where $PP_t$ is the prepaid (unscheduled) principal.
+\end{definition}
+The word ``mortality'' comes from life-insurance mathematics: a loan ``dies'' when it is prepaid.
+
+\begin{definition}[CPR]
+The \emph{conditional prepayment rate} (also \emph{constant prepayment rate}) is the annualized version of the SMM: the fraction of the balance prepaid over a year if the monthly rate stayed at $\SMM$.
+\end{definition}
+
+\begin{proposition}[SMM--CPR conversion]
+\[
+  1-\CPR = (1-\SMM)^{12}, \qquad\text{i.e.}\qquad \SMM = 1-(1-\CPR)^{1/12}.
+\]
+\end{proposition}
+\begin{proof}
+Ignoring scheduled amortization (which the definition of SMM already separates out), a fraction $1-\SMM$ of the balance survives each month. After 12 independent months the surviving fraction is $(1-\SMM)^{12}$, and the fraction prepaid is $1-(1-\SMM)^{12}$, which is $\CPR$ by definition.
+\end{proof}
+Note $\SMM \ne \CPR/12$: for $\CPR=6\%$, $\SMM = 0.5143\%$, slightly more than $0.5\%$, because a surviving balance is a product, not a sum.
+
+\subsection{The PSA benchmark}
+
+The \emph{PSA (Public Securities Association) prepayment model} is a convention, not a forecast. At $100\%$ PSA:
+\[
+  \CPR_t = 6\% \cdot \min\!\left(\frac{t}{30},\,1\right),
+\]
+so CPR rises by $0.2\%$ per month for 30 months and is flat at $6\%$ afterwards, where $t$ is the loan age in months. The ramp captures \emph{seasoning}: people rarely move or refinance right after taking a new mortgage. ``$200\%$ PSA'' means twice these CPRs at every age. Prices are often quoted with an assumed PSA speed.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=0.75\textwidth,height=5.2cm,xlabel={loan age (months)},ylabel={CPR (\%)},xmin=0,xmax=120,ymin=0,ymax=19,legend pos=north east,legend style={font=\small},grid=major,grid style={black!10}]
+\addplot[thick,blue!70!black,domain=0:120,samples=121] {6*min(x/30,1)};
+\addplot[thick,dashed,red!70!black,domain=0:120,samples=121] {12*min(x/30,1)};
+\addplot[thick,dotted,green!50!black,domain=0:120,samples=121] {3*min(x/30,1)};
+\legend{100\% PSA,200\% PSA,50\% PSA}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\subsection{What actually drives prepayments}
+\label{sec:drivers}
+
+Modern prepayment models make $\CPR_t$ a function of the state of the world:
+\begin{itemize}
+  \item \textbf{Refinancing incentive}: the gap between the loan's rate and the current market mortgage rate, $\text{WAC} - R^{\text{mkt}}_t$. When the gap is negative, nobody refinances. When it exceeds roughly the cost of refinancing (fees, effort, around $0.5\%$--$1\%$), refinancing rises quickly, then levels off because some borrowers never refinance (poor credit, inattention). The result is an \emph{S-curve}.
+  \item \textbf{Seasoning / age}: the ramp described above.
+  \item \textbf{Burnout}: if a pool has already been through a period with a large incentive, the borrowers most willing to refinance have left; those remaining are less sensitive. Burnout makes prepayment \emph{path-dependent}: it depends on the history of rates, not just today's rate.
+  \item \textbf{Seasonality}: more home sales in spring and summer.
+  \item \textbf{Loan and borrower characteristics}: loan size, credit score, loan-to-value ratio, geography.
+\end{itemize}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=0.75\textwidth,height=5.2cm,xlabel={refinancing incentive WAC $-$ market rate (\%)},ylabel={CPR (\%)},xmin=-2,xmax=3,ymin=0,ymax=45,grid=major,grid style={black!10}]
+\addplot[thick,blue!70!black,domain=-2:3,samples=200] {6+35/(1+exp(-2*(x-0.75)*1.0*1))};
+\end{axis}
+\end{tikzpicture}
+
+\small The S-curve: a stylized refinancing response. Turnover keeps CPR above zero even with no incentive.
+\end{center}
+
+\subsection{Cash flows with prepayment}
+
+Putting everything together, for month $t=1,\dots,n$, with gross monthly rate $r=\text{WAC}/12$, net coupon $c$, and remaining term $m=n-t+1$:
+\begin{align*}
+  M_t &= B_{t-1}\,\frac{r}{1-(1+r)^{-m}} &&\text{(payment re-computed on the current balance)}\\
+  SP_t &= M_t - r B_{t-1} &&\text{(scheduled principal)}\\
+  PP_t &= \SMM_t\,(B_{t-1}-SP_t) &&\text{(prepayment)}\\
+  I_t &= \tfrac{c}{12}\, B_{t-1} &&\text{(net interest to investor)}\\
+  CF_t &= I_t + SP_t + PP_t &&\text{(investor cash flow)}\\
+  B_t &= B_{t-1} - SP_t - PP_t .
+\end{align*}
+Why is $M_t$ recomputed? Because a prepayment reduces the balance but not the remaining term of the surviving loans. In a pool, a full prepayment removes some loans entirely while the rest continue with their unchanged schedules. Lemma~\ref{lem:proportional} says the payment of the survivors is exactly ``balance $\times\, a_m$'', which is what the formula computes.
+
+\subsection{The survival factor representation}
+\label{sec:survival}
+
+\begin{theorem}[Pool = scheduled loan $\times$ survival factor]
+\label{thm:survival}
+Let $B^{s}_t$ and $SP^{s}_t$ be the balance and scheduled principal of the same loan \emph{without} prepayment (Section~\ref{sec:mortgage}), and define the survival factor
+\[
+  Q_0 = 1,\qquad Q_t = \prod_{k=1}^{t}(1-\SMM_k).
+\]
+Then for all $t$:
+\[
+  B_t = Q_t\,B^{s}_t, \qquad SP_t = Q_{t-1}\,SP^{s}_t, \qquad PP_t = \SMM_t\,Q_{t-1}\,B^{s}_t .
+\]
+\end{theorem}
+\begin{proof}
+By induction on $t$. At $t=0$: $B_0 = Q_0 B^s_0$. Suppose $B_{t-1} = Q_{t-1}B^s_{t-1}$. The remaining term $m$ is the same in both loans, so by Lemma~\ref{lem:proportional}
+\[
+  SP_t = B_{t-1}(a_m - r) = Q_{t-1}B^s_{t-1}(a_m-r) = Q_{t-1}SP^s_t .
+\]
+Then $B_{t-1}-SP_t = Q_{t-1}(B^s_{t-1}-SP^s_t) = Q_{t-1}B^s_t$, so $PP_t = \SMM_t Q_{t-1}B^s_t$, and
+\[
+  B_t = (B_{t-1}-SP_t) - PP_t = (1-\SMM_t)\,Q_{t-1}B^s_t = Q_t B^s_t. \qedhere
+\]
+\end{proof}
+
+\begin{intuition}
+A pool with prepayment is just the no-prepayment loan, shrunk each month by the fraction of loans that have ``survived''. All prepayment modelling reduces to modelling the sequence $\SMM_t$.
+\end{intuition}
+
+\begin{corollary}[Monotonicity in prepayment speed]
+\label{cor:mono}
+If $\SMM_k \le \widetilde{\SMM}_k$ for all $k$, then $\widetilde B_t \le B_t$ for all $t$: faster prepayment means a smaller balance at every date.
+\end{corollary}
+\begin{proof}
+Each factor $1-\SMM_k$ is larger than $1-\widetilde{\SMM}_k$ and all are in $[0,1]$, so $\widetilde Q_t \le Q_t$; multiply by $B^s_t\ge0$.
+\end{proof}
+
+\begin{proposition}[Total principal is fixed]
+\label{prop:totalprincipal}
+$\sum_{t=1}^n (SP_t+PP_t) = B_0$, whatever the prepayment speeds.
+\end{proposition}
+\begin{proof}
+$SP_t+PP_t = B_{t-1}-B_t$, so the sum telescopes to $B_0 - B_n = B_0$ (the balance is zero at the end since $B^s_n=0$).
+\end{proof}
+Prepayment does not change \emph{how much} principal you get back; it changes \emph{when}. Interest, by contrast, is paid only on outstanding balance, so faster prepayment means less total interest.
+
+\subsection{Weighted average life}
+
+\begin{definition}[WAL]
+The \emph{weighted average life} (WAL) is the average time, in years, until a unit of principal is returned:
+\[
+  \text{WAL} = \frac{1}{12\,B_0}\sum_{t=1}^n t\,(SP_t + PP_t).
+\]
+\end{definition}
+
+\begin{proposition}
+\label{prop:wal}
+$\displaystyle \text{WAL} = \frac{1}{12\,B_0}\sum_{t=0}^{n-1} B_t$. Consequently, faster prepayment strictly lowers WAL whenever it lowers some balance.
+\end{proposition}
+\begin{proof}
+Using $SP_t+PP_t = B_{t-1}-B_t$ and $B_n = 0$,
+\[
+  \sum_{t=1}^n t(B_{t-1}-B_t) = \sum_{t=1}^{n} tB_{t-1} - \sum_{t=1}^{n} tB_t
+  = \sum_{t=0}^{n-1}(t+1)B_t - \sum_{t=1}^{n-1} tB_t = \sum_{t=0}^{n-1} B_t .
+\]
+(This is ``summation by parts''.) The monotonicity follows from Corollary~\ref{cor:mono}.
+\end{proof}
+
+%=====================================================================
+\section{Why MBS behave differently: the embedded option}
+\label{sec:negconv}
+%=====================================================================
+
+\subsection{Contraction and extension risk}
+
+\begin{itemize}
+  \item \textbf{Contraction risk}: when rates fall, borrowers refinance, the MBS pays back principal early (its life ``contracts''), and the investor must reinvest at the new, lower rates. The investor loses the above-market coupon just when it is most valuable.
+  \item \textbf{Extension risk}: when rates rise, refinancing stops, the MBS pays back slowly (its life ``extends''), and the investor is stuck with a below-market coupon for longer, just when it is least attractive.
+\end{itemize}
+Both risks hurt the investor. This asymmetry is the signature of having sold an option.
+
+\subsection{An MBS is a bond minus a call}
+
+\begin{assumption}[Idealized borrower]
+\label{ass:rational}
+For this subsection only: borrowers face no refinancing costs and refinance as soon as doing so lowers the value of their debt (``ruthless'' exercise).
+\end{assumption}
+
+\begin{proposition}[Price cap]
+\label{prop:cap}
+Under Assumption~\ref{ass:rational}, the value to the lender of a mortgage never exceeds its outstanding balance $B$ (before fees).
+\end{proposition}
+\begin{proof}
+Suppose the value $V$ of the remaining payments (from the borrower's side, the value of what they still owe) were above $B$. The borrower could borrow $B$ at market rates, repay the mortgage, and owe a debt worth $B < V$: a strict gain. Under Assumption~\ref{ass:rational} the borrower does so immediately, so the lender receives $B$. Hence $V\le B$.
+\end{proof}
+
+Let $P_{nc}(y)$ be the price of the same cash flows \emph{without} the right to refinance (a non-callable amortizing bond) and $\text{Call}(y)\ge0$ the value of the borrower's option. Because the investor holds the bond and has sold the option,
+\[
+  \boxed{\;P_{\text{MBS}}(y) = P_{nc}(y) - \text{Call}(y).\;}
+\]
+The option is worth more when rates are low (it is deeper in the money), so the gap between $P_{nc}$ and $P_{\text{MBS}}$ grows as rates fall.
+
+\subsection{Proof of negative convexity in a simple model}
+
+\begin{proposition}[Concave kink at the refinancing threshold]
+\label{prop:kink}
+In a one-shot version of Assumption~\ref{ass:rational} where the borrower refinances iff $P_{nc}(y) > B$, the price is
+\[
+  P_{\text{MBS}}(y) = \min\big(P_{nc}(y),\, B\big).
+\]
+Let $y^\ast$ solve $P_{nc}(y^\ast)=B$. Then the left derivative of $P_{\text{MBS}}$ at $y^\ast$ is $0$ and the right derivative is $P_{nc}'(y^\ast)<0$. The derivative drops at $y^\ast$, so $P_{\text{MBS}}$ is concave (negatively convex) there.
+\end{proposition}
+\begin{proof}
+$P_{nc}$ is strictly decreasing in $y$ (Proposition~\ref{prop:posconv}'s proof shows $P'<0$). So for $y<y^\ast$, $P_{nc}(y)>B$ and the borrower refinances: $P_{\text{MBS}}=B$, constant, derivative $0$. For $y>y^\ast$, $P_{\text{MBS}} = P_{nc}$, derivative $P_{nc}'(y)$, which tends to $P'_{nc}(y^\ast)<0$. A function whose slope decreases as $y$ increases is locally concave; here the slope jumps from $0$ down to a negative number, which is a concave kink (second derivative ``$-\infty$'' in the sense of distributions).
+\end{proof}
+
+\begin{remark}
+Real borrowers are heterogeneous (different costs, attention, credit), so they do not all refinance at the same $y^\ast$. Averaging many such kinks at different thresholds smooths the corner into a \emph{region} of negative curvature around the rates where refinancing switches on. This is the S-curve of Section~\ref{sec:drivers} seen from the price side. Far above that region, the MBS behaves like an ordinary bond and has positive convexity; near and below it, convexity is negative and the price is compressed toward (slightly above) par. This is called \emph{price compression}.
+\end{remark}
+
+\begin{intuition}
+For an ordinary bond, falling rates raise the price at an accelerating pace. For an MBS, falling rates raise the price but simultaneously shorten the cash flows (people refinance), and a shorter bond gains less from falling rates. The two effects fight; near the refinancing threshold the second wins.
+\end{intuition}
+
+%=====================================================================
+\section{Pricing: the theory}
+\label{sec:pricing}
+%=====================================================================
+
+\subsection{No arbitrage and risk-neutral pricing}
+
+An \emph{arbitrage} is a trading strategy that costs nothing, can never lose, and sometimes gains. In a well-functioning market arbitrages cannot persist. The key consequence:
+
+\begin{theorem}[Risk-neutral pricing, informal statement]
+\label{thm:rn}
+If there is no arbitrage, there exists a probability measure $\Q$ (the \emph{risk-neutral measure}) such that the price of any traded cash-flow stream equals the $\Q$-expectation of its cash flows discounted at the short rate:
+\[
+  P_0 = \E^{\Q}\!\left[\sum_t CF_t \exp\Big(-\int_0^t r_s\,ds\Big)\right].
+\]
+\end{theorem}
+The full theorem (the \emph{fundamental theorem of asset pricing}) requires measure theory. The one-period version below shows where it comes from.
+
+\begin{proposition}[One-period binomial model]
+\label{prop:binomial}
+Suppose there are two assets: a riskless bond that turns $1$ today into $1+i$ tomorrow, and a risky asset with price $S$ today and price $S_u$ or $S_d$ tomorrow, $S_d<S_u$. There is no arbitrage iff $S_d < S(1+i) < S_u$. In that case every payoff $X$ ($X_u$ in the up state, $X_d$ in the down state) has the unique no-arbitrage price
+\[
+  P(X) = \frac{1}{1+i}\big(q X_u + (1-q)X_d\big),\qquad q = \frac{S(1+i)-S_d}{S_u - S_d}\in(0,1).
+\]
+\end{proposition}
+\begin{proof}
+\emph{Replication.} Hold $\Delta$ units of the risky asset and $b$ in the bond. To match $X$ tomorrow we need $\Delta S_u + b(1+i) = X_u$ and $\Delta S_d + b(1+i) = X_d$. Subtracting, $\Delta = (X_u-X_d)/(S_u-S_d)$, and then $b$ is determined. If $P(X)$ differed from the portfolio's cost $\Delta S + b$, one could buy the cheaper and sell the dearer for a riskless profit; so $P(X) = \Delta S + b$. Substituting $\Delta$ and $b$ and collecting terms in $X_u$ and $X_d$ gives the formula with the stated $q$.
+\emph{No-arbitrage condition.} If $S(1+i)\ge S_u$, shorting the risky asset and investing in the bond never loses and sometimes gains; similarly if $S(1+i)\le S_d$. Conversely, if $S_d<S(1+i)<S_u$ then $q\in(0,1)$, and every portfolio's value is a strictly positive-weighted average of its future values discounted, so a portfolio that is never negative tomorrow and sometimes positive must cost a strictly positive amount today; no arbitrage.
+\end{proof}
+
+\begin{intuition}
+$q$ is not anyone's belief about the up-move. It is the set of weights that makes prices consistent. Because we price by replication, investors' risk preferences cancel out, and we may compute as if everyone were risk-neutral, discounting expected cash flows at the riskless rate. Iterating the one-period argument over many periods, with a random riskless rate, gives Theorem~\ref{thm:rn}.
+\end{intuition}
+
+\subsection{The MBS pricing formula}
+
+Applying Theorem~\ref{thm:rn} to an MBS in monthly time steps $\Delta t = 1/12$:
+\begin{equation}
+\label{eq:price}
+  P_0 = \E^{\Q}\left[\sum_{t=1}^{n} CF_t\big(r_0,\dots,r_{t-1}\big)\,\prod_{s=0}^{t-1}\frac{1}{1+ r_s\,\Delta t}\right].
+\end{equation}
+The essential point is that $CF_t$ depends on the \emph{whole path} of rates up to $t$ (through refinancing incentives and burnout), and the discount factor depends on the same path. Both are random and correlated: when rates fall, discount factors rise \emph{and} cash flows come earlier.
+
+\begin{remark}[Why not discount expected cash flows at today's curve?]
+In general $\E[CF_t\cdot d_t] \ne \E[CF_t]\cdot\E[d_t]$ when $CF_t$ and $d_t$ are correlated: $\E[XY]=\E[X]\E[Y]+\mathrm{Cov}(X,Y)$. Projecting cash flows along one ``average'' path ignores this covariance and ignores the option's value from volatility. That is why MBS need path simulation.
+\end{remark}
+
+%=====================================================================
+\section{Modelling interest rates}
+\label{sec:rates}
+%=====================================================================
+
+\subsection{Short-rate models}
+
+A \emph{short-rate model} specifies how $r_t$ evolves randomly. The simplest widely used one:
+
+\begin{definition}[Vasicek model]
+\[
+  dr_t = \kappa(\theta - r_t)\,dt + \sigma\,dW_t ,
+\]
+where $W_t$ is a \emph{Brownian motion} (a continuous random walk with independent increments, $W_{t+h}-W_t\sim\mathcal N(0,h)$), $\theta$ is the long-run mean level, $\kappa>0$ the speed of \emph{mean reversion}, and $\sigma$ the volatility.
+\end{definition}
+The term $\kappa(\theta-r_t)dt$ pulls the rate toward $\theta$: if $r_t>\theta$ it drifts down, if $r_t<\theta$ it drifts up. The term $\sigma\,dW_t$ adds random shocks.
+
+\begin{proposition}[Distribution of the Vasicek short rate]
+\label{prop:vasicek}
+\[
+  r_t = \theta + (r_0-\theta)e^{-\kappa t} + \sigma\int_0^t e^{-\kappa(t-s)}\,dW_s,
+\]
+so $r_t$ is normally distributed with
+\[
+  \E[r_t] = \theta + (r_0-\theta)e^{-\kappa t},\qquad
+  \mathrm{Var}[r_t] = \frac{\sigma^2}{2\kappa}\big(1-e^{-2\kappa t}\big).
+\]
+\end{proposition}
+\begin{proof}
+Consider $X_t = e^{\kappa t} r_t$. By the product rule of stochastic calculus (Itô's lemma; here no extra term appears because $e^{\kappa t}$ is deterministic),
+\[
+  dX_t = \kappa e^{\kappa t}r_t\,dt + e^{\kappa t}dr_t = \kappa e^{\kappa t}r_t\,dt + e^{\kappa t}\big(\kappa\theta - \kappa r_t\big)dt + e^{\kappa t}\sigma\,dW_t = \kappa\theta e^{\kappa t}dt + \sigma e^{\kappa t}dW_t .
+\]
+Integrate from $0$ to $t$: $e^{\kappa t}r_t - r_0 = \theta(e^{\kappa t}-1) + \sigma\int_0^t e^{\kappa s}dW_s$. Multiply by $e^{-\kappa t}$ to get the formula. The stochastic integral of a deterministic function against Brownian motion is normal with mean $0$ and, by the Itô isometry, variance $\int_0^t \sigma^2 e^{-2\kappa(t-s)}ds = \frac{\sigma^2}{2\kappa}(1-e^{-2\kappa t})$.
+\end{proof}
+
+\begin{remark}
+Because $r_t$ is normal, Vasicek allows negative rates. The \emph{Hull--White} model makes $\theta$ time-dependent, $\theta(t)$, chosen so that the model exactly reproduces today's yield curve; this is the usual production choice. LMM (LIBOR Market Model; LIBOR was the London Interbank Offered Rate, now replaced by SOFR, the Secured Overnight Financing Rate) models whole forward rates instead of the short rate. Models are \emph{calibrated} so that their volatility matches market prices of interest-rate options (caps, swaptions).
+\end{remark}
+
+\subsection{Discretization}
+
+On a computer we step in $\Delta t = 1/12$ with the \emph{Euler scheme}:
+\[
+  r_{t+\Delta t} = r_t + \kappa(\theta - r_t)\Delta t + \sigma\sqrt{\Delta t}\,Z_t,\qquad Z_t\sim\mathcal N(0,1)\ \text{i.i.d.}
+\]
+The factor $\sqrt{\Delta t}$ is because $W_{t+\Delta t}-W_t$ has variance $\Delta t$, hence standard deviation $\sqrt{\Delta t}$.
+
+\subsection{From short rate to mortgage rate}
+
+The prepayment model needs the \emph{market mortgage rate} $R^{\text{mkt}}_t$, which is roughly a long-term rate (10-year) plus a spread. Production models derive it from the simulated term structure. The toy model in Section~\ref{sec:example} uses the crude proxy $R^{\text{mkt}}_t = r_t + 1.7\%$.
+
+%=====================================================================
+\section{Monte Carlo valuation}
+\label{sec:mc}
+%=====================================================================
+
+\subsection{The algorithm}
+
+\begin{enumerate}[nosep]
+  \item Simulate $N$ paths $\{r^{(i)}_0, \dots, r^{(i)}_{n-1}\}$, $i=1,\dots,N$, of the short rate under $\Q$.
+  \item On each path compute $R^{\text{mkt},(i)}_t$, then $\CPR^{(i)}_t$ from the prepayment model, then $\SMM^{(i)}_t$.
+  \item Run the cash-flow recursion of Section~\ref{sec:prepay} to get $CF^{(i)}_t$.
+  \item Compute the path value $V^{(i)} = \sum_t CF^{(i)}_t \prod_{s<t}(1+r^{(i)}_s\Delta t)^{-1}$.
+  \item Estimate the price by $\hat P_N = \frac1N\sum_{i=1}^N V^{(i)}$.
+\end{enumerate}
+
+\subsection{Accuracy}
+
+\begin{proposition}[Monte Carlo error]
+\label{prop:mc}
+If the $V^{(i)}$ are independent draws with mean $P_0$ and variance $s^2<\infty$, then $\E[\hat P_N] = P_0$ (unbiased), $\mathrm{Var}[\hat P_N] = s^2/N$, and for large $N$, approximately
+\[
+  \hat P_N \in \Big[P_0 - 1.96\,\tfrac{s}{\sqrt N},\; P_0 + 1.96\,\tfrac{s}{\sqrt N}\Big]\quad\text{with probability }95\%.
+\]
+\end{proposition}
+\begin{proof}
+Linearity of expectation gives $\E[\hat P_N] = \frac1N\sum\E[V^{(i)}] = P_0$. For independent variables variances add: $\mathrm{Var}[\sum V^{(i)}] = Ns^2$, and $\mathrm{Var}[\frac1N X] = \frac1{N^2}\mathrm{Var}[X]$, so $\mathrm{Var}[\hat P_N] = s^2/N$. The interval is the central limit theorem: $\sqrt N(\hat P_N-P_0)/s$ is approximately standard normal.
+\end{proof}
+The error shrinks like $1/\sqrt N$: four times as many paths halve the error.
+
+\begin{proposition}[Antithetic variates]
+For each path driven by shocks $Z$, also simulate the path driven by $-Z$, and average the two values: $\bar V = (V(Z)+V(-Z))/2$. Then
+\[
+  \mathrm{Var}[\bar V] = \frac{s^2}{2}\,(1+\rho),\qquad \rho = \mathrm{Corr}\big(V(Z),V(-Z)\big).
+\]
+Since $N$ such pairs cost $2N$ simulations, this beats $2N$ plain paths (variance $s^2/(2N)$) exactly when $\rho<0$.
+\end{proposition}
+\begin{proof}
+$V(Z)$ and $V(-Z)$ have the same distribution (since $Z$ and $-Z$ do), so both have variance $s^2$. Then $\mathrm{Var}[\bar V] = \frac14(s^2+s^2+2\rho s^2) = \frac{s^2}{2}(1+\rho)$.
+\end{proof}
+For MBS, $V$ is roughly decreasing in rates, so the mirrored path tends to give an opposite deviation and $\rho<0$.
+
+\subsection{Interest-rate sensitivities}
+
+Because cash flows depend on rates, duration and convexity must be computed by \emph{re-running the whole model} with shifted rates (including the change in prepayments). Shift the initial curve by $\pm\Delta y$, re-simulate with the \emph{same random numbers} (``common random numbers'', which removes most simulation noise from the difference), obtain $P_+$ and $P_-$, and set
+\[
+  D_{\text{eff}} = \frac{P_- - P_+}{2P_0\,\Delta y},\qquad
+  C_{\text{eff}} = \frac{P_- + P_+ - 2P_0}{P_0\,(\Delta y)^2}.
+\]
+These are \emph{effective} (or \emph{option-adjusted}) duration and convexity.
+
+\begin{proposition}[Finite differences approximate derivatives]
+$\dfrac{P(y-h)-P(y+h)}{2h} = -P'(y) + O(h^2)$ and $\dfrac{P(y+h)+P(y-h)-2P(y)}{h^2} = P''(y) + O(h^2)$.
+\end{proposition}
+\begin{proof}
+Taylor-expand: $P(y\pm h) = P \pm hP' + \tfrac{h^2}{2}P'' \pm \tfrac{h^3}{6}P''' + \tfrac{h^4}{24}P'''' + O(h^5)$. Subtracting the two expansions cancels the even terms: $P(y-h)-P(y+h) = -2hP' + O(h^3)$. Adding cancels the odd terms: $P(y+h)+P(y-h) = 2P + h^2P'' + O(h^4)$. Divide appropriately.
+\end{proof}
+
+%=====================================================================
+\section{Spreads: Z-spread, OAS and option cost}
+\label{sec:spreads}
+%=====================================================================
+
+Market prices of MBS are usually below the model price obtained by discounting at Treasury or swap rates, because investors demand compensation for prepayment-model uncertainty, liquidity and other risks. This compensation is expressed as a \emph{spread} added to the discount rates.
+
+\begin{definition}[Nominal spread]
+The yield of the MBS (computed with cash flows at an assumed PSA speed) minus the yield of a Treasury with similar WAL. Crude: it uses one rate for all dates and one cash-flow scenario.
+\end{definition}
+
+\begin{definition}[Z-spread]
+The \emph{Z-spread} (zero-volatility spread) $z$ is the constant spread over the zero-coupon curve that reprices the security, using cash flows projected along a single path in which rates follow today's forward curve (no volatility):
+\[
+  P_{\text{mkt}} = \sum_t CF^{\text{fwd}}_t\, \prod_{s<t}\frac{1}{1+(f_s + z)\Delta t}.
+\]
+\end{definition}
+
+\begin{definition}[OAS]
+The \emph{option-adjusted spread} $s$ is the constant spread that, added to the short rate on \emph{every simulated path}, makes the Monte Carlo price equal the market price:
+\[
+  P_{\text{mkt}} = \frac1N\sum_{i=1}^N\sum_{t} CF^{(i)}_t \prod_{s'<t}\frac{1}{1+(r^{(i)}_{s'}+s)\Delta t} =: \hat P(s).
+\]
+\end{definition}
+
+The OAS is ``option-adjusted'' because the simulation already accounts for the value of the prepayment option; what remains is compensation for everything else. Comparing OAS across MBS (and against corporate bonds) is the standard relative-value measure: higher OAS, cheaper security, other things equal.
+
+\begin{definition}[Option cost]
+$\text{option cost} = \text{Z-spread} - \OAS$. It is the part of the spread that merely pays for the borrower's option, in spread units. It is typically positive for MBS.
+\end{definition}
+
+\begin{assumption}
+\label{ass:oas}
+The simulated cash flows $CF^{(i)}_t$ do not depend on the spread $s$ (the prepayment model is driven by market mortgage rates, not by the discount spread), all $CF^{(i)}_t\ge0$, at least one is positive, and $1+(r^{(i)}_{t}+s)\Delta t>0$ on the range of $s$ considered.
+\end{assumption}
+
+\begin{theorem}[Existence and uniqueness of the OAS]
+\label{thm:oas}
+Under Assumption~\ref{ass:oas}, $\hat P(s)$ is continuous and strictly decreasing in $s$, with $\hat P(s)\to 0$ as $s\to\infty$. Hence for any market price $0<P_{\text{mkt}}<\hat P(\underline s)$ (where $\underline s$ is the lower end of the admissible range) there is exactly one OAS.
+\end{theorem}
+\begin{proof}
+Each discount factor $\prod_{s'<t}(1+(r_{s'}+s)\Delta t)^{-1}$ is a product of positive, continuous, strictly decreasing functions of $s$, hence positive, continuous and strictly decreasing. $\hat P(s)$ is a non-negative combination of these with at least one positive weight, so it is continuous and strictly decreasing. As $s\to\infty$ every factor tends to $0$, so $\hat P(s)\to0$. By the intermediate value theorem a solution exists; strict monotonicity makes it unique.
+\end{proof}
+In practice the OAS is found by Newton's method or bisection, reusing the same simulated paths and cash flows (only the discounting changes, which is cheap).
+
+%=====================================================================
+\section{Stripped MBS: interest-only and principal-only}
+\label{sec:iopo}
+%=====================================================================
+
+A pass-through can be split into two securities:
+\begin{itemize}[nosep]
+  \item \textbf{IO (interest-only)}: receives all the interest, $I_t = \tfrac{c}{12}B_{t-1}$;
+  \item \textbf{PO (principal-only)}: receives all the principal, $SP_t+PP_t$.
+\end{itemize}
+Clearly $\text{IO} + \text{PO} = $ pass-through. Their reaction to prepayment is opposite, which makes them useful for hedging and for expressing views.
+
+\begin{proposition}[PO gains, IO loses from faster prepayment]
+\label{prop:iopo}
+Fix a path of positive interest rates, so that discount factors satisfy $1 \ge d_1 > d_2 > \dots > d_n > 0$, and compare two prepayment scenarios with $\SMM_k\le\widetilde\SMM_k$ for all $k$. Then
+\[
+  \widetilde{\text{PO}} \ge \text{PO}\qquad\text{and}\qquad \widetilde{\text{IO}} \le \text{IO}.
+\]
+\end{proposition}
+\begin{proof}
+\emph{IO.} $\text{IO} = \frac{c}{12}\sum_t d_t B_{t-1}$. By Corollary~\ref{cor:mono}, $\widetilde B_{t-1}\le B_{t-1}$ for all $t$, and $d_t>0$, so $\widetilde{\text{IO}}\le\text{IO}$.
+
+\emph{PO.} $\text{PO} = \sum_{t=1}^n d_t(B_{t-1}-B_t)$. Summation by parts with $B_n=0$:
+\[
+  \text{PO} = d_1B_0 + \sum_{t=1}^{n-1}(d_{t+1}-d_t)B_t = d_1B_0 - \sum_{t=1}^{n-1}(d_t-d_{t+1})B_t .
+\]
+The first term is the same in both scenarios. Each weight $d_t-d_{t+1}$ is positive, so smaller balances make the subtracted sum smaller and the PO larger.
+\end{proof}
+
+\begin{intuition}
+A PO investor always gets exactly $B_0$ back in total (Proposition~\ref{prop:totalprincipal}); faster prepayment just means getting it sooner, which is worth more. An IO investor is paid only while the balance exists; prepayment destroys future interest. When rates fall, prepayments speed up, so PO prices rise a lot (very high positive duration) while IO prices can \emph{fall} when rates fall (negative duration), a very unusual property for a fixed-income security.
+\end{intuition}
+
+%=====================================================================
+\section{Structured MBS: CMOs}
+\label{sec:cmo}
+%=====================================================================
+
+A \emph{CMO (collateralized mortgage obligation)} takes the pool's cash flows and distributes them to several \emph{tranches} (French for ``slices'') according to fixed rules (the \emph{waterfall}), so that different investors get different prepayment exposures.
+
+\begin{itemize}
+  \item \textbf{Sequential-pay tranches}: all principal goes first to tranche A until it is fully repaid, then to B, and so on; every tranche receives interest on its own balance. A is short and stable, the last tranche is long.
+  \item \textbf{PAC (planned amortization class) tranche}: has a fixed principal schedule that is met as long as prepayments stay within a band (for example 100\%--300\% PSA). It achieves this by pushing the excess or the shortfall onto\ldots
+  \item \textbf{Support (companion) tranche}: absorbs the prepayment variability that the PAC is protected from. It is very volatile and compensated with a higher yield.
+  \item \textbf{Z-tranche (accrual)}: receives no cash interest at first; its interest is added to its balance and used to pay down earlier tranches.
+  \item \textbf{Floater / inverse floater}: one tranche pays a floating rate, the other pays a fixed number minus that rate.
+\end{itemize}
+
+\begin{remark}[Conservation of risk]
+No waterfall can remove prepayment risk; it only redistributes it. Since the tranches together own exactly the pool's cash flows on every path, the sum of tranche values equals the pool value on every path (and so also in expectation). If the PAC is made safer, the support tranche must become riskier.
+\end{remark}
+
+%=====================================================================
+\section{Worked example}
+\label{sec:example}
+%=====================================================================
+
+The accompanying Python script \texttt{mbs.py} implements everything above in its simplest form. Parameters: $B_0=100$, WAC $=6.5\%$, net coupon $c=6\%$, $n=360$; Vasicek with $\kappa=0.15$, $\sigma=1.2\%$, $\theta=r_0$; market mortgage rate $r_t+1.7\%$; refinancing S-curve
+\[
+  \CPR_t = \min\!\Big(\frac{t}{30},1\Big)\cdot \Big(6\% + \frac{35\%}{1+\exp(-200\,(\text{WAC}-R^{\text{mkt}}_t - 0.75\%))}\Big),
+\]
+with all rates written as decimals (so $0.75\%=0.0075$), i.e.\ 6\% turnover plus up to 35\% refinancing, centred on an incentive of 0.75\%.
+
+The figure compares the MBS with an otherwise identical bond whose prepayment is \emph{only} turnover (6\% CPR with the PSA ramp, independent of rates). That bond has no rate-dependent option, so the vertical gap between the curves is the value of the refinancing option.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=0.85\textwidth,height=7cm,xlabel={short rate $r_0$ (\%)},ylabel={price (per 100 face)},xmin=2,xmax=8,ymin=80,ymax=145,legend pos=north east,legend style={font=\small},grid=major,grid style={black!10}]
+\addplot[thick,blue!70!black,mark=*,mark size=1.3pt] table[x index=0,y index=1] {curve.dat};
+\addplot[thick,dashed,red!70!black,mark=square*,mark size=1.3pt] table[x index=0,y index=2] {curve.dat};
+\addplot[thin,black!50,domain=2:8] {100};
+\legend{MBS (refinancing option),Bond with turnover only,par}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\begin{center}
+\begin{tabular}{rrrr}
+\toprule
+$r_0$ (\%) & MBS price & No-option bond & Option value \\
+\midrule
+2.0 & 112.41 & 140.82 & 28.42 \\
+2.5 & 111.07 & 134.52 & 23.45 \\
+3.0 & 109.77 & 128.66 & 18.89 \\
+3.5 & 108.45 & 123.20 & 14.76 \\
+4.0 & 107.01 & 118.11 & 11.10 \\
+4.5 & 105.37 & 113.36 & 7.99 \\
+5.0 & 103.45 & 108.91 & 5.46 \\
+5.5 & 101.23 & 104.75 & 3.52 \\
+6.0 & 98.74 & 100.85 & 2.11 \\
+6.5 & 96.02 & 97.18 & 1.16 \\
+7.0 & 93.17 & 93.74 & 0.57 \\
+7.5 & 90.27 & 90.50 & 0.23 \\
+8.0 & 87.38 & 87.44 & 0.06 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Observations:
+\begin{enumerate}
+  \item At high rates (7--8\%) the two curves almost coincide: the refinancing option is far out of the money and the MBS behaves like an ordinary bond, with positive convexity.
+  \item As rates fall the no-option bond rises ever faster (positive convexity, Proposition~\ref{prop:posconv}), while the MBS curve flattens: below about 7\%, each 0.5\% fall in rates adds less to the price than the previous one (from about 2.9 points per step down to about 1.3). This is negative convexity and price compression (Section~\ref{sec:negconv}).
+  \item The option value grows from almost zero to about 28 points at a 2\% short rate. At $r_0=2\%$ the MBS is about 12 points above par while the no-option bond is about 41 above, because a borrower who can refinance cheaply will not keep paying 6.5\%.
+\end{enumerate}
+
+\begin{remark}[Limitations of the toy model]
+The Vasicek parameters are not calibrated to market option prices, the mortgage-rate proxy ignores the term structure, the prepayment function has no burnout or seasonality, there is no payment delay, and the model price is not matched to a market price via an OAS. Each of these is what a production model adds.
+\end{remark}
+
+\subsection*{Core of the code}
+\begin{lstlisting}
+for t in range(1, n + 1):
+    rem = n - t + 1
+    M = B * r / (1 - (1 + r) ** -rem)       # level payment on remaining balance
+    sched = M - B * r                        # scheduled principal
+    smm = 1 - (1 - cpr[t - 1]) ** (1 / 12)   # CPR -> SMM
+    prepay = smm * (B - sched)               # prepayment
+    interest = B * coupon / 12               # net interest to investor
+    out.append(interest + sched + prepay)
+    B -= sched + prepay
+\end{lstlisting}
+
+\input{calibration}
+
+%=====================================================================
+\section{Summary}
+%=====================================================================
+
+\begin{enumerate}
+  \item A mortgage is a level-payment amortizing loan (Theorem~\ref{thm:payment}). An MBS passes the pool's payments to investors, minus servicing and guarantee fees.
+  \item Borrowers may prepay. Prepayment speed is measured by SMM/CPR and benchmarked by PSA. With prepayment, the pool equals the scheduled loan times a survival factor (Theorem~\ref{thm:survival}).
+  \item Prepayment changes the timing, not the total, of principal (Proposition~\ref{prop:totalprincipal}), and it reduces total interest.
+  \item Because refinancing depends on rates, an MBS is a bond minus a call option held by borrowers. This creates contraction and extension risk, a price cap near par, and negative convexity (Propositions~\ref{prop:cap}, \ref{prop:kink}).
+  \item The price is the risk-neutral expectation of path-dependent discounted cash flows (Equation~\ref{eq:price}), computed by Monte Carlo over simulated short-rate paths.
+  \item The OAS is the unique spread (Theorem~\ref{thm:oas}) that reconciles the model to the market price after accounting for the option; Z-spread $-$ OAS is the option cost.
+  \item The prepayment model is calibrated to loan-level history by binomial quasi-likelihood on cells of loan-months with similar note rate and age (Section~\ref{sec:calibration}); cohort averages flatten the S-curve (Proposition~\ref{prop:jensen-s}). The dispersion, the actual-versus-model views and an out-of-time hold-out tell whether the calibration can be trusted.
+  \item IO and PO strips have opposite prepayment exposure (Proposition~\ref{prop:iopo}); CMOs redistribute, but cannot eliminate, prepayment risk.
+\end{enumerate}
+
+%=====================================================================
+\section{Glossary}
+\label{sec:glossary}
+%=====================================================================
+
+\begin{description}[style=nextline,leftmargin=1.5em,itemsep=0.2em]
+\item[Agency MBS] MBS guaranteed by Ginnie Mae, Fannie Mae or Freddie Mac; essentially free of credit risk.
+\item[Amortization] Gradual repayment of principal over the loan's life.
+\item[Arbitrage] A zero-cost strategy that cannot lose and may gain.
+\item[Burnout] Declining prepayment sensitivity of a pool after its most rate-sensitive borrowers have refinanced.
+\item[Calibration] Choosing model parameters so that the model reproduces observed data (here: loan-level prepayment history).
+\item[Call option] Right to buy an asset at a fixed strike price.
+\item[Cell] Loan-months of one performance month with similar note rate and age, the unit of the prepayment calibration.
+\item[CMO (collateralized mortgage obligation)] Structure that divides a pool's cash flows into tranches.
+\item[Contraction risk] Risk that falling rates shorten the MBS through prepayment.
+\item[Convexity] Second derivative of price with respect to rates, divided by price.
+\item[CPR (conditional prepayment rate)] Annualized prepayment rate; $1-\CPR = (1-\SMM)^{12}$.
+\item[Deviance] Twice the log-likelihood gap between a model and a perfect fit; smaller is better.
+\item[Discount factor] Present value of 1 received at a future date.
+\item[Dispersion] Ratio of the observed variance to the variance the binomial model predicts; about 1 when loans prepay independently.
+\item[Duration] Percentage price sensitivity to a change in rates; effective duration includes the effect of rates on cash flows.
+\item[Exposure] Balance that could be prepaid in a month: start balance minus scheduled principal.
+\item[Fisher information / Fisher scoring] Expected curvature of the log-likelihood, and the Newton-type method that uses it.
+\item[Extension risk] Risk that rising rates lengthen the MBS as prepayments slow.
+\item[GSE (government-sponsored enterprise)] Fannie Mae, Freddie Mac.
+\item[g-fee (guarantee fee)] Fee paid to the agency for guaranteeing payments.
+\item[Hold-out] Data kept out of the fit and used to test it (here the most recent months).
+\item[Incentive lag] Months between the market rate and the prepayment it triggers.
+\item[IO (interest-only) strip] Security receiving only the interest of a pool.
+\item[LIBOR (London Interbank Offered Rate)] Former benchmark interest rate, replaced by SOFR.
+\item[LMM (LIBOR Market Model)] Interest-rate model of forward rates.
+\item[MBS (mortgage-backed security)] Security paid from a pool of mortgages.
+\item[MAP (maximum a posteriori)] The parameter value that maximizes likelihood times prior.
+\item[Maximum likelihood] Choosing the parameters under which the observed data are most probable.
+\item[Mean reversion] Tendency of a variable to drift back toward a long-run level.
+\item[Monte Carlo] Estimating an expectation by averaging over many random simulations.
+\item[Negative convexity] Price rises less when rates fall than it falls when rates rise.
+\item[Net coupon / pass-through rate] Rate paid to the investor: WAC minus fees.
+\item[OAS (option-adjusted spread)] Constant spread over simulated rate paths that equates model price to market price.
+\item[Option cost] Z-spread minus OAS.
+\item[PAC (planned amortization class)] CMO tranche with a protected principal schedule.
+\item[Par / premium / discount] Price equal to / above / below principal.
+\item[Pass-through] MBS whose holders share all pool cash flows proportionally.
+\item[PO (principal-only) strip] Security receiving only the principal of a pool.
+\item[PP (prepayment)] Principal paid before it is scheduled.
+\item[Present value (PV)] Today's value of a future payment.
+\item[PSA (Public Securities Association) model] Benchmark prepayment curve: CPR ramps from 0.2\% to 6\% over 30 months.
+\item[Quasi-likelihood] A likelihood-like objective that only needs the mean (and a variance shape) to be right.
+\item[Q (risk-neutral measure)] Probability weights under which discounted prices are expectations.
+\item[Refinancing incentive] WAC minus current market mortgage rate.
+\item[Servicing fee] Fee for collecting borrower payments.
+\item[Short rate] Interest rate over the next instant/period.
+\item[SMM (single monthly mortality)] Fraction of the (post-scheduled) balance prepaid in a month.
+\item[SOFR (Secured Overnight Financing Rate)] US benchmark overnight rate.
+\item[SP (scheduled principal)] Principal part of the regular payment.
+\item[Survival factor] $Q_t = \prod_{k\le t}(1-\SMM_k)$, fraction of the pool not yet prepaid.
+\item[TBA (to-be-announced)] Forward market where agency MBS trade before the exact pools are specified; most agency MBS trading happens here.
+\item[Tranche] A slice of a structured security with its own payment rules.
+\item[Vasicek / Hull--White] Mean-reverting normal short-rate models.
+\item[WAC (weighted average coupon)] Balance-weighted average mortgage rate of the pool.
+\item[WAL (weighted average life)] Average time until principal is returned.
+\item[WALA (weighted average loan age)] Balance-weighted average age of loans.
+\item[WAM (weighted average maturity)] Balance-weighted average remaining term.
+\item[Yield (to maturity)] Single discount rate that equates PV of cash flows to price.
+\item[Z-spread (zero-volatility spread)] Constant spread over the zero curve that reprices the security along the forward-rate path.
+\end{description}
+
+\end{document}

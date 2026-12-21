@@ -40,6 +40,9 @@ public sealed class Workspace
     public SCurveFit? Fit { get; set; }
     public TreasurySnapshot? Treasury { get; set; }
 
+    /// <summary>Last prepayment-model calibration to the loan history; independent of the deal until applied.</summary>
+    public PrepaymentCalibration? Calibration { get; set; }
+
     /// <summary>Raised after the request or the valuation changes, so other components can re-render.</summary>
     public event Action? Changed;
 

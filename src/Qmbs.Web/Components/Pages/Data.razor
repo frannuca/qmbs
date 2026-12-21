@@ -178,6 +178,10 @@
 
 @if (Ws.DataSummary is not null)
 {
+    @if (File.Exists(Ws.DatabasePath))
+    {
+        <SwaptionData Database="@Ws.DatabasePath" @key="Ws.DatabasePath" />
+    }
     <Card Title="Cohort" Subtitle="Loans are grouped by origination attributes. Vintage = year of first payment; rate = original note rate.">
         <div class="controls">
             <label class="field">
@@ -280,6 +284,8 @@
             </div>
         </Card>
     }
+
+    <PrepaymentCalibrationPanel Filter="st.Filter" />
 }
 
 @if (Ws.DataSummary is not null)
@@ -622,6 +628,7 @@
         {
             Ws.Study = LoanDataViews.Study(db, filter, poolOptions: new PoolOptions(AsOf: asOf, PaymentDelayDays: Agencies.PaymentDelayDays(filter.Agency)));
             Ws.Fit = null;
+            Ws.Calibration = null;
         });
     }
 

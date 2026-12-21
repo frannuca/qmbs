@@ -1,0 +1,672 @@
+%=====================================================================
+\section{Calibrating the prepayment model to history}
+\label{sec:calibration}
+%=====================================================================
+
+The pricing machinery of Sections~\ref{sec:pricing}--\ref{sec:mc} needs a prepayment model that turns a simulated
+path of rates into a path of SMMs. This section explains, step by step, how the parameters of that model are
+estimated from the agency loan-level history: what exactly is measured, why the data are grouped the way they are,
+which statistical model connects the data to the parameters, how the estimate is computed, how uncertain it is, and
+how to tell whether it can be trusted. Everything here is implemented in \texttt{qmbs}
+(\texttt{PrepaymentCells}, \texttt{PrepaymentCalibrator}, the \emph{Calibrate the prepayment model to history} panel
+of the Data page and \texttt{qmbs data calibrate}); Section~\ref{sec:cal-qmbs} maps the theory to the code.
+
+\subsection{The model being calibrated}
+\label{sec:cal-model}
+
+\emph{Calibration} means choosing the parameters of a model so that the model reproduces observed data as well as
+possible, in a sense made precise below. The model is the structural refinancing model of Section~\ref{sec:drivers},
+written exactly as the Monte Carlo kernel evaluates it. For a loan (or pool) in month $t$:
+\begin{equation}
+\label{eq:cal-model}
+  \CPR_t = \operatorname{clip}_{[0,\,0.9999]}\Big\{ a_t \big[\, T\, s_{c(t)} + M\,\ell(I_t)\, e^{-\beta b_t} \big] \Big\},
+  \qquad \SMM_t = 1-(1-\CPR_t)^{1/12},
+\end{equation}
+where
+\begin{itemize}[nosep]
+  \item $a_t = \min(\text{age}_t / R,\ 1)$ is the \textbf{seasoning ramp} of length $R$ months;
+  \item $T$ is the \textbf{turnover} CPR (home sales, curtailments) and $s_1,\dots,s_{12}$ are the \textbf{seasonal
+        multipliers} of the calendar months, $c(t)\in\{1,\dots,12\}$ being the calendar month of $t$;
+  \item $I_t = \text{note rate} - \text{market mortgage rate}$ is the \textbf{refinancing incentive};
+  \item $\ell(I) = 1/(1+e^{-k(I-m)})$ is the logistic \textbf{S-curve} with \textbf{maximum} $M$, \textbf{midpoint}
+        $m$ (the incentive at which half the maximum is reached) and \textbf{slope} $k$;
+  \item $b_t$ is the \textbf{burnout state}: the positive incentive accumulated so far, in rate-years, and $\beta$ the
+        \textbf{burnout} coefficient.
+\end{itemize}
+The parameter vector is $\theta = (T, s_1,\dots,s_{12}, M, m, k, R, \beta)$. The defaults of \texttt{qmbs} are
+$T=6\%$, flat $s$, $M=35\%$, $m=75$\,bp, $k=200$, $R=30$, $\beta=0$.
+
+\begin{remark}
+The clip in \eqref{eq:cal-model} only matters at absurd parameter values; inside the region where calibration
+happens the formula is smooth in every parameter except $R$, where $\min(\cdot,1)$ has a kink at $\text{age}=R$. The
+kink is harmless for the estimation method below because it only needs first derivatives, which exist on both sides.
+\end{remark}
+
+\subsection{What is observed}
+\label{sec:cal-observed}
+
+The loan database stores, for every loan $i$ and month $t$, the balance after the month's payments, the note rate,
+the loan age, the months remaining and, when the loan leaves, a \emph{zero balance code} saying why. From two
+consecutive months of one loan we compute:
+\begin{itemize}[nosep]
+  \item the \textbf{start balance} $B_{i,t-1}$ (the balance at the end of the previous month);
+  \item the \textbf{scheduled principal} $SP_{i,t}$ from the level-payment formula of Theorem~\ref{thm:payment}
+        applied to $B_{i,t-1}$, the note rate and the months remaining;
+  \item the \textbf{exposure} $E_{i,t} = B_{i,t-1} - SP_{i,t}$: the balance that \emph{could} be prepaid in month $t$;
+  \item the \textbf{unscheduled principal} $U_{i,t}$: $U_{i,t} = E_{i,t}$ if the loan pays off voluntarily (zero balance
+        code 01), $U_{i,t} = \min\big(E_{i,t}, \max(0, E_{i,t} - B_{i,t})\big)$ otherwise (a \emph{curtailment}, an extra
+        partial payment).
+\end{itemize}
+Three rules keep the measurement honest:
+\begin{enumerate}[nosep]
+  \item \textbf{Involuntary exits are removed} from both $U$ and $E$. Defaults, short sales, foreclosures and
+        delinquent buyouts are driven by credit, not by the refinancing option; the voluntary model
+        \eqref{eq:cal-model} must not be asked to explain them. (For an agency investor they \emph{are} prepayments,
+        so a full model adds a separate default/buyout rate; \texttt{qmbs} does not model it yet.)
+  \item \textbf{Masked balances never count as curtailments.} The agencies hide the balance during the first months;
+        the stored value is then the scheduled balance, which by construction shows no curtailment.
+  \item \textbf{Gaps break the chain.} A month is used only if the previous month of the same loan is present.
+\end{enumerate}
+
+For a group $G$ of loan-months the observed SMM is the \emph{ratio estimator}
+\begin{equation}
+\label{eq:pooled-smm}
+  y_G = \frac{\sum_{(i,t)\in G} U_{i,t}}{\sum_{(i,t)\in G} E_{i,t}}.
+\end{equation}
+
+\begin{proposition}[The pooled SMM is the SMM of the pooled loans]
+\label{prop:pooled}
+Let $G$ be the loans of one month. If the loans were packed into one pool, the SMM of that pool in the sense of the
+definition in Section~\ref{sec:prepay} (unscheduled principal divided by balance after scheduled amortization) equals
+$y_G$.
+\end{proposition}
+\begin{proof}
+The pool's balance after scheduled amortization is the sum of the loans' balances after scheduled amortization,
+$\sum_i E_{i,t}$, and the pool's unscheduled principal is the sum of the loans', $\sum_i U_{i,t}$. The pool's SMM is
+their ratio, which is \eqref{eq:pooled-smm}.
+\end{proof}
+
+\begin{proposition}[Annualize after pooling]
+\label{prop:annualize}
+Let $f(s) = 1-(1-s)^{12}$ convert an SMM into a CPR. For SMMs $s_1,\dots,s_n\in[0,1]$ and weights $\omega_j\ge0$
+summing to one,
+\[
+  \sum_j \omega_j f(s_j) \;\le\; f\Big(\sum_j \omega_j s_j\Big).
+\]
+So averaging monthly CPRs understates the speed of the pooled loans; the CPR of a group is computed from its pooled
+SMM, never as an average of CPRs.
+\end{proposition}
+\begin{proof}
+$f''(s) = -132(1-s)^{10} \le 0$ on $[0,1]$, so $f$ is concave, and Jensen's inequality for concave functions gives
+the claim.
+\end{proof}
+
+\subsection{The model's inputs, measured from the same data}
+\label{sec:cal-inputs}
+
+\paragraph{Incentive.}
+For loan $i$ in month $t$, $I_{i,t} = r_{i,t-1} - \bar R_{t-L}$, where $r_{i,t-1}$ is the note rate at the start of the
+month and $\bar R_u$ is the monthly average of the weekly Freddie Mac PMMS 30-year rate (FRED series
+\texttt{MORTGAGE30US}) in month $u$. The \emph{incentive lag} $L$ (in months) reflects that a borrower locks the new
+rate one or two months before the old loan pays off. The Monte Carlo kernel uses the simulated rate of the same
+month, so $L=0$ is the consistent default; a lag of 1--2 often fits history better, and if it is used the lag should
+also be thought of when interpreting prices.
+
+\paragraph{Age.} The age of month $t$ is the loan age reported for that month, the same convention the kernel uses
+(a pool of age $A$ at valuation has age $A+1$ in its first projected month).
+
+\paragraph{Burnout.}
+The kernel updates the burnout state after every month by $b \leftarrow b + \Delta\,\max(I,0)$ with
+$\Delta = 1/12$ year, starting from $b=0$. Its value entering month $t$ is therefore
+\begin{equation}
+\label{eq:burnout}
+  b_{i,t} = \frac{1}{12}\sum_{u=\text{first payment}}^{t-1} \max\big(r_{i,u} - \bar R_{u-L},\,0\big),
+\end{equation}
+by unrolling the recursion. This is what \texttt{PrepaymentCells} computes for every loan, month by month, including
+the months before the period analysed. Months before the first available PMMS observation contribute nothing, so the
+market series should start before the oldest vintage studied.
+
+\subsection{Why loan level, and why cells}
+\label{sec:cal-cells}
+
+The quick S-curve fit of the Data page uses one observation per month: the cohort's pooled CPR against the cohort's
+average incentive (WAC $-$ PMMS). That is easy to read but biased, for two reasons.
+
+\paragraph{Aggregation (Jensen) bias.}
+A cohort mixes loans with different note rates, so in a given month their incentives $I_j$ are spread around the
+average $\bar I$. The cohort's expected SMM is the average of the loans' S-curves, not the S-curve at the average
+incentive.
+
+\begin{proposition}[Averaging flattens the S-curve]
+\label{prop:jensen-s}
+Let $I$ be random with mean $\bar I$ and variance $v$. Then, to second order,
+\[
+  \E[\ell(I)] \approx \ell(\bar I) + \tfrac12\,\ell''(\bar I)\, v,
+  \qquad \ell''(I) = k^2\,\ell(1-\ell)(1-2\ell).
+\]
+The correction is positive below the midpoint ($\ell<\tfrac12$) and negative above it: the averaged curve lies above
+the true curve where refinancing is still rare and below it where it is common, i.e.\ it is \emph{flatter}. A model
+fitted to cohort averages therefore underestimates the slope $k$ and misplaces turnover and midpoint.
+\end{proposition}
+\begin{proof}
+Taylor's theorem around $\bar I$: $\ell(I) = \ell(\bar I) + \ell'(\bar I)(I-\bar I) + \tfrac12\ell''(\bar I)(I-\bar I)^2
++ O(|I-\bar I|^3)$. Take expectations; the linear term vanishes because $\E[I-\bar I]=0$. For the derivatives write
+$\ell = (1+e^{-k(I-m)})^{-1}$; then $\ell' = k\ell(1-\ell)$ and $\ell'' = k\,\ell'(1-\ell) - k\ell\ell' =
+k\ell'(1-2\ell) = k^2\ell(1-\ell)(1-2\ell)$. The sign of $1-2\ell$ is the sign of $m-I$.
+\end{proof}
+
+\paragraph{Identification from time alone.}
+A cohort has a single incentive per month. The S-curve is then identified only from how speeds move over time, and
+time also moves seasonality, seasoning and burnout. Loans of \emph{different note rates in the same month} share the
+calendar month, the market rate and roughly the macro environment, but differ in incentive: that cross-section is
+what separates the S-curve from everything that depends on the date.
+
+\paragraph{Cells.}
+\texttt{qmbs} therefore groups loan-months into \emph{cells}: same performance month, same note-rate bucket (1/8 point by
+default, the agencies' coupon grid) and same age bucket (3 months by default). In each cell $c$ it stores the
+exposure $E_c=\sum E_{i,t}$, the unscheduled principal $U_c$, the number of loan-months $n_c$, and the exposure-weighted
+averages of note rate, age and burnout. A cell is close to one point of the model's input space.
+
+\begin{proposition}[Cells lose no information when they are homogeneous]
+\label{prop:sufficient}
+Suppose every loan-month in a cell has the same inputs (incentive, age, calendar month, burnout), hence the same
+payoff probability $p_c(\theta)$, and loans pay off independently. Then the number of payoffs in each cell is a
+sufficient statistic for $\theta$: the likelihood of the full loan-level data depends on the data only through the
+cell counts.
+\end{proposition}
+\begin{proof}
+With $x_{j}\in\{0,1\}$ the payoff indicator of loan-month $j$, the likelihood is
+$\prod_c\prod_{j\in c} p_c^{x_j}(1-p_c)^{1-x_j} = \prod_c p_c^{K_c}(1-p_c)^{n_c-K_c}$ with $K_c=\sum_{j\in c}x_j$. It
+factorizes into a function of $(K_c)_c$ and $\theta$ times $1$, so by the Fisher--Neyman factorization theorem
+$(K_c)_c$ is sufficient.
+\end{proof}
+With buckets the inputs are only approximately equal; the bucket widths trade a small residual aggregation bias
+(Proposition~\ref{prop:jensen-s} with a small variance $v$) against noise in many small cells. Within a 1/8-point
+bucket the incentive spread is at most 12.5\,bp, so $v\le(12.5\,\text{bp})^2/12$ for a uniform spread, which makes
+the correction negligible.
+
+\subsection{The statistical model: binomial quasi-likelihood}
+\label{sec:cal-likelihood}
+
+\paragraph{Loan-months as Bernoulli trials.}
+Model each loan-month as a coin flip: the loan prepays in full with probability $p=\SMM(\theta;\text{inputs})$. The
+number of payoffs in a cell of $n_c$ loan-months is then binomial, $K_c\sim\mathrm{Bin}(n_c,p_c)$, and the
+log-likelihood is
+\begin{align*}
+  \log L(\theta) &= \sum_c \Big[K_c\log p_c + (n_c-K_c)\log(1-p_c)\Big] + \text{const}\\
+  &= \sum_c n_c\Big[y_c\log p_c + (1-y_c)\log(1-p_c)\Big] + \text{const},
+\end{align*}
+with $y_c = K_c/n_c$. \emph{Maximum likelihood} chooses $\theta$ to maximize it.
+
+\paragraph{Balance weighting.}
+Speeds are measured in dollars, not loan counts: a large loan paying off moves the pool's SMM more than a small one,
+and curtailments are partial. \texttt{qmbs} therefore uses the dollar ratio $y_c=U_c/E_c$ of \eqref{eq:pooled-smm} and
+replaces $n_c$ by the \emph{effective number of trials} $w_c = E_c/\bar e$, where $\bar e = \sum_c E_c/\sum_c n_c$ is
+the average exposure per loan-month. The objective is the \emph{quasi-log-likelihood}
+\begin{equation}
+\label{eq:quasi}
+  \mathcal{Q}(\theta) = \sum_c w_c\Big[y_c\log p_c(\theta) + (1-y_c)\log\big(1-p_c(\theta)\big)\Big].
+\end{equation}
+It is no longer an exact likelihood (dollar-weighted outcomes are not binomial), but it keeps the two properties the
+estimate needs.
+
+\begin{proposition}[The quasi-score is unbiased]
+\label{prop:score}
+Write $J_{cj}=\partial p_c/\partial\theta_j$. The gradient of \eqref{eq:quasi} is
+\[
+  \nabla\mathcal{Q}(\theta) = J^\top W (y-p), \qquad W=\operatorname{diag}\!\Big(\frac{w_c}{p_c(1-p_c)}\Big),
+\]
+and if the model's mean is right, $\E[y_c]=p_c(\theta_0)$, then $\E[\nabla\mathcal{Q}(\theta_0)]=0$ whatever the
+variance of $y_c$ is.
+\end{proposition}
+\begin{proof}
+$\partial/\partial p\,[y\log p+(1-y)\log(1-p)] = y/p-(1-y)/(1-p) = (y-p)/(p(1-p))$; multiply by $w_c$ and by
+$\partial p_c/\partial\theta_j$ (chain rule) and sum over cells. The expectation is linear in $y-p$, which has mean zero.
+\end{proof}
+An estimating equation with zero mean at the true parameter gives a \emph{consistent} estimate (it converges to
+$\theta_0$ as data grow) under standard regularity conditions; only the \emph{standard errors} depend on the
+variance, and Section~\ref{sec:cal-uncertainty} corrects them.
+
+\begin{proposition}[Dollar weighting and the effective number of loans]
+\label{prop:neff}
+Let a cell contain loans with exposures $e_1,\dots,e_n$ that pay off independently with probability $p$, and let
+$y = \sum_i e_i X_i/\sum_i e_i$. Then
+\[
+  \mathrm{Var}(y) = \frac{p(1-p)}{n_{\text{eff}}},\qquad n_{\text{eff}} = \frac{(\sum_i e_i)^2}{\sum_i e_i^2} \le n,
+\]
+with equality iff all exposures are equal. Relative to a binomial with $n$ trials the variance is inflated by
+$n/n_{\text{eff}} = 1 + \mathrm{CV}^2$, where $\mathrm{CV}$ is the coefficient of variation of the exposures.
+\end{proposition}
+\begin{proof}
+$\mathrm{Var}(\sum e_iX_i) = \sum e_i^2 p(1-p)$ by independence; divide by $(\sum e_i)^2$. Cauchy--Schwarz gives
+$(\sum e_i)^2\le n\sum e_i^2$. Finally $n\sum e_i^2/(\sum e_i)^2 = \overline{e^2}/\bar e^{\,2} = 1+\mathrm{CV}^2$.
+\end{proof}
+Loan balances spread uniformly between 150k and 450k have $\mathrm{CV}\approx0.29$, a variance inflation of about $1.08$;
+the dispersion of Section~\ref{sec:cal-uncertainty} measures exactly this kind of excess.
+
+\paragraph{Deviance.}
+The fit is reported as the (quasi-)\emph{deviance}, twice the log-likelihood gap to a perfect fit ($p_c=y_c$):
+\[
+  D(\theta) = 2\sum_c w_c\Big[y_c\log\frac{y_c}{p_c} + (1-y_c)\log\frac{1-y_c}{1-p_c}\Big] \ \ge 0 .
+\]
+Maximizing $\mathcal{Q}$ and minimizing $D$ are the same thing. For a correct binomial model $D$ is approximately
+$\chi^2$ with (cells $-$ parameters) degrees of freedom.
+
+\paragraph{Why not least squares on CPR?}
+Least squares on cell CPRs weights every cell by its balance, but a cell's noise is
+$\mathrm{Var}(y_c)\approx p_c(1-p_c)/w_c$: it depends on the speed itself and on the cell size. By the Gauss--Markov
+argument (the best linear unbiased estimator weights observations by their inverse variance) the efficient weights are
+$w_c/(p_c(1-p_c))$, which are exactly the weights $W$ of the quasi-score. Least squares therefore wastes information:
+it over-weights fast, noisy cells and under-weights slow, precise ones. The binomial objective also respects that SMMs
+live in $[0,1]$.
+
+\subsection{Prior information and identification}
+\label{sec:cal-prior}
+
+\paragraph{The penalized objective.}
+A cohort's history rarely covers every part of the model: a cohort that was never deep in the money says nothing about
+$M$. \texttt{qmbs} minimizes
+\begin{equation}
+\label{eq:map}
+  O(\theta) = D(\theta) + \lambda\sum_j \Big(\frac{\theta_j-\theta_{0j}}{d_j}\Big)^2,
+\end{equation}
+where $\theta_0$ is the pricer's current model, $d_j$ a typical scale (2\% for turnover levels, 10\% for $M$,
+25\,bp for $m$, 100 for $k$, 10 months for $R$, 10 for $\beta$) and $\lambda\ge0$ the prior weight (default 1).
+
+\begin{proposition}[The penalty is a Gaussian prior]
+\label{prop:map}
+If $\theta_j\sim\mathcal N(\theta_{0j}, d_j^2/\lambda)$ independently a priori, then $O(\theta) = -2\log
+p(\theta\mid\text{data}) + \text{const}$, so minimizing $O$ gives the \emph{maximum a posteriori} (MAP) estimate.
+\end{proposition}
+\begin{proof}
+Bayes: $\log p(\theta\mid\text{data}) = \mathcal{Q}(\theta) + \log p(\theta) + \text{const}$. $-2\mathcal{Q}$ equals
+$D$ up to a constant (the saturated term does not depend on $\theta$), and $-2\log p(\theta) =
+\sum_j(\theta_j-\theta_{0j})^2\lambda/d_j^2 + \text{const}$ for the stated normal prior.
+\end{proof}
+With $\lambda=1$ one prior standard deviation equals one typical scale: weak enough that a well-identified parameter
+moves freely (the data's information is thousands of times larger), strong enough that an unidentified one stays where
+the desk had it instead of running to a bound. $\lambda=0$ is pure maximum likelihood.
+
+\paragraph{Seasonality needs a normalization.}
+\begin{lemma}
+\label{lem:season-norm}
+For any $\gamma>0$, $(T, s_1,\dots,s_{12})$ and $(\gamma T, s_1/\gamma,\dots,s_{12}/\gamma)$ give the same CPR in
+\eqref{eq:cal-model}. Only the twelve monthly turnover levels $T_c = T s_c$ are identified.
+\end{lemma}
+\begin{proof}
+$T$ and $s$ enter only through the product $T s_{c(t)}$, which is unchanged.
+\end{proof}
+\texttt{qmbs} therefore fits the twelve levels $T_c$ directly and reports $T=\frac1{12}\sum_c T_c$ and
+$s_c = T_c/T$, which restores the convention $\frac1{12}\sum_c s_c = 1$. With turnover fixed it fits eleven multipliers
+and sets the twelfth so that the mean is one.
+
+\paragraph{What identifies what.}
+A parameter is \emph{identified} when different values of it imply different distributions of the data. Here is what
+each needs:
+
+\begin{center}
+\small
+\begin{tabular}{p{2.6cm}p{6.3cm}p{5.3cm}}
+\toprule
+Parameter & Variation that identifies it & Typical failure \\
+\midrule
+Turnover $T$ & Seasoned loans out of the money ($I\ll m$), where $\ell\approx0$ & Every month in the money \\
+Monthly levels $T_c$ & Each calendar month observed, ideally in several years & One year of data: seasonality absorbs rate moves \\
+Maximum $M$ & Loans deep in the money ($I\gg m$), where $\ell\approx1$ & Cohort never far in the money (bound or prior) \\
+Midpoint $m$, slope $k$ & Many loans near the midpoint, across coupons in the same month & Few coupons; $m$ and $k$ trade off \\
+Ramp $R$ & Loans younger than $R$ months & Seasoned cohorts only \\
+Burnout $\beta$ & Same incentive met with different accumulated exposure $b$ (different vintages or coupons) & Confounded with $M$ if $b$ and $I$ move together \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The \emph{correlation matrix} of the estimates (Section~\ref{sec:cal-uncertainty}) shows confounding directly: a
+correlation near $\pm1$ between two parameters means the data constrain a combination of them but not each one. The
+Data page lists every pair above $0.9$.
+
+\subsection{Computing the estimate: Fisher scoring with damping}
+\label{sec:cal-algorithm}
+
+\paragraph{The Fisher information.}
+\begin{proposition}
+\label{prop:fisher}
+The expected negative Hessian of $\mathcal{Q}$ at $\theta$ is the \emph{Fisher information}
+\[
+  \mathcal I(\theta) = -\E\big[\nabla^2\mathcal{Q}(\theta)\big] = J^\top W J .
+\]
+\end{proposition}
+\begin{proof}
+Differentiate $\partial\mathcal{Q}/\partial\theta_j = \sum_c w_c\frac{y_c-p_c}{p_c(1-p_c)}J_{cj}$ with respect to
+$\theta_k$:
+\[
+  \frac{\partial^2\mathcal{Q}}{\partial\theta_j\partial\theta_k}
+  = \sum_c w_c\Big[\frac{\partial}{\partial\theta_k}\Big(\frac{y_c-p_c}{p_c(1-p_c)}\Big)J_{cj}
+  + \frac{y_c-p_c}{p_c(1-p_c)}\frac{\partial^2 p_c}{\partial\theta_j\partial\theta_k}\Big].
+\]
+The second term has expectation zero. In the first,
+$\frac{\partial}{\partial\theta_k}\frac{y-p}{p(1-p)} = -\frac{J_{ck}}{p(1-p)} + (y-p)\,g(p)J_{ck}$ for some function $g$;
+its expectation is $-J_{ck}/(p(1-p))$. Hence $\E[\partial^2\mathcal{Q}] = -\sum_c w_cJ_{cj}J_{ck}/(p_c(1-p_c)) =
+-(J^\top WJ)_{jk}$.
+\end{proof}
+
+\paragraph{Fisher scoring.}
+Newton's method for $\max\mathcal Q$ replaces the Hessian by its expectation, which is always positive semi-definite and
+needs only first derivatives. With the prior \eqref{eq:map}, whose Hessian is $2\Lambda$ with
+$\Lambda=\operatorname{diag}(\lambda/d_j^2)$, the step $\delta$ solves
+\begin{equation}
+\label{eq:scoring}
+  \big(J^\top WJ + \Lambda\big)\,\delta = J^\top W(y-p) - \Lambda(\theta-\theta_0).
+\end{equation}
+This is the same as one weighted Gauss--Newton (iteratively reweighted least squares) step for the residuals $y-p$
+with weights $W$: minimizing $\sum_c W_c(y_c-p_c-J_c\delta)^2 + (\theta+\delta-\theta_0)^\top\Lambda(\theta+\delta-\theta_0)$
+over $\delta$ gives \eqref{eq:scoring} as its normal equations.
+
+\paragraph{Damping (Levenberg--Marquardt).}
+Far from the optimum a full step can overshoot. The step actually taken solves \eqref{eq:scoring} with the diagonal of
+the left-hand matrix $H$ multiplied by $1+\mu$:
+\[
+  \big(H + \mu\operatorname{diag}H\big)\,\delta = g .
+\]
+If the objective decreases, the step is accepted and $\mu$ divided by 10; otherwise $\mu$ is multiplied by 10 and the
+step recomputed.
+
+\begin{proposition}[Damping always finds a descent step]
+If $g\ne0$ and $H$ has a positive diagonal, then for $\mu$ large enough the damped step decreases $O$ (before
+projection onto the bounds).
+\end{proposition}
+\begin{proof}
+As $\mu\to\infty$, $\delta = \mu^{-1}(\operatorname{diag}H)^{-1}g + O(\mu^{-2})$. The directional derivative of $O$
+along $\delta$ is $-2g^\top\delta = -2\mu^{-1}g^\top(\operatorname{diag}H)^{-1}g + O(\mu^{-2}) < 0$, because
+$g^\top(\operatorname{diag}H)^{-1}g>0$. Since $\|\delta\|\to0$, a first-order Taylor expansion of $O$ shows that the
+decrease dominates for $\mu$ large.
+\end{proof}
+
+\paragraph{Bounds, derivatives, stopping.}
+Every parameter lives in a box (for example $0\le M\le0.9$, $1\le R\le120$); a step is projected onto the box
+coordinate by coordinate. The Jacobian $J$ is computed by central differences with step $10^{-4}d_j$ (one-sided at a
+bound), whose error is $O(h^2)$ by the finite-difference proposition of Section~\ref{sec:mc}. Iteration stops when the
+objective improves by less than $10^{-10}$ relative, when no parameter moves by more than $10^{-9}$ of its scale, or
+when no damped step improves (a, possibly constrained, minimum). Because the starting point is the pricer's model and
+the objective is smooth, convergence typically takes 5--15 iterations.
+
+\subsection{How precise is the estimate?}
+\label{sec:cal-uncertainty}
+
+\paragraph{Asymptotic normality.}
+Under regularity conditions the estimate $\hat\theta$ solving $\nabla\mathcal{Q}=0$ is approximately normal around
+$\theta_0$ with the \emph{sandwich} covariance
+\[
+  \mathrm{Cov}(\hat\theta) \approx \mathcal I^{-1}\,\mathrm{Var}\big(\nabla\mathcal{Q}(\theta_0)\big)\,\mathcal I^{-1}.
+\]
+(\emph{Sketch:} expand $0=\nabla\mathcal Q(\hat\theta)\approx\nabla\mathcal Q(\theta_0) - \mathcal I(\hat\theta-\theta_0)$,
+so $\hat\theta-\theta_0\approx\mathcal I^{-1}\nabla\mathcal Q(\theta_0)$, a linear function of a sum of independent
+terms, to which the central limit theorem applies.)
+
+\paragraph{Dispersion.}
+If $\mathrm{Var}(y_c) = \varphi\,p_c(1-p_c)/w_c$ for a constant \emph{dispersion} $\varphi$ (binomial: $\varphi=1$), then
+$\mathrm{Var}(\nabla\mathcal{Q}) = \varphi J^\top WJ = \varphi\,\mathcal I$ and the sandwich collapses to
+\[
+  \mathrm{Cov}(\hat\theta) \approx \varphi\,\mathcal I^{-1}.
+\]
+\begin{proposition}[Estimating the dispersion]
+With the Pearson residuals
+\[
+  \rho_c = (y_c-p_c)\sqrt{\frac{w_c}{p_c(1-p_c)}},
+\]
+$\E[\rho_c^2]=\varphi$ at the true parameter, so
+\[
+  \hat\varphi = \frac{1}{C-P}\sum_c \rho_c^2
+\]
+($C$ cells, $P$ parameters) estimates $\varphi$; dividing by $C-P$ instead of $C$ corrects, to first order, for the
+parameters fitted to the same data.
+\end{proposition}
+\begin{proof}
+$\E[\rho_c^2] = \frac{w_c}{p_c(1-p_c)}\mathrm{Var}(y_c) = \varphi$. Fitting $P$ parameters makes the residuals satisfy $P$
+linear constraints (the score equations), which removes $P$ degrees of freedom, as in linear regression.
+\end{proof}
+
+$\hat\varphi\approx1$ says that the binomial model describes the noise: whatever the model misses is not visible
+beyond coin-flip randomness. $\hat\varphi$ above 1 has three usual causes: heterogeneous balances
+(Proposition~\ref{prop:neff}, typically $1.05$--$1.2$), borrowers who move together (same servicer, region or news), and
+\emph{misspecification}: a systematic pattern the model cannot produce. Large values (say above 3) call for the
+diagnostics of Section~\ref{sec:cal-validation}. \texttt{qmbs} reports standard errors
+$\sqrt{\hat\varphi\,[(\mathcal I+\Lambda)^{-1}]_{jj}}$; with a prior, $(\mathcal I+\Lambda)^{-1}$ is the Laplace
+approximation of the posterior covariance, so an unidentified parameter shows a standard error close to its prior width
+$d_j/\sqrt\lambda$, which is itself a useful warning. A parameter on a bound gets no standard error: the normal
+approximation does not hold there.
+
+\paragraph{Uncertainty of a forecast.}
+For any smooth function $q(\theta)$, e.g.\ the CPR at a given incentive, the delta method gives
+$\mathrm{Var}(q(\hat\theta))\approx\nabla q^\top\mathrm{Cov}(\hat\theta)\nabla q$. Feeding parameter draws from
+$\mathcal N(\hat\theta,\mathrm{Cov})$ through the pricer gives the price uncertainty that comes from the prepayment
+model alone.
+
+\subsection{Is the calibration any good? Validation}
+\label{sec:cal-validation}
+
+\paragraph{Deviance explained.}
+$1-D(\hat\theta)/D_0$, where $D_0$ is the deviance of a constant SMM, measures how much of the variation the model
+explains. With many small cells it is \emph{low even for a perfect model}, because most of the variation is coin-flip
+noise no model can predict (the end-to-end example below explains 24\% with $\hat\varphi=1.06$). Judge it together with
+the dispersion, not alone.
+
+\paragraph{Actual versus model.}
+Group the cells by incentive, by age, by calendar month and by performance month, and compare the pooled observed CPR
+with the model's pooled CPR in each group (Proposition~\ref{prop:annualize}: pool, then annualize). A good fit shows no
+systematic pattern in any of the four views. A pattern points at the missing piece: errors that grow with incentive mean
+the S-curve shape is wrong; errors by age mean the ramp is wrong; errors in particular years mean a regime the model does
+not have.
+
+\paragraph{Out-of-time validation.}
+Hold out the last months (12 by default in the web panel), fit on the rest and measure deviance explained, RMSE and
+\emph{bias} (model $-$ observed pooled CPR) on the hold-out. A random split would let neighbouring months, which share
+rates and news, leak into each other; a time split tests what the desk actually does, forecast the future from the past.
+The hold-out bias is the single most useful number: a model that is right on average out of sample is fit for pricing
+even if individual cells are noisy.
+
+\paragraph{Stability.}
+Refit on rolling windows or by vintage. Parameters that jump between windows are either poorly identified (check their
+standard errors) or truly changing (regime change, Section~\ref{sec:cal-pricing}).
+
+\subsection{Worked examples}
+\label{sec:cal-examples}
+
+All numbers below come from running the \texttt{qmbs} calibrator.
+
+\paragraph{A. Recovering a known model.}
+Synthetic history: 60 months, note rates from 2.5\% to 7\% in 25\,bp steps, seasoned loans (age 48), a market rate
+oscillating between 3\% and 7\%, and 2{,}000 loans per cell whose payoffs are drawn one by one with the true model's SMM.
+The fit starts from the default model, uses $\lambda=0$ and holds out the last 12 months.
+
+\begin{center}
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+Parameter & Truth & Start & Estimate & Std.\ error & $z$ \\
+\midrule
+Turnover $T$ & 7.00\% & 6.00\% & 7.017\% & 0.104\% & 0.17 \\
+Maximum $M$ & 45.0\% & 35.0\% & 44.69\% & 0.32\% & $-0.99$ \\
+Midpoint $m$ & 60.0\,bp & 75.0\,bp & 60.4\,bp & 1.2\,bp & 0.37 \\
+Slope $k$ & 250 & 200 & 251.7 & 5.7 & 0.30 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Every estimate lies within one standard error of the truth ($z$ = (estimate $-$ truth)/s.e.). Converged in 5 iterations;
+912 in-sample cells; dispersion $0.998$ (independent coins: exactly as simulated); deviance explained 97.3\% in sample
+and 97.0\% on the 228 hold-out cells.
+
+\paragraph{B. The full model.}
+Same design with ages 3--60 months, a burnout state drawn per cell, typical seasonality, ramp 24 months and
+$\beta=25$; all 17 parameters free:
+
+\begin{center}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Parameter & Truth & Estimate & Std.\ error & $z$ \\
+\midrule
+Maximum $M$ & 40.0\% & 40.12\% & 0.28\% & 0.43 \\
+Midpoint $m$ & 65.0\,bp & 65.5\,bp & 0.9\,bp & 0.59 \\
+Slope $k$ & 220 & 215.8 & 3.1 & $-1.35$ \\
+Ramp $R$ & 24 & 23.98 & 0.11 & $-0.19$ \\
+Burnout $\beta$ & 25 & 24.71 & 0.31 & $-0.92$ \\
+Turnover Jan / Jul & 5.20\% / 7.80\% & 5.37\% / 7.80\% & 0.11\% / 0.12\% & 1.62 / 0.00 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The twelve monthly levels have $|z|\le1.91$. After normalization $T=6.50\%$ and the seasonal multipliers are
+\begin{center}
+\small
+\begin{tabular}{lrrrrrrrrrrrr}
+\toprule
+ & Jan & Feb & Mar & Apr & May & Jun & Jul & Aug & Sep & Oct & Nov & Dec \\
+\midrule
+Estimate & 0.83 & 0.78 & 0.91 & 1.01 & 1.09 & 1.18 & 1.20 & 1.17 & 1.06 & 0.95 & 0.94 & 0.89 \\
+Truth & 0.80 & 0.80 & 0.92 & 1.00 & 1.08 & 1.18 & 1.20 & 1.18 & 1.06 & 0.98 & 0.92 & 0.88 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The largest correlation is between $M$ and $\beta$ ($0.60$): both scale the refinancing term.
+
+\paragraph{C. What the prior does.}
+The same seasoned design, but every loan out of the money (market rate 9\%): the data say nothing about the S-curve.
+
+\begin{center}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+ & $\lambda=0$ & $\lambda=1$ & $\lambda=100$ & Truth \\
+\midrule
+Turnover $T$ & 7.00\% (0.06\%) & 7.00\% (0.06\%) & 6.92\% (0.05\%) & 7.00\% \\
+Maximum $M$ & 90\% (bound) & 34.9\% (9.6\%) & 35.0\% (1.0\%) & 45\% \\
+Midpoint $m$ & $-40$\,bp (797\,bp) & 75\,bp (24\,bp) & 75\,bp (2.4\,bp) & 60\,bp \\
+Slope $k$ & 414 (2{,}020) & 213 (62) & 199 (9) & 250 \\
+Model $-$ observed CPR & 0.00\% & 0.00\% & $-0.08\%$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+Pure likelihood ($\lambda=0$) sends $M$ to its bound and reports enormous standard errors for $m$ and $k$: the honest
+answer ``unknown''. With $\lambda=1$ the S-curve stays at the desk's model, and the standard errors equal the prior widths
+(10\%, 25\,bp, 100 scaled by the remaining information): the panel's signal that history did not inform them. Turnover,
+which \emph{is} identified, is unaffected. A strong prior ($\lambda=100$) starts to bias even turnover; keep $\lambda$
+small.
+
+\paragraph{D. Aggregation bias.}
+History A refitted the cohort way: one observation per month, pooled CPR against WAC $-$ market rate, least squares:
+
+\begin{center}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+ & $T$ & $M$ & $m$ & $k$ \\
+\midrule
+Truth & 7.00\% & 45.0\% & 60\,bp & 250 \\
+Cells, quasi-likelihood & 7.02\% & 44.7\% & 60\,bp & 252 \\
+Cohort monthly averages & 2.41\% & 46.0\% & $-4$\,bp & 94 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=0.8\textwidth,height=6.5cm,xlabel={incentive (bp)},ylabel={CPR (\%)},xmin=-300,xmax=300,ymin=0,ymax=60,xtick distance=100,legend pos=north west,legend cell align=left,legend style={font=\small},grid=major,grid style={black!10}]
+\addplot[thick,black,domain=-300:300,samples=200] {100*(0.07+0.45/(1+exp(-250*(x/1e4-0.006))))};
+\addplot[thick,dashed,blue!70!black,domain=-300:300,samples=200] {100*(0.0702+0.4469/(1+exp(-251.7*(x/1e4-0.0060445))))};
+\addplot[thick,red!70!black,dotted,domain=-300:300,samples=200] {100*(0.0241+0.4597/(1+exp(-93.9*(x/1e4+0.0004))))};
+\legend{truth,cells (quasi-likelihood),cohort averages (least squares)}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+The cohort fit is far flatter (Proposition~\ref{prop:jensen-s}): its slope is less than half the truth and its turnover a
+third, because each monthly average mixes loans 450\,bp apart. It fits its own averages well (RMSE 0.7\% CPR) and is
+still wrong; good in-sample fit is not evidence of a correct model.
+
+\paragraph{E. End to end through the database.}
+A synthetic Freddie Mac sample (6{,}000 loans, first payments 2019--2021, balances 150k--450k, rates set at origination
+from a PMMS path that falls to 3\% in 2021 and rises to 7\% in 2023, payoffs drawn monthly from the true model
+including seasonality, ramp and burnout, masked balances in the first six months) was written in the agency file
+format, imported with \texttt{qmbs data import} and calibrated with
+\begin{lstlisting}[language={}]
+qmbs data calibrate --fit turnover,scurve,ramp,burnout,seasonality --prior 0 --holdout 12
+\end{lstlisting}
+
+\begin{center}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Parameter & Truth & Estimate & Std.\ error & $z$ \\
+\midrule
+Maximum $M$ & 45.0\% & 50.6\% & 7.1\% & 0.80 \\
+Midpoint $m$ & 60\,bp & 56.0\,bp & 7.3\,bp & $-0.54$ \\
+Slope $k$ & 250 & 351 & 73 & 1.38 \\
+Ramp $R$ & 30 & 33.9 & 2.6 & 1.52 \\
+Burnout $\beta$ & 20 & 21.1 & 3.6 & 0.31 \\
+Turnover (mean of months) & 7.00\% & 7.75\% & & \\
+\bottomrule
+\end{tabular}
+\end{center}
+4{,}040 cells, 199{,}201 loan-months, 10 iterations. Deviance explained is only 24\% (cells hold 50 loans on average, so
+coin-flip noise dominates) while the dispersion is $1.06$, matching Proposition~\ref{prop:neff} for these balances: the
+model explains everything that is explainable. On the 2024 hold-out the bias is $+0.20\%$ CPR. With real data, expect
+dispersion above 1 and larger hold-out errors; the point of the exercise is that the pipeline (measurement, cells,
+burnout, likelihood) recovers a known truth.
+
+\subsection{From history to prices}
+\label{sec:cal-pricing}
+
+\paragraph{Physical versus risk-neutral.}
+Calibration to history estimates how borrowers \emph{have} behaved: a model under the real-world (physical) measure.
+Pricing (Section~\ref{sec:pricing}) takes expectations under the risk-neutral measure $\Q$. For interest rates the two
+differ by the market price of rate risk, which the rate model's calibration to swaptions takes care of. For prepayment
+there is no hedging instrument that pins down a market price of ``borrowers prepay faster than modelled''; investors
+demand compensation for that risk, and it shows up in the OAS. Two practices coexist: use the historical model and let
+the OAS absorb the prepayment risk premium (what \texttt{qmbs} does), or \emph{risk-neutralize} the model by scaling,
+say, $M$ and $T$ so that the model reprices a set of liquid TBA coupons at a common OAS (an ``implied prepayment
+model''). The second needs market prices for several coupons and is a calibration of the same kind as this section,
+with prices instead of speeds as data.
+
+\paragraph{Consistency checks before using a calibration.}
+\begin{itemize}
+  \item \textbf{Same incentive in history and simulation.} History uses PMMS; the kernel uses its simulated mortgage
+        rate (a Treasury yield plus a spread). The spread should be set so that the simulated rate equals PMMS today
+        (the Data page's ``Use this market'' does this), otherwise every incentive is shifted and the midpoint with it.
+  \item \textbf{Same lag.} A lag used in calibration but not in pricing makes the model react to rates one or two months
+        early.
+  \item \textbf{Burnout at the start.} The kernel starts every pool at $b=0$. A seasoned pool that has already been in
+        the money has $b>0$ in history; with $\beta>0$ fitted the simulation will then prepay faster at first than
+        history suggests. Either fit without burnout for seasoned collateral or treat early projected speeds with care.
+  \item \textbf{Regimes.} The 2020--21 refinancing wave (record-low rates, capacity limits at originators, streamlined
+        refinancing), policy changes (fees, LLPAs, forbearance), technology (faster digital refinancing) and the
+        lock-in of 2023--24 are not in the model. A calibration spanning several regimes averages them; weighting recent
+        history (hold-out, shorter windows) and comparing windows shows whether behaviour has shifted.
+  \item \textbf{Agency differences.} Ginnie Mae loans (FHA, VA) refinance through streamlined programs and are bought out
+        of pools when delinquent; calibrate them separately from Fannie Mae and Freddie Mac.
+\end{itemize}
+
+\subsection{How to do it in qmbs}
+\label{sec:cal-qmbs}
+
+\begin{enumerate}
+  \item Import loan data for the cohort and the FRED series, with PMMS starting before the oldest vintage (burnout).
+  \item On the Data page, choose the cohort and press \emph{Analyze cohort}. The quick S-curve fit there uses cohort
+        averages (Example D): use it for a first look only.
+  \item In \emph{Calibrate the prepayment model to history}, start with turnover and S-curve, $\lambda=1$, a 12-month
+        hold-out and lag 0. Check: converged; dispersion near 1--2; no parameter at a bound; no correlation above 0.9;
+        the four actual-versus-model charts without pattern; hold-out bias within about 1\% CPR.
+  \item Add the ramp if the cohort has young loans, seasonality if it spans several years, burnout if it has been in
+        the money for a long time; add one group at a time and keep it only if the hold-out improves.
+  \item Press \emph{Use calibrated model in the pricer}, and price. The same calibration from the command line prints
+        the fit and a \texttt{"prepayment"} block to paste into a request file:
+\begin{lstlisting}[language={}]
+qmbs data calibrate --agency FRE --vintage 2021 --fit turnover,scurve --holdout 12
+\end{lstlisting}
+\end{enumerate}
+The code:
+\begin{itemize}[nosep]
+  \item \path{src/Qmbs.Data/Analytics/PrepaymentCells.cs} measures the cells and the burnout state
+        (Sections~\ref{sec:cal-observed}--\ref{sec:cal-cells});
+  \item \path{src/Qmbs.Desk/PrepaymentCalibrator.cs} implements \eqref{eq:quasi}, \eqref{eq:map} and \eqref{eq:scoring}, the
+        dispersion and the validation tables; its \texttt{ModelCpr} is the kernel's formula, which a test checks against
+        \path{ManagedKernel.Cpr};
+  \item \path{PrepaymentCalibrationPanel.razor} (in \path{src/Qmbs.Web}) is the Data-page panel and
+        \texttt{qmbs data calibrate} the command line.
+\end{itemize}

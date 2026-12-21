@@ -110,11 +110,17 @@ $Q data summary
 $Q data pool   --agency FRE --vintage 2021 --rate 0.0275:0.03125 --as-of 2024-05   # → "collateral" JSON block
 $Q data speeds --agency FRE --vintage 2021 --rate 0.0275:0.03125 --from 2021-06      # CPR, WAC, PMMS, incentive
 $Q data curve  --date 2024-06-28                                                     # bootstrapped CMT curve
+$Q data calibrate --agency FRE --vintage 2021 --fit turnover,scurve,ramp --holdout 12      # prepayment model fitted to history
 $Q price examples/db_cohort.json        # curve, mortgage spread and collateral all read from the database
 ```
 
 - **Idempotent imports.** Each file is logged by name and SHA-256, so re-running `import` on a downloads
   folder only loads new files. Loans and loan-months are upserted.
+- **Prepayment calibration.** `qmbs data calibrate` and the Data page's calibration panel fit the pricer's refinance
+  model (turnover, S-curve, ramp, burnout, seasonality, exactly as the kernel evaluates it) to the cohort's loan-months
+  by binomial quasi-likelihood on cells of similar note rate and age, with standard errors, dispersion, actual-versus-model
+  views and an out-of-time hold-out. The method, with proofs and worked examples, is in `docs/MBS_Theory.pdf`
+  ("Calibrating the prepayment model to history"; source in `docs/latex/`).
 - **Import order.** Freddie origination files are imported before performance files; Ginnie Mae months in order.
 - **File names.** Files are recognized by the names the agencies give them (`sample_orig_YYYY.txt`, `orig_YYYYQn.txt`,
   `perf_YYYYQn.txt`, `historical_data_*`, `YYYYQn.csv`, `llmon_YYYYMM.txt`); Ginnie Mae and FRED files are also

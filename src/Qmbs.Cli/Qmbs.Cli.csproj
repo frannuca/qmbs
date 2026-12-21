@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Qmbs.Requests/Qmbs.Requests.csproj" />
+    <ProjectReference Include="../Qmbs.Desk/Qmbs.Desk.csproj" />
   </ItemGroup>
 </Project>

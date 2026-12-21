@@ -22,6 +22,8 @@ internal static class DataCommands
       qmbs data summary      [--db PATH] [--json]
       qmbs data pool         [--db PATH] [cohort] [--as-of YYYY-MM] [--net-coupon C | --fee-strip F] [--max-dlq N] [--json]
       qmbs data speeds       [--db PATH] [cohort] [--from YYYY-MM] [--to YYYY-MM] [--json]
+      qmbs data calibrate    [--db PATH] [cohort] [--from YYYY-MM] [--to YYYY-MM] [--fit turnover,scurve,ramp,burnout,seasonality]
+                             [--prior LAMBDA] [--holdout MONTHS] [--lag MONTHS] [--rate-bucket BP] [--age-bucket MONTHS] [--json]
       qmbs data curve        --date YYYY-MM-DD [--db PATH] [--json]
         cohort: [--agency FRE|FNM|GNM] [--vintage YYYY[:YYYY]] [--rate MIN:MAX] [--term N] [--state CA,TX] [--purpose P|C|N] [--min-fico N]
         PATH defaults to $QMBS_DB, then data/qmbs.db. --profile defaults to $GINNIE_PROFILE; --dir to data/downloads/ginnie
@@ -43,6 +45,7 @@ internal static class DataCommands
             "summary" => Summary(o),
             "pool" => Pool(o),
             "speeds" => Speeds(o),
+            "calibrate" => Calibrate(o),
             "curve" => Curve(o),
             _ => throw new ArgumentException($"Unknown data subcommand '{args[0]}'.\nUsage:\n{Usage}"),
         };
@@ -199,6 +202,55 @@ internal static class DataCommands
         return 0;
     }
 
+    /// <summary>Calibrates the refinance model to the cohort's loan-months; prints the fit and a request "prepayment" block.</summary>
+    private static int Calibrate(DataOptions o)
+    {
+        using var db = LoanDatabase.Open(o.Database, readOnly: true);
+        var cells = PrepaymentCells.Compute(db, o.Cohort, o.FromPeriod, o.ToPeriod, new CellOptions
+        {
+            RateBucket = (o.RateBucketBp ?? 12.5) / 1e4, AgeBucketMonths = o.AgeBucket ?? 3, IncentiveLagMonths = o.Lag ?? 0,
+        });
+        var fit = o.Fit ?? ["turnover", "scurve"];
+        foreach (var f in fit)
+            if (f is not ("turnover" or "scurve" or "ramp" or "burnout" or "seasonality"))
+                throw new ArgumentException($"Unknown --fit group '{f}'. Use turnover, scurve, ramp, burnout, seasonality.");
+        var cal = Qmbs.Desk.PrepaymentCalibrator.Calibrate(cells, new Qmbs.Prepayment.RefinanceModel(), new Qmbs.Desk.CalibrationOptions
+        {
+            FitTurnover = fit.Contains("turnover"), FitSCurve = fit.Contains("scurve"), FitRamp = fit.Contains("ramp"),
+            FitBurnout = fit.Contains("burnout"), FitSeasonality = fit.Contains("seasonality"),
+            PriorWeight = o.Prior ?? 1.0, HoldoutMonths = o.Holdout ?? 0,
+        });
+        var m = cal.Model;
+        var prepayment = new PrepaymentDto
+        {
+            Type = "refinance", TurnoverCpr = Math.Round(m.TurnoverCpr, 5), RefiMaxCpr = Math.Round(m.RefiMaxCpr, 5),
+            RefiMidpoint = Math.Round(m.RefiMidpoint, 6), RefiSlope = Math.Round(m.RefiSlope, 2), RampMonths = Math.Round(m.RampMonths, 2),
+            BurnoutBeta = Math.Round(m.BurnoutBeta, 3), SeasonalityValues = m.Seasonality.Select(v => Math.Round(v, 4)).ToArray(),
+        };
+        if (o.Json)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                Cohort = o.Cohort.Describe(), cal.Converged, cal.Iterations,
+                Parameters = cal.Parameters.Where(p => p.Fitted).Select(p => new { p.Name, p.Start, p.Estimate, p.StdError, p.AtBound }),
+                InSample = cal.InSample, Holdout = cal.Holdout, HoldoutFrom = cal.HoldoutFrom is int h ? YearMonth.Format(h) : null,
+                Prepayment = prepayment,
+            }, RequestDto.JsonOptions));
+            return 0;
+        }
+        var s = cal.InSample;
+        Console.WriteLine($"cohort {o.Cohort.Describe()}: {s.Cells:N0} cells, {s.LoanMonths:N0} loan-months; {(cal.Converged ? "converged" : "NOT converged")} in {cal.Iterations} iterations");
+        Console.WriteLine($"  deviance explained {s.DevianceExplained:P1}  dispersion {s.Dispersion:F2}  CPR RMSE {s.RmseCpr * 100:F2}%  bias {s.BiasCpr * 100:+0.00;-0.00}%");
+        if (cal.Holdout is { } ho)
+            Console.WriteLine($"  hold-out from {YearMonth.Format(cal.HoldoutFrom!.Value)}: deviance explained {ho.DevianceExplained:P1}  CPR RMSE {ho.RmseCpr * 100:F2}%  bias {ho.BiasCpr * 100:+0.00;-0.00}%");
+        Console.WriteLine($"  {"parameter",-18}{"start",12}{"estimate",12}{"std err",12}");
+        foreach (var p in cal.Parameters.Where(p => p.Fitted))
+            Console.WriteLine($"  {p.Name,-18}{p.Start,12:G5}{p.Estimate,12:G5}{(p.AtBound ? "at bound" : p.StdError?.ToString("G3", CultureInfo.InvariantCulture) ?? "-"),12}");
+        Console.WriteLine("prepayment block:");
+        Console.WriteLine(JsonSerializer.Serialize(prepayment, RequestDto.JsonOptions));
+        return 0;
+    }
+
     private static int Curve(DataOptions o)
     {
         var date = o.Date ?? throw new ArgumentException("data curve requires --date YYYY-MM-DD.");
@@ -245,6 +297,12 @@ internal static class DataCommands
         public string? Profile { get; private set; }
         public string? Directory { get; private set; }
         public bool ImportAfter { get; private set; }
+        public List<string>? Fit { get; private set; }
+        public double? Prior { get; private set; }
+        public int? Holdout { get; private set; }
+        public int? Lag { get; private set; }
+        public double? RateBucketBp { get; private set; }
+        public int? AgeBucket { get; private set; }
         public double? NetCoupon { get; private set; }
         public double? FeeStrip { get; private set; }
         public int? MaxDelinquency { get; private set; } = 3;
@@ -278,6 +336,12 @@ internal static class DataCommands
                     case "--profile": o.Profile = Next(); break;
                     case "--dir": o.Directory = Next(); break;
                     case "--import": o.ImportAfter = true; break;
+                    case "--fit": o.Fit = Next().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => x.ToLowerInvariant()).ToList(); break;
+                    case "--prior": o.Prior = Num(); break;
+                    case "--holdout": o.Holdout = Int(); break;
+                    case "--lag": o.Lag = Int(); break;
+                    case "--rate-bucket": o.RateBucketBp = Num(); break;
+                    case "--age-bucket": o.AgeBucket = Int(); break;
                     case "--net-coupon": o.NetCoupon = Num(); break;
                     case "--fee-strip": o.FeeStrip = Num(); break;
                     case "--max-dlq":

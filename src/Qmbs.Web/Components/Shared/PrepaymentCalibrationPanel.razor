@@ -1,0 +1,186 @@
+@using Qmbs.Data
+@using Qmbs.Data.Analytics
+@using Qmbs.Data.Storage
+@using Qmbs.Prepayment
+@inject Workspace Ws
+
+<Card Title="Calibrate the prepayment model to history" Subtitle="Maximum-likelihood fit of the pricer's prepayment model — the same formula the Monte Carlo kernel evaluates — to the cohort's loan-months, grouped by month, note rate and age so that each cell sits at one point of the S-curve. Parameters left unticked keep the pricer's values.">
+    <div class="controls">
+        <label class="field check"><input type="checkbox" @bind="_turnover" /> turnover</label>
+        <label class="field check"><input type="checkbox" @bind="_scurve" /> S-curve (max, midpoint, slope)</label>
+        <label class="field check"><input type="checkbox" @bind="_ramp" /> seasoning ramp</label>
+        <label class="field check"><input type="checkbox" @bind="_burnout" /> burnout</label>
+        <label class="field check"><input type="checkbox" @bind="_seasonality" /> seasonality</label>
+    </div>
+    <div class="controls">
+        <label class="field"><span>Prior weight λ <em>(0 = pure likelihood)</em></span><input type="number" step="0.5" min="0" @bind="_prior" /></label>
+        <label class="field"><span>Hold out last <em>months</em></span><input type="number" min="0" @bind="_holdout" /></label>
+        <label class="field"><span>Incentive lag <em>months</em></span><input type="number" min="0" max="3" @bind="_lag" /></label>
+        <label class="field"><span>Note-rate bucket <em>bp</em></span><input type="number" step="0.5" min="1" @bind="_rateBucketBp" /></label>
+        <label class="field"><span>Age bucket <em>months</em></span><input type="number" min="1" @bind="_ageBucket" /></label>
+        <button class="btn primary" @onclick="Run" disabled="@_busy">@(_busy ? "Calibrating…" : "Calibrate")</button>
+    </div>
+    @if (_error is not null)
+    {
+        <p class="error">@_error</p>
+    }
+    @if (Ws.Calibration is { } cal)
+    {
+        var s = cal.InSample;
+        <div class="tiles">
+            <Tile Label="Cells" Value="@s.Cells.ToString("N0", CultureInfo.InvariantCulture)" Sub="@($"{s.LoanMonths:N0} loan-months")" />
+            <Tile Label="Deviance explained" Value="@Fmt.Pct(s.DevianceExplained, 1)" Sub="@(cal.Holdout is { } h ? $"hold-out {h.DevianceExplained:P1}" : "in sample")" Hint="1 − deviance / deviance of a constant SMM" />
+            <Tile Label="Dispersion φ" Value="@Fmt.Num(s.Dispersion, 2)" Tone="@(s.Dispersion > 3 ? "warn" : null)" Sub="1 = independent loans" Hint="Pearson χ² / (cells − parameters). Standard errors are scaled by √φ." />
+            <Tile Label="CPR RMSE" Value="@Fmt.Pct(s.RmseCpr, 2)" Sub="@(cal.Holdout is { } h2 ? $"hold-out {h2.RmseCpr:P2}" : "cell level")" />
+            <Tile Label="Bias" Value="@Fmt.Pct(s.BiasCpr, 2)" Sub="@(cal.Holdout is { } h3 ? $"hold-out {h3.BiasCpr:P2}" : "model − observed CPR")" Tone="@(cal.Holdout is { } h4 && Math.Abs(h4.BiasCpr) > 0.02 ? "warn" : null)" />
+            <Tile Label="Fit" Value="@(cal.Converged ? "converged" : "not converged")" Sub="@($"{cal.Iterations} iterations")" Tone="@(cal.Converged ? null : "warn")" />
+        </div>
+
+        <div class="table-wrap">
+            <table class="data">
+                <thead><tr><th>Parameter</th><th>Pricer</th><th>Calibrated</th><th>Std. error</th><th>95% interval</th><th>Status</th></tr></thead>
+                <tbody>
+                    @foreach (var p in cal.Parameters.Where(p => p.Fitted || p.Name is "turnover CPR" or "refi max CPR" or "refi midpoint" or "refi slope" or "ramp months" or "burnout beta"))
+                    {
+                        <tr>
+                            <td>@p.Name</td>
+                            <td>@Show(p.Name, p.Start)</td>
+                            <td>@Show(p.Name, p.Estimate)</td>
+                            <td>@(p.StdError is double se ? Show(p.Name, se) : "")</td>
+                            <td>@(p.StdError is double se2 ? $"{Show(p.Name, p.Estimate - 1.96 * se2)} … {Show(p.Name, p.Estimate + 1.96 * se2)}" : "")</td>
+                            <td>@Status(cal, p)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (StrongCorrelations(cal) is { Count: > 0 } pairs)
+        {
+            <div class="alert warn">Strongly correlated estimates (the history cannot separate them well): @string.Join("; ", pairs). Consider fixing one of each pair or a longer history.</div>
+        }
+
+        var holdoutMark = cal.HoldoutFrom is int hf ? new[] { Years(hf) } : null;
+        <div class="grid-charts">
+            <Card Title="S-curve" Subtitle="Observed and model CPR by refinancing incentive (25bp buckets, in-sample cells)">
+                <Chart Series="@Lines(cal.ByIncentive)" XLabel="incentive (bp)" YFormat="Pct0" IncludeZero="true" Markers="[0.0]" />
+            </Card>
+            <Card Title="Seasoning" Subtitle="Observed and model CPR by loan age">
+                <Chart Series="@Lines(cal.ByAge)" XLabel="loan age (months)" YFormat="Pct0" IncludeZero="true" />
+            </Card>
+            <Card Title="Seasonality" Subtitle="Observed and model CPR by calendar month">
+                <Chart Series="@Lines(cal.ByCalendarMonth)" XLabel="month" XFormat="@(x => MonthLabel(x))" YFormat="Pct0" IncludeZero="true" />
+            </Card>
+            <Card Title="History" Subtitle="@(cal.HoldoutFrom is int h5 ? $"Observed and model CPR by month; months from {YearMonth.Format(h5)} were held out of the fit" : "Observed and model CPR by month")">
+                <Chart Series="@Lines(cal.ByPeriod, period: true)" XFormat="YearLabel" YFormat="Pct0" IncludeZero="true" Markers="holdoutMark" />
+            </Card>
+        </div>
+        <div class="btn-row">
+            <button class="btn primary" @onclick="Apply">Use calibrated model in the pricer</button>
+            <span class="muted">Sets turnover, S-curve, ramp, burnout and seasonality of the deal's prepayment model. The pricer starts burnout at zero, so a seasoned pool with burnout fitted will prepay faster at first than the history suggests.</span>
+        </div>
+    }
+</Card>
+
+@code {
+    [Parameter, EditorRequired] public CohortFilter Filter { get; set; } = new();
+
+    private bool _turnover = true, _scurve = true, _ramp, _burnout, _seasonality, _busy;
+    private double _prior = 1;
+    private int _holdout = 12, _lag, _ageBucket = 3;
+    private double _rateBucketBp = 12.5;
+    private string? _error;
+
+    private static double Years(int period) => YearMonth.Year(period) + (YearMonth.Month(period) - 1) / 12.0;
+    private static string YearLabel(double x) => Math.Floor(x + 1e-9).ToString("0", CultureInfo.InvariantCulture);
+    private static string Pct0(double y) => y.ToString("0", CultureInfo.InvariantCulture) + "%";
+    private static string MonthLabel(double x) => x is >= 1 and <= 12 ? CultureInfo.InvariantCulture.DateTimeFormat.AbbreviatedMonthNames[(int)x - 1] : "";
+
+    private static string Show(string name, double v) => name switch
+    {
+        "refi midpoint" => (v * 1e4).ToString("0.0", CultureInfo.InvariantCulture) + "bp",
+        "refi slope" or "burnout beta" => v.ToString("0.0", CultureInfo.InvariantCulture),
+        "ramp months" => v.ToString("0.0", CultureInfo.InvariantCulture) + "m",
+        _ when name.StartsWith("seasonality", StringComparison.Ordinal) => v.ToString("0.000", CultureInfo.InvariantCulture),
+        _ => (v * 100).ToString("0.00", CultureInfo.InvariantCulture) + "%",
+    };
+
+    private IReadOnlyList<ChartSeries> Lines(IReadOnlyList<Qmbs.Desk.FitBucket> buckets, bool period = false)
+    {
+        double[] x = buckets.Select(b => period ? Years((int)b.X) : b.X).ToArray();
+        return
+        [
+            new ChartSeries("observed", x, buckets.Select(b => b.ObservedCpr * 100).ToArray(), "var(--s1)") { Markers = true, Width = period ? 1.5 : 0 },
+            new ChartSeries("calibrated model", x, buckets.Select(b => b.ModelCpr * 100).ToArray(), "var(--s2)"),
+        ];
+    }
+
+    private static string Status(Qmbs.Desk.PrepaymentCalibration cal, Qmbs.Desk.CalibratedParameter p) =>
+        p.AtBound ? "at bound: not identified"
+        : p.Fitted ? "fitted"
+        : p.Name == "turnover CPR" && cal.Parameters.Any(x => x.Name == "turnover Jan" && x.Fitted) ? "mean of the months"
+        : "kept";
+
+    private static List<string> StrongCorrelations(Qmbs.Desk.PrepaymentCalibration cal)
+    {
+        var pairs = new List<string>();
+        for (int a = 0; a < cal.FittedNames.Count; a++)
+            for (int b = 0; b < a; b++)
+                if (Math.Abs(cal.Correlation[a][b]) > 0.9)
+                    pairs.Add($"{cal.FittedNames[b]} / {cal.FittedNames[a]} ({cal.Correlation[a][b]:+0.00;-0.00})");
+        return pairs;
+    }
+
+    private RefinanceModel StartModel() =>
+        Ws.Dto.Prepayment.Type.Equals("refinance", StringComparison.OrdinalIgnoreCase)
+            ? (RefinanceModel)RequestMapper.BuildPrepayment(Ws.Dto)
+            : new RefinanceModel();
+
+    private async Task Run()
+    {
+        _busy = true;
+        _error = null;
+        var filter = Filter;
+        string path = Ws.DatabasePath;
+        var start = StartModel();
+        var cellOptions = new CellOptions { RateBucket = _rateBucketBp / 1e4, AgeBucketMonths = Math.Max(_ageBucket, 1), IncentiveLagMonths = Math.Max(_lag, 0) };
+        var options = new Qmbs.Desk.CalibrationOptions
+        {
+            FitTurnover = _turnover, FitSCurve = _scurve, FitRamp = _ramp, FitBurnout = _burnout, FitSeasonality = _seasonality,
+            PriorWeight = Math.Max(_prior, 0), HoldoutMonths = Math.Max(_holdout, 0),
+        };
+        try
+        {
+            Ws.Calibration = await Task.Run(() =>
+            {
+                using var db = LoanDatabase.Open(path, readOnly: true);
+                var cells = PrepaymentCells.Compute(db, filter, options: cellOptions);
+                return Qmbs.Desk.PrepaymentCalibrator.Calibrate(cells, start, options);
+            });
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException or IOException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Apply()
+    {
+        if (Ws.Calibration is not { } cal) return;
+        var m = cal.Model;
+        var p = Ws.Dto.Prepayment;
+        p.Type = "refinance";
+        p.TurnoverCpr = Math.Round(m.TurnoverCpr, 5);
+        p.RefiMaxCpr = Math.Round(m.RefiMaxCpr, 5);
+        p.RefiMidpoint = Math.Round(m.RefiMidpoint, 6);
+        p.RefiSlope = Math.Round(m.RefiSlope, 2);
+        p.RampMonths = Math.Round(m.RampMonths, 2);
+        p.BurnoutBeta = Math.Round(m.BurnoutBeta, 3);
+        p.Seasonality = null;
+        p.SeasonalityValues = m.Seasonality.Select(s => Math.Round(s, 4)).ToArray();
+        Ws.MarkEdited();
+    }
+}
