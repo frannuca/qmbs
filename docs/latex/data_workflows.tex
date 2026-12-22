@@ -1,0 +1,123 @@
+\subsection{Pricer walk-through for both Gaussian models}
+Start with the \code{umbs30\_g2\_synthetic} template. The variables below
+belong to \code{market.rateModel}. Theory Section 14 derives the covariance,
+discount shift, conditional exercise rule and normal-volatility conversion.
+\begin{deskfields}
+Model & \code{hullWhite} uses one state. \code{g2pp} adds a second. Switching to G2++ can leave the previous quote panel and partial fit active. Inspect the mode before pricing.\\
+Mean reversions & \code{kappa} is $a$ and \code{b} is the second reversion, both per year. At $a=0.03$ and $b=0.35$, the respective shock half-lives $\log(2)/k$ are 23.1 and 1.98 years.\\
+Diffusion sizes & \code{sigma}=0.009 and \code{eta}=0.007 mean 90 and 70 absolute bp per square-root year. These are state shocks. Each market swaption averages exposures over a different swap schedule.\\
+Correlation & \code{rho} is the Brownian correlation. With $-0.5$, the instantaneous short-rate volatility is $\sqrt{90^2+70^2-90\cdot70}=81.85$ bp per square-root year. The monthly state innovations have a slightly different correlation.\\
+Mode & \code{sigma} estimates only $\sigma$. \code{kappaSigma} estimates $a,\sigma$ from at least two nodes. In both cases G2++ fixes $b,\eta,\rho$. Choose \textbf{All five parameters} (\code{all}) for a full G2++ fit with at least five distinct nodes spanning multiple expiries and tenors.\\
+Replace with synthetic grid & \code{CalibrationPanels.Synthetic} uses the request curve, expiries 1, 2, 5, 10 years and tenors 1, 2, 5, 10, 20 years. It replaces the quotes. Save any manual edits first. Regenerate after a curve change for a recovery test.\\
+Price / Vol calibration & Look for $a=0.045$, $\sigma=120$ bp. G2++ also targets $b=0.4$, $\eta=80$ bp and $\rho=-0.55$. Inspect model minus market errors in bp and their RMS. A displayed zero can be rounding. Synthetic recovery checks internal consistency only.\\
+\end{deskfields}
+\paragraph{Trace a fit.}
+Follow \code{RequestMapper.BuildRateModel} to \code{HullWhiteCalibrator} or
+\code{G2Calibration}. The latter runs Nelder--Mead on the first one, two
+or five coordinates of
+\[
+ (\log\sigma,\log a,\log(b-a),\log\eta,\operatorname{atanh}(\rho/0.99)).
+\]
+For a full fit start with $b>a$, positive volatilities and $|\rho|<0.99$.
+Trials with $a<10^{-5}$, either reversion above 5 or either volatility
+above 0.2 receive a penalty. If the fit fails, inspect the units and
+the starting point. Compare residuals across several starts.
+\clearpage
+\subsection{Loan data / USD swaption calibration}\label{sec:feeds}
+\begin{enumerate}
+\item Open \code{/data}. Create the database if prompted. Choose
+\textbf{Download CME} for the fixed 10 April 2018 workbook. The server
+checks the file digest. \code{SwaptionSurface.ReadArchive} converts the
+normal-volatility column from decimals to bp. Expect 35 nodes, with
+expiries 1M, 3M, 6M, 1Y, 2Y and tenors 1Y, 2Y, 5Y, 10Y, 15Y, 20Y, 30Y.
+\item For newer observations choose \textbf{Import dated JSON}, or set
+the web server environment variable \code{Qmbs\_\_SwaptionFeed} to a
+direct HTTPS endpoint returning the same JSON. Restart the server and
+press \textbf{Update from feed}. Redirects are disabled. This is an
+on-demand refresh. No current quote provider is bundled.
+\item Under \textbf{Saved snapshots} select by source and date. The list
+shows the newest 100. Saving the same date and source replaces that
+snapshot, so supply the complete panel. Use \textbf{Inspect quotes} to
+check dates, tenors and scales before changing the active deal.
+\item Choose a Gaussian model and press \textbf{Use in Pricer} on the
+data page. This copies quotes, date and source, selecting joint HW1F or
+full G2++ calibration. A toy model switches to HW1F. Later quotes than
+valuation are blocked. An older snapshot can still be stale. Set valuation
+date and curve separately, return to Pricer and press \textbf{Price}.
+\end{enumerate}
+\paragraph{Payload for testing the importer.}
+The following illustrative single node supports a \code{sigma} fit only.
+Select that mode after applying it. The limit is 2,000,000 bytes and
+1--500 unique nodes. A value of 91 means 0.0091 annual absolute volatility.
+\begin{lstlisting}[language=json,numbers=none]
+{"date":"2020-01-01","source":"Illustration","currency":"USD",
+ "convention":"ATM_NORMAL_BP",
+ "quotes":[{"expiry":"1Y","tenor":"5Y","normalVolBp":91}]}
+\end{lstlisting}
+\paragraph{Reproduce the historical comparison.}
+Save two request copies dated 2018-04-10 with only a flat 0.028 curve.
+Use the starting parameters on the preceding page. Set the types to
+\code{hullWhite} and \code{g2pp}. Run the following for each copy,
+using the \href{https://blog.deriscope.com/images/easyblog_articles/54/CMESwaptionData.xlsx}{archived workbook}.
+\begin{lstlisting}[numbers=none]
+qmbs cme-2018 input.json CMESwaptionData.xlsx > historical.json
+qmbs calibrate historical.json --json
+qmbs synthetic input.json > synthetic.json
+qmbs calibrate synthetic.json --json
+\end{lstlisting}
+Compare 8.608 bp HW1F and 2.550 bp G2++ historical RMSE with near-zero
+synthetic error. Both commands preserve the template curve. The flat curve
+and annual fixed leg make this a controlled test with real volatilities.
+\clearpage
+\subsection{Loan data / reading the source fields and filters}
+Follow the raw files through \code{Qmbs.Data/Sources}, then
+\code{Records.cs}, \code{Analytics/CohortFilter.cs} and
+\code{CohortPoolBuilder.cs}. Theory Section 15 derives the aggregation.
+\begin{deskfields}
+Agency / file & FRE is Freddie Mac. Load origination terms before monthly performance. FNM is Fannie Mae, with combined quarterly files. GNM is Ginnie Mae. Load consecutive monthly \code{llmon\_YYYYMM.zip} v2 disclosures from July 2026 onward. The parser uses pool and disclosure sequence as the Ginnie key. Earlier fixed-width layouts are unsupported.\\
+Loan / loan month & \code{LoanRecord} holds entry attributes. Agency prefixes separate identifiers. \code{LoanMonthRecord} holds a period, balance, current note rate, months past due, age, remaining months and exit details. \code{UpbReported=false} marks a scheduled estimate. A missing observation is different from a reported zero.\\
+Vintage from / to & Inclusive first-payment years. From alone selects one year in the UI. Original term is in months, e.g. \code{term}=360 in JSON. Pool as of selects a performance month, independent of vintage.\\
+Note rate min / max & Both endpoints are included. Enter 5.5 and 6 for the original borrower rate range 5.5--6\%. JSON uses 0.055 and 0.06. The pool coupon is lower after fees.\\
+States / purpose & CA, TX accepts either property state. Other active criteria must also match. P is purchase, C cash-out refinance, N no cash-out refinance. R groups Ginnie refinances. Ginnie M and L identify modification and re-performing loans. Use JSON for codes outside the menu.\\
+Min FICO & An inclusive credit-score floor removes unknown scores. WA FICO and WA LTV each use only known values with their own balance denominator. LTV, combined LTV, debt-to-income and mortgage insurance are percentage points in the records.\\
+Other attributes & ZIP3 is the postal prefix and MSA the metropolitan area code. Occupancy describes use of the property. Channel describes origination. Seller conveys the loan and servicer administers payments. Stored attributes need not be selectable filters.\\
+Analyze cohort & Check active count, balance, reported share and survivor factor. Unknown delinquency passes the default screen. Code 999 represents real estate owned and exceeds the limit. Exit codes and nonpositive balances or remaining terms disqualify a loan independently.\\
+\end{deskfields}
+\paragraph{Reconciliation exercise.}
+Select FRE, vintage 2021, CA or TX, purpose P. Save the counts, then set
+Min FICO to 720. The active count cannot increase at a fixed month.
+Compare reported coverage and WAC before interpreting a speed change.
+\clearpage
+\subsection{From a cohort to the prepayment model}
+\paragraph{Separate two uses of the same records.}
+\textbf{Use as collateral in the pricer} copies rounded pool terms,
+sets a pass-through, removes the old pool quote and clears the database
+link. Check OAS and supply a price for the new security if solving a spread.
+The desk uses a 19-day delay for Ginnie II and 24 days for UMBS.
+For a repeatable rebuild use \code{collateral.fromDatabase}. The mapper
+bounds the pool month by valuation. Verify \code{initialBurnout} separately
+when copying a seasoned pool. The database path can reconstruct prior
+refinancing opportunities from mortgage-rate history.
+
+\paragraph{Rebuild a historical observation.}
+Start with two consecutive months per loan. The zero balance code describes
+why the loan left. Normalized \code{01} includes payoff or maturity.
+Other coded removals are excluded from voluntary exposure. Compare
+reported balances to scheduled principal and reconcile the pooled SMM
+example in Theory Section 15. Join the monthly average of the Freddie Mac
+Primary Mortgage Market Survey (PMMS) to measure refinancing incentive.
+For a 6\% note and 5.25\% mortgage rate, the incentive is 75 bp. This
+historical survey rate and a simulated yield plus spread serve different
+stages of the calculation.
+
+\begin{deskfields}
+Fit / Calibrate & \code{PrepaymentHistory.Fit} is a four-parameter regularized CPR fit without burnout. \textbf{Calibrate the prepayment model to history} uses grouped loan-month observations and the structural likelihood described in Theory Section 13.\\
+Turnover / S-curve & Turnover sets background speed. Maximum, midpoint and slope govern the incremental refinancing response. Unticked groups retain the request values.\\
+Ramp / burnout / seasonality & Ramp controls seasoning. Burnout reduces the response after previous opportunities. Calendar effects allow recurring monthly differences. Check each diagnostic against observed CPR and coverage.\\
+Note-rate / age bucket & Start with 12.5 bp and three months. Wider cells pool more observations but average nonlinear responses. Refit with narrower cells to check sensitivity.\\
+Prior / holdout / lag & Zero prior weight removes shrinkage. Reserve the last months for temporal validation. Lag 0--3 shifts the incentive observation back in time. Only a converged zero-lag fit can be transferred to the current pricer.\\
+RMSE / bias & CPR RMSE measures error magnitude. Positive bias means predicted CPR exceeds observed CPR. Compare holdout and estimation errors. Large dispersion or strong parameter correlations warrant checking cell coverage and fixing weakly identified groups.\\
+\end{deskfields}
+Record the last history month separately from the snapshot month.
+A historical valuation needs a data cutoff for the fit as well as the pool.
+\clearpage

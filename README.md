@@ -12,6 +12,14 @@ rebuild with `scripts/docs.sh`).
 
 Follow the [eight-stage learning plan](docs/METHODOLOGY.md) from a single mortgage payment to a reconciled UMBS stress. It connects the theory PDF, tutorial tests and implementation. Read the [production review](docs/PRODUCTION_REVIEW.md) before using scenario prices for portfolio P&L.
 
+## Compare the rate models
+
+Open **Pricer**, choose `umbs30_g2_synthetic` and press **Price**. Check **Vol calibration** for five-parameter recovery. Switch to Hull–White 1F and use **Replace with synthetic grid** for a separate one-factor recovery test. To compare models on the same observations, keep the grid fixed and apply the same curve and valuation date.
+
+Under **Loan data → USD swaption calibration**, download the [historical CME example](https://blog.deriscope.com/index.php/excel-quantlib-swaption-bachelier) or import a dated JSON snapshot. For newer quotes set `Qmbs__SwaptionFeed` to your direct HTTPS JSON endpoint before starting the server. **Update from feed** saves a snapshot. **Use in Pricer** applies it to the current request. Align the curve and valuation date and reprice.
+
+See [theory §§14–15](docs/MBS_Theory.pdf) for the two-factor proofs and agency data definitions, and [code guide §§16.9–16.12](docs/qmbs_code_guide.pdf) for the feed format, calibration checks and cohort filters.
+
 ## Quick start
 
 ```bash
@@ -76,7 +84,7 @@ dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial.RefinancingSCurve"  
 | `src/Qmbs.Core` | Guards, normal distribution (Cody erfc, AS241 inverse), xoshiro256** RNG, day counts, tenors |
 | `src/Qmbs.Solvers` | Brent, safeguarded Newton, bisection, bracketing, Brent minimizer, Nelder–Mead |
 | `src/Qmbs.MarketData` | Discount curves, interpolation, parallel/key-rate shifts, deposit/swap bootstrapper, swaption quotes |
-| `src/Qmbs.Models` | Hull–White 1F (exact discrete curve fit, Jamshidian swaptions, calibration), Vasicek toy, mortgage-rate map |
+| `src/Qmbs.Models` | Hull–White 1F (exact discrete curve fit, Jamshidian swaptions, calibration), G2++ (correlated factors and conditional swaption pricing), Vasicek toy, mortgage-rate map |
 | `src/Qmbs.Prepayment` | PSA, constant CPR, refinance S-curve with seasoning, seasonality and burnout |
 | `src/Qmbs.Kernels` | `IMbsKernel` contract and `ManagedKernel`: parallel path simulation fused with the pool recursion, path-wise discounting |
 | `src/Qmbs.Instruments` | Pools, static projector, pass-through, IO/PO, CMO waterfall (sequential, PAC, support, residual) |

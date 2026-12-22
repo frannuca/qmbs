@@ -12,7 +12,9 @@ Both PDFs open with the [eight-stage learning path](latex/learning_path.tex) on 
 | How do quotes determine rates? | B | 16.2 | [Hull–White](../src/Qmbs.Models/HullWhiteModel.cs) |
 | What does the historical fit measure? | C | 16.7 | [Fit and aggregation](../src/Qmbs.Desk/PrepaymentHistory.cs) |
 | How do I reconcile price and sensitivity? | D | 16.4–16.6 | [Valuation](../src/Qmbs.Pricing/Valuation.cs) |
-| How do I calibrate several expiries and tenors? | E | 8.7, 16.8 | [ATM normal volatility fit](../src/Qmbs.Models/HullWhiteCalibrator.cs) |
+| How do I calibrate several expiries and tenors? | E, 14 | 8.7, 16.9 | [ATM normal volatility fit](../src/Qmbs.Models/HullWhiteCalibrator.cs) |
+| How do I refresh USD quotes? | 14 | 16.10 | [Download and store](../src/Qmbs.Data/Sources/SwaptionSurface.cs) · [Apply in Pricer](../src/Qmbs.Web/Components/Shared/SwaptionData.razor) |
+| Which loans enter each calculation? | 13, 15 | 16.11–16.12 | [Records](../src/Qmbs.Data/Records.cs) · [Filter](../src/Qmbs.Data/Analytics/CohortFilter.cs) · [Pool](../src/Qmbs.Data/Analytics/CohortPoolBuilder.cs) |
 
 The default UMBS request supplies a 10-year tenor slice. Section 8.7 gives a multi-tenor JSON example. Each observed ATM node contributes one squared normal-volatility error. The fitted parameters are common across nodes. A direct volatility scan scales Hull–White σ or both G2++ volatilities without refitting market quotes. The G2++ all-parameter calibration requires multiple tenors and expiries.
 

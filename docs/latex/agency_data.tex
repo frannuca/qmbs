@@ -1,0 +1,94 @@
+\clearpage
+\section{Reading agency disclosures as model inputs}
+\subsection{What counts as one observation?}
+A loan describes an obligation. A performance row describes that obligation
+in one reporting month. A security can contain many loans. Grouping loans
+with similar attributes produces a representative pool. It does not
+establish the holdings or factor of any particular traded security.
+
+Freddie Mac (FRE) supplies separate origination and performance records.
+Fannie Mae (FNM) combines terms and monthly performance in quarterly files.
+Ginnie Mae (GNM) publishes monthly pool and loan disclosures. A single
+snapshot can support a balance estimate. Measuring a balance change needs
+two consecutive observations of the same loan. A missing next record
+alone cannot distinguish a payoff from missing coverage.
+
+\paragraph{Define the population before measuring its speed.}
+Vintage is the year of first payment. A loan closed in December with a
+first payment the following February belongs to the following vintage.
+The original note rate and contractual term select borrowers at entry.
+The current note rate drives interest and refinancing incentive. A modification
+can move it outside the original filter. Loan age counts months elapsed,
+and remaining maturity counts months still contracted. Their sum need not
+equal original term after a modification.
+
+\paragraph{Read credit variables in their published units.}
+Loan-to-value (LTV) compares the mortgage to property value. Combined LTV
+includes additional secured debt. A first lien of \$240,000 and a second
+of \$30,000 against \$300,000 give LTV 80 and CLTV 90. Debt-to-income
+(DTI) measures monthly debt service relative to income. Mortgage insurance
+(MI) coverage measures protection on the loan. None is a note rate.
+Credit score measures borrower credit quality at entry. A score floor
+also removes loans with undisclosed scores, changing sample composition.
+
+\paragraph{Form the snapshot.}
+Among matching loans at the observation month, keep positive unpaid principal
+balance (UPB), positive remaining term and no recorded exit. The default
+delinquency screen keeps loans up to three months past due and unknowns.
+For current balances $B_i$, note rates $r_i$, ages $A_i$ and remaining
+terms $N_i$, let $w_i=B_i/\sum_jB_j$. Then
+\[
+ \mathrm{WAC}=\sum_iw_ir_i,\quad
+ \mathrm{WALA}\simeq\sum_iw_i A_i,\quad
+ \mathrm{WAM}\simeq\sum_iw_i N_i .
+\]
+The last two are rounded to months. The first identity follows by summing
+one month's gross interest $B_ir_i/12$. At balances in ratio $1:3$ and
+rates 5\% and 6\%, WAC is 5.75\%. Subtracting 75 bp gives a 5\% investor
+coupon. This preserves initial interest. Nonlinear refinancing and differing
+maturities prevent exact replication of all future cash flows.
+\clearpage
+\subsection{Why historical speed uses a different population}
+A pool of today's survivors omits loans that prepaid yesterday. Estimating
+historical prepayments only from these survivors conditions on the outcome.
+Instead, select by origination attributes and build the eligible set anew
+for each adjacent pair of months. Separate the following cases.
+\begin{itemize}
+\item A continuing loan may pay extra principal (a curtailment). Compare
+the ending reported balance to the balance expected after scheduled
+principal. A masked balance estimated from amortization provides no
+independent evidence of a curtailment. The calculation needs both balances
+reported to infer extra principal this way.
+\item Code \texttt{01} denotes payoff or maturity in the normalized history.
+The outstanding amount after scheduled principal is the exposure to payoff.
+At contractual maturity scheduled principal can already exhaust the balance.
+Ginnie reason 1 maps to this category.
+\item Other coded exits can reflect credit events or pool removals. The
+voluntary-speed calculation excludes them from both numerator and exposure.
+This is a conditional measure and cannot estimate total liquidation losses.
+\end{itemize}
+\begin{proposition}[Dollar weighting]
+Let $E_i>0$ be eligible balances after scheduled principal and $U_i$ the
+corresponding unscheduled dollars. The unique common monthly speed that
+reproduces total unscheduled dollars is
+\[
+ s=\frac{\sum_i U_i}{\sum_i E_i}
+   =\sum_i\frac{E_i}{\sum_j E_j}\frac{U_i}{E_i}.
+\]
+\end{proposition}
+\begin{proof}
+Equate $s\sum_i E_i$ to observed dollars and divide by positive total
+exposure. Substituting $U_i=E_i(U_i/E_i)$ gives the weighted form.
+\end{proof}
+For \$100,000 and \$300,000 exposed, with \$1,000 extra on the first
+and none on the second, $s=0.25\%$. Equal loan weights give 0.50\%,
+predicting twice the observed dollars. Repeating the pooled survival
+fraction for twelve months gives $1-(1-s)^{12}=2.959\%$ annualized CPR.
+
+\paragraph{Checks before fitting.}
+Compare eligible dollars, reported-balance share, gaps, removals and
+the distribution of age and incentive across vintages. An apparent age
+ramp can partly reflect early masking. The balance divided by original
+UPB of surviving loans describes amortization within the selected set.
+A security factor uses original issuance including loans that have left.
+Keep the distinction when reconciling a disclosure to a quoted security.

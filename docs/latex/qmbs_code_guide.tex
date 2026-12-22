@@ -1175,8 +1175,7 @@ so OAS from such a request is a spread to Treasuries, the usual agency MBS conve
 \item \textbf{Mortgage-rate spread.} \code{MortgageSpread} (line 57) is $s = \text{PMMS}_{30} - y_{10}(0)$, where
 $y_{10}(0)$ is the curve's 10-year zero yield. With $x_0=0$ this is exactly the model's 10-year yield in
 \code{MortgageRateModel} (§\ref{sec:fit}), so today's simulated mortgage rate equals the observed PMMS rate.
-\item \textbf{Volatility.} No free source of swaption volatilities exists, so $\kappa,\sigma$ (or calibration
-quotes) still come from the request.
+\item \textbf{Volatility.} Loan data offers a dated historical CME example. For current USD normal quotes configure a feed or import JSON. See Section~\ref{sec:feeds}.
 \end{itemize}
 
 \subsection{Performance and operations}
@@ -1321,7 +1320,7 @@ rules of thumb written on top of the numbers. Market data in the examples is ill
 \end{note}
 
 %=====================================================================================================
-\input{desk_reference}
+\input{desk_reference}\input{data_workflows}
 \section{Notebooks}
 %=====================================================================================================
 \subsection{The helper module}

@@ -1,0 +1,182 @@
+\clearpage
+\section{Two-factor Hull--White (G2++) and swaption calibration}
+\label{sec:g2}
+\subsection{What the second factor buys}
+An MBS depends on both discounting and the rate a borrower could lock today.
+In the one-factor model a short-rate innovation and a contemporaneous
+ten-year yield innovation are multiples of one normal variable. Their
+instantaneous correlation is one whenever both loadings are positive.
+G2++ allows a second direction. Under the risk-neutral measure let
+\[
+ r_t=\phi(t)+x_t+y_t,\qquad
+ dx_t=-a x_t\,dt+\sigma\,dW_t^x,\qquad
+ dy_t=-b y_t\,dt+\eta\,dW_t^y,\qquad
+ d\langle W^x,W^y\rangle_t=\rho\,dt .
+\]
+The states start at zero. Both mean reversions are positive in inverse years.
+The two volatilities are absolute rates per square-root year. The deterministic
+shift fits today's curve. The covariance depends on the Brownian correlation
+$\rho$. In the request, $a$ is called \texttt{kappa}. Define
+$H_k(t)=(1-e^{-kt})/k=\int_0^t e^{-ks}ds$.
+\begin{proposition}[Exact step and covariance]
+Over any interval of length $h$ the vector $X=(x,y)^\top$ evolves by
+\[
+ X_{i+1}=\operatorname{diag}(e^{-ah},e^{-bh})X_i+\epsilon_i,\quad
+ Q(h)=\operatorname{Cov}(\epsilon_i)=
+ \begin{pmatrix}
+ \sigma^2H_{2a}(h)&\rho\sigma\eta H_{a+b}(h)\\
+ \rho\sigma\eta H_{a+b}(h)&\eta^2H_{2b}(h)
+ \end{pmatrix}.
+\]
+\end{proposition}
+\begin{proof}
+Multiply the first equation by $e^{at}$ and integrate. The random term is
+$\sigma\int_{t_i}^{t_i+h}e^{-a(t_i+h-u)}dW^x_u$. Use the same argument for
+$y$. Integrating the product of their kernels against $\rho\,du$ gives
+the off-diagonal entry. Squaring each kernel gives the diagonal. Disjoint
+Brownian increments make the step innovations independent across time.
+\end{proof}
+For positive variances set $c=Q_{12}/\sqrt{Q_{11}Q_{22}}$. Draw independent
+$Z_1,Z_2$ and use
+$\sqrt{Q_{11}}Z_1$ and $\sqrt{Q_{22}}(cZ_1+\sqrt{1-c^2}Z_2)$.
+Multiplication verifies the covariance. Cauchy--Schwarz gives $|c|\le1$.
+Using $\rho$ directly for a monthly transition would miss the unequal decay
+of shocks within the month. Both innovations reverse sign on the antithetic path.
+\paragraph{Limiting cases.}
+Setting $\eta=0$ recovers HW1F. If $a=b$, the sum is a single OU process
+with variance rate $\sigma^2+\eta^2+2\rho\sigma\eta$. This gives an independent
+test of both bond prices and option values. It also shows why nearly equal
+reversions make the five parameters hard to identify.
+\clearpage
+\subsection{The curve fit on the simulation grid}
+Let $h=1/12$, $P_i=P(0,ih)$, $D=\operatorname{diag}(e^{-ah},e^{-bh})$
+and $\mathbf{1}=(1,1)^\top$. Simulated short rates use a monthly shift
+$\alpha_i$ and the state at the beginning of the interval. Put
+$G_0=0$, $G_{i+1}=\mathbf{1}+DG_i$.
+\begin{proposition}[Discrete fit]
+Continuous per-step discounting reproduces each initial discount factor in
+expectation when
+\[
+ \alpha_i=\frac{\log(P_i/P_{i+1})}{h}+\frac h2 G_i^\top Q(h)G_i .
+\]
+\end{proposition}
+\begin{proof}
+In $S_i=h\sum_{j<i}\mathbf{1}^\top X_j$, collect terms from the same shock.
+The shock at step $k$ has coefficient $hG_{i-1-k}$. Independence gives
+$V_i=\operatorname{Var}(S_i)=h^2\sum_{j=1}^{i-1}G_j^\top Q(h)G_j$.
+Thus $V_{i+1}-V_i=h^2G_i^\top Q(h)G_i$. Completing the square in the
+Gaussian density gives $\E[e^{-S_i}]=e^{V_i/2}$. Taking ratios of
+$P_i=\exp(-h\sum_{j<i}\alpha_j+V_i/2)$ proves the formula.
+\end{proof}
+The simple-compounding setting transforms the deterministic rate into
+$(e^{h\alpha_i}-1)/h$. This matches the zero-state step. Exact stochastic
+curve fitting above requires continuous compounding.
+\subsection{The continuous bond used for refinancing}
+Let $L$ be remaining bond maturity and $u=(H_a(L),H_b(L))^\top$.
+Write $C_t=\operatorname{Cov}(X_t,\int_0^t(x_s+y_s)ds)$. Then
+\[
+ \log P(t,t+L)=\log\frac{P(0,t+L)}{P(0,t)}
+ -u^\top X_t-u^\top C_t-\tfrac12u^\top Q(t)u .
+\]
+\begin{proof}
+Conditional OU means decay exponentially. Integrating the future means gives
+$u^\top X_t$ and the remaining noise has deterministic variance. Hence the
+log bond is affine with slope $-u$. Weighting a joint Gaussian by the
+exponential of minus the integrated state shifts the mean of $X_t$ by
+$-C_t$ and leaves its covariance unchanged, by completing the square.
+Under this $t$-forward measure the expected bond is the initial discount
+ratio. Substitution of the Gaussian exponential moment fixes the intercept.
+\end{proof}
+For example, integrating the covariance kernels gives
+$C_x=\sigma^2H_a(t)^2/2+\rho\sigma\eta[H_a(t)-H_{a+b}(t)]/b$.
+Exchange $a,\sigma$ with $b,\eta$ for $C_y$. The mortgage proxy is
+$-\log P(t,t+L)/L+s_m$. It uses continuous bond coefficients alongside
+monthly discounting. The proxy spread is fixed under risk shocks.
+\clearpage
+\subsection{Why two factors change refinancing risk}
+For a constant mortgage spread, the diffusion loadings of the short rate are
+$(1,1)$ and those of the mortgage proxy are $(u_1/L,u_2/L)$. If $A$ has
+these rows and $\Sigma$ is the instantaneous factor covariance, then
+\[
+ \det(A\Sigma A^\top)=
+ \frac{(u_2-u_1)^2}{L^2}\,\sigma^2\eta^2(1-\rho^2).
+\]
+This follows from multiplicativity of determinants. With distinct reversions,
+nonzero volatilities and $|\rho|<1$ the determinant is positive. The two
+innovations therefore cannot be perfectly correlated. A pair of states with
+the same sum may imply different mortgage rates and different prepayments.
+This is why the two-factor simulation saves the mortgage rate for every path.
+\subsection{An ATM payer as a conditional Gaussian integral}
+For option expiry $T$, let $p_j=P(0,T_j)/P(0,T)$, fixed accruals $\tau_j$,
+annuity $A_0=\sum_j\tau_jP(0,T_j)$ and par strike
+$K=[P(0,T)-P(0,T_n)]/A_0$. Let $c_j=K\tau_j+\mathbf{1}_{j=n}$.
+Exercise pays $(1-\sum_j c_j P(T,T_j))^+$. With two state variables the
+exercise boundary is a curve. Under the $T$-forward measure write
+\[
+ P(T,T_j)=p_j\exp[-(U_j^2+V_j^2)/2-U_j Z-V_j W]
+\]
+for independent standard normals $Z,W$. The variance term ensures the
+correct mean. For $s_x,s_y$ equal to the state standard deviations and $c$
+their correlation, first form loadings
+\[
+ \sqrt{(1+c)/2}\,(s_xH_a+s_yH_b),\qquad
+ \sqrt{(1-c)/2}\,(s_xH_a-s_yH_b)
+\]
+at $T_j-T$. Multiplying out their inner products reproduces the bond
+covariances. Rotate the first axis to bisect the shortest and longest
+loading directions. This preserves the normal law. The ratio $H_a/H_b$ is
+a weighted average of the monotone function $e^{(b-a)s}$ over $[0,L]$
+with weight $e^{-bs}$, hence changes monotonically with $L$. Intermediate
+directions lie between the endpoints, so each rotated $U_j$ is positive
+for a nonsingular covariance.
+\par For $W=w$ define
+$d_j=c_jp_j e^{-(U_j^2+V_j^2)/2-V_jw}$. For nonnegative coupons
+$\sum_jd_j e^{-U_j z}$ decreases continuously from infinity to zero.
+There is one root $z_*$ where this sum equals one. Exercise occurs for
+$Z>z_*$. The solver applies Newton's method to the logarithm of the sum.
+\clearpage
+\subsection{From exercise boundary to normal volatility}
+\begin{proposition}[Conditional price]
+The undiscounted conditional option value given $W=w$ is
+\[
+ f(w)=\Phi(-z_*)-\sum_j d_j e^{U_j^2/2}\Phi(-z_*-U_j).
+\]
+\end{proposition}
+\begin{proof}
+Integrate the payoff above $z_*$. The constant contributes the Gaussian
+tail. For each bond use $e^{-Uz}\varphi(z)=e^{U^2/2}\varphi(z+U)$,
+where $\varphi$ is the standard normal density. Integrating the translated
+density gives the stated tail.
+\end{proof}
+The code approximates $P(0,T)\E[f(W)]$ with 16-point Gauss--Hermite
+quadrature normalized for a standard normal. This last integration is
+numerical. At the money the Bachelier payoff has expectation
+$\nu\sqrt T\,\E[Z^+]=\nu\sqrt{T/(2\pi)}$ per unit annuity, since
+$\int_0^\infty z\varphi(z)dz=\varphi(0)$. Dividing price by
+$A_0\sqrt{T/(2\pi)}$ returns annual absolute normal volatility.
+\subsection{Identification and a reproducible historical test}
+The objective is $\sum_j[10^4(\nu_j^{model}-\nu_j^{input})]^2$. Equal
+node weights do not represent equal price weights. Ordering $b>a$ removes
+the symmetry obtained by exchanging factors. A full fit still needs
+variation across expiries and tenors. Test several starting points and
+compare held-out quotes before using a fitted model for risk.
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Fit on 10 April 2018, USD & HW1F & G2++\\\midrule
+Number of observed ATM quotes & 35 & 35\\
+$a$ (per year) & 0.000001 & 0.016796\\
+$\sigma$ (bp per square-root year) & 56.29 & 71.78\\
+$b$ (per year) & --- & 3.09846\\
+$\eta$ (bp per square-root year) & --- & 268.29\\
+$\rho$ & --- & $-0.89935$\\
+RMSE (bp) & 8.608 & 2.550\\\bottomrule
+\end{tabular}
+\end{center}
+The \href{https://blog.deriscope.com/index.php/excel-quantlib-swaption-bachelier}{CME workbook archived by Deriscope}
+contains five expiries from one month to two years and seven swap tenors
+from one to thirty years. The test uses an assumed flat 2.8\% continuous
+curve and annual fixed payments. It uses published normal vols with model
+ATM strikes. It does not reconstruct the original multicurve market. The
+one-factor mean reversion reaches its lower bound. The two-factor RMSE is
+an in-sample result and gives no evidence by itself about hedge performance.
