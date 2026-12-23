@@ -10,6 +10,8 @@ public sealed class RequestDto
     public DateOnly ValuationDate { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SourceCollateralVersion { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceSecurityVersion { get; set; }
     public MarketDto Market { get; set; } = new();
     public CollateralDto Collateral { get; set; } = new();
     public StructureDto Structure { get; set; } = new();

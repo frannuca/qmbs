@@ -82,5 +82,6 @@ public static class CollateralPipeline
         dto.Structure = new StructureDto { Type = "passThrough" };
         dto.MarketPrices = null;
         dto.SourceCollateralVersion = version.Id;
+        dto.SourceSecurityVersion = null;
     }
 }

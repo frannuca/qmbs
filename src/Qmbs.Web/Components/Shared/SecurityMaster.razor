@@ -1,0 +1,176 @@
+@using Qmbs.Data.Storage
+@using Qmbs.Data.Sources
+@implements IDisposable
+@inject Workspace Ws
+@inject DataJobs Jobs
+@inject Microsoft.Extensions.Configuration.IConfiguration Config
+
+<Card Title="Agency security disclosures" Subtitle="CUSIP-level collateral, factor history and underlying pools">
+    <div class="controls">
+        <label class="field"><span>CUSIP (optional for refresh)</span><input @bind="_cusip" maxlength="9" /></label>
+        <button class="btn" @onclick="Refresh" disabled="@(Jobs.Running || _busy)">Refresh SQLite</button>
+        @if (AllowImport)
+        {
+            <button class="btn primary" @onclick="Download" disabled="@(Jobs.Running || _busy || !FeedConfigured)">Download and save</button>
+        }
+    </div>
+    @if (AllowImport)
+    {
+        <p class="muted"><a href="https://fanniemae.mbs-securities.com/fannie/" target="_blank" rel="noopener noreferrer">Open Fannie Mae PoolTalk</a> · Accept agency terms yourself and obtain authorized disclosures. Direct acquisition requires an operator-configured normalized JSON feed; PoolTalk browser login is not automated.</p>
+        @if (!FeedConfigured) { <p class="note">Direct download is not configured. Set Qmbs:SecurityFeed:UrlTemplate on the server, or import an authorized normalized disclosure below.</p> }
+        <label class="field"><span>Import normalized disclosure JSON</span><InputFile OnChange="Upload" accept=".json" disabled="@(Jobs.Running || _busy)" /></label>
+        @if (Jobs.Running) { <button class="btn" @onclick="Jobs.Cancel">Cancel data job</button> }
+    }
+    @if (_error is not null) { <p class="error">@_error</p> }
+    @if (_status is not null) { <p class="muted">@_status</p> }
+    @if (_items.Count == 0) { <p class="muted">No matching disclosures saved.</p> }
+    else
+    {
+        <label class="field"><span>Disclosure version</span>
+            <select @bind="_id">
+                @foreach (var v in _items)
+                {
+                    <option value="@v.Id">@v.Disclosure.Cusip · @v.Disclosure.Pool · @v.Disclosure.FactorMonth · @v.Disclosure.KnownDate · @v.Id[..8]</option>
+                }
+            </select>
+        </label>
+    }
+    @if (_items.FirstOrDefault(x => x.Id == _id) is { } selected)
+    {
+        var s = selected.Disclosure;
+        <p><strong>@s.Pool · @s.SecurityType</strong> · <a href="@s.Source" target="_blank" rel="noopener noreferrer">Source disclosure</a></p>
+        <div class="tiles">
+            <Tile Label="Current UPB" Value="@s.CurrentUpb.ToString("N2")" />
+            <Tile Label="Original UPB" Value="@s.OriginalUpb.ToString("N2")" />
+            <Tile Label="Factor" Value="@s.Factor.ToString("F8")" />
+            <Tile Label="Coupon / WAC" Value="@($"{s.Coupon:P3} / {s.Wac:P3}")" />
+            <Tile Label="WAM / WALA" Value="@($"{s.Wam} / {s.Wala}")" Unit="months" />
+            <Tile Label="Loans" Value="@($"{s.CurrentLoans} / {s.OriginalLoans}")" />
+        </div>
+        <details><summary>Factor history (@s.Factors.Count)</summary>
+            <table class="mini"><thead><tr><th>Month</th><th>Factor</th></tr></thead><tbody>
+                @foreach (var f in s.Factors) { <tr><td>@f.Month</td><td>@f.Factor.ToString("F8")</td></tr> }
+            </tbody></table>
+        </details>
+        @if (s.Components.Count > 0)
+        {
+            var delta = s.Components.Sum(x => x.OriginalUpb) - s.OriginalUpb;
+            <p class="note">Supers look-through only. Constituent original UPB minus parent UPB: @delta.ToString("N2"). Investigate any difference; no aggregate pricing is enabled.</p>
+            <details><summary>Underlying securities (@s.Components.Count)</summary>
+                <table class="mini"><thead><tr><th>CUSIP</th><th>Current UPB</th><th>WAC</th><th>WAM</th><th>WALA</th></tr></thead><tbody>
+                    @foreach (var c in s.Components) { <tr><td>@c.Cusip</td><td>@c.CurrentUpb.ToString("N2")</td><td>@c.Wac.ToString("P3")</td><td>@c.Wam</td><td>@c.Wala</td></tr> }
+                </tbody></table>
+            </details>
+        }
+        else
+        {
+            <label class="field"><span>Original position face (blank = entire security)</span><input type="number" step="any" @bind="_face" /></label>
+            <label class="field"><span>Prepayment model</span><select @bind="_calibration">
+                <option value="">Keep explicit request assumptions</option>
+                @foreach (var v in _models.Where(x => x.Filter.Agency == s.Agency && x.Calibration.Model.BurnoutBeta == 0))
+                { <option value="@v.Id">@v.Collateral.Description · @v.Collateral.AsOf · @v.Id[..8]</option> }
+            </select></label>
+            <button class="btn primary" @onclick="Apply" disabled="@(Ws.Busy || Jobs.Running)">Use security in pricer</button>
+            <p class="muted">Select an appropriate calibration or explicit CPR/PSA assumption. Price is a monthly representative-pool estimate; no live market quote or exact settlement convention is supplied.</p>
+        }
+    }
+    @if (Ws.Dto.SourceSecurityVersion is { } id) { <p class="muted">Request security version: @id</p> }
+</Card>
+
+@code {
+    [Parameter] public bool AllowImport { get; set; }
+    private string _cusip = "", _calibration = "";
+    private string? _id, _error, _status;
+    private double? _face;
+    private bool _busy;
+    private int _completed;
+    private IReadOnlyList<StoredSecurity> _items = [];
+    private IReadOnlyList<CollateralVersion> _models = [];
+    private bool FeedConfigured => !string.IsNullOrWhiteSpace(Config["Qmbs:SecurityFeed:UrlTemplate"]);
+    protected override async Task OnInitializedAsync()
+    {
+        _completed = Jobs.Completed;
+        Jobs.Changed += JobChanged;
+        if (!Jobs.Running) await Refresh();
+    }
+    public void Dispose() => Jobs.Changed -= JobChanged;
+    private void JobChanged() => _ = InvokeAsync(async () =>
+    {
+        if (!Jobs.Running && _completed != Jobs.Completed)
+        {
+            _completed = Jobs.Completed;
+            await Refresh();
+        }
+        StateHasChanged();
+    });
+    private async Task Refresh()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var path = Ws.DatabasePath;
+            string cusip = _cusip.Trim().ToUpperInvariant();
+            if (!File.Exists(path)) { _items = []; _models = []; return; }
+            var result = await Task.Run(() =>
+            {
+                using var db = LoanDatabase.Open(path);
+                return (SecurityDisclosures.List(db, string.IsNullOrEmpty(cusip) ? null : cusip), CollateralPipeline.List(db));
+            });
+            (_items, _models) = result;
+            if (!_items.Any(x => x.Id == _id)) _id = _items.FirstOrDefault()?.Id;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+    private void Download()
+    {
+        _error = null;
+        var cusip = _cusip.Trim().ToUpperInvariant();
+        if (!SecurityDisclosures.ValidCusip(cusip)) { _error = "Enter a valid CUSIP."; return; }
+        string path = Ws.DatabasePath, template = Config["Qmbs:SecurityFeed:UrlTemplate"] ?? "",
+            auth = Config["Qmbs:SecurityFeed:Auth"] ?? "none";
+        string? env = Config["Qmbs:SecurityFeed:SecretEnvironment"];
+        if (!Jobs.TryStart($"Security disclosure {cusip}", async (log, ct) =>
+        {
+            using var http = ConfiguredAgencyDownloader.CreateClient();
+            var s = await SecurityFeed.DownloadAsync(http, template, cusip, env, auth, log, ct);
+            ct.ThrowIfCancellationRequested();
+            using var db = LoanDatabase.Open(path);
+            var saved = SecurityDisclosures.Save(db, s);
+            log.WriteLine($"Saved {saved.Id}");
+        })) _error = "Another data job is running.";
+    }
+    private async Task Upload(InputFileChangeEventArgs args)
+    {
+        _busy = true; _error = null; _status = null;
+        try
+        {
+            var path = Ws.DatabasePath;
+            await using var stream = args.File.OpenReadStream(SecurityDisclosures.MaxBytes);
+            var s = await SecurityDisclosures.ReadAsync(stream);
+            if (!Jobs.TryStart($"Import disclosure {s.Cusip}", (log, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                using var db = LoanDatabase.Open(path);
+                log.WriteLine($"Saved {SecurityDisclosures.Save(db, s).Id}");
+                return Task.CompletedTask;
+            })) throw new InvalidOperationException("Another data job is running.");
+            _cusip = s.Cusip; _status = "Import submitted.";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+    private void Apply()
+    {
+        _error = null;
+        try
+        {
+            var v = _items.First(x => x.Id == _id);
+            var model = string.IsNullOrEmpty(_calibration) ? null : _models.First(x => x.Id == _calibration);
+            SecurityPricing.Apply(Ws.Dto, v, _face, model);
+            Ws.MarkEdited(); _status = "Security inputs copied to pricer.";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { _error = ex.Message; }
+    }
+}
