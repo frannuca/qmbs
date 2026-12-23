@@ -32,7 +32,7 @@ public sealed partial record GinnieProfile(string Email, string ProfileId)
         Environment.GetEnvironmentVariable(EnvironmentVariable) is { Length: > 0 } v ? Parse(v) : null;
 
     private static GinnieProfile Validate(GinnieProfile p) =>
-        p.Email.Contains('@', StringComparison.Ordinal) && p.ProfileId.Length > 0 && p.ProfileId.All(char.IsAsciiLetterOrDigit)
+        p.Email.Contains('@', StringComparison.Ordinal) && !p.Email.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is ';' or '&') && p.ProfileId.Length > 0 && p.ProfileId.All(char.IsAsciiLetterOrDigit)
             ? p
             : throw new ArgumentException("Ginnie Mae profile needs the account e-mail and the profile id (letters and digits).");
 
@@ -62,7 +62,7 @@ public sealed class GinnieMaeDownloader(HttpClient http, GinnieProfile profile)
     public static HttpClient CreateHttpClient()
     {
         // Large monthly files: no overall timeout, the caller's cancellation token bounds the download.
-        var client = new HttpClient(new HttpClientHandler { UseCookies = false, AutomaticDecompression = DecompressionMethods.All })
+        var client = new HttpClient(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.All })
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
@@ -162,3 +162,4 @@ public sealed class GinnieMaeDownloader(HttpClient http, GinnieProfile profile)
         catch (UnauthorizedAccessException) { }
     }
 }
+

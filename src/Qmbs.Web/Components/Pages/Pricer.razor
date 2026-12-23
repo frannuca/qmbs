@@ -38,6 +38,8 @@
             <button class="btn primary block" @onclick="Ws.PriceAsync" disabled="@Ws.Busy">@(Ws.Busy ? "Pricing…" : Ws.Deal is null ? "Price" : "Re-price")</button>
         </Card>
 
+        <SavedCollateral />
+
         <Card Title="Collateral">
             @if (Dto.Collateral.FromDatabase is { } c)
             {
@@ -480,3 +482,4 @@
         ];
     }
 }
+

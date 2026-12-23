@@ -100,8 +100,9 @@ public static class PrepaymentCalibrator
     public static double ModelSmm(RefinanceModel m, PrepaymentCell c) =>
         1.0 - Math.Pow(1.0 - ModelCpr(m, c.Age, c.CalendarMonth, c.Incentive, c.Burnout), 1.0 / 12.0);
 
-    public static PrepaymentCalibration Calibrate(IReadOnlyList<PrepaymentCell> cells, RefinanceModel start, CalibrationOptions? options = null)
+    public static PrepaymentCalibration Calibrate(IReadOnlyList<PrepaymentCell> cells, RefinanceModel start, CalibrationOptions? options = null, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var o = options ?? new CalibrationOptions();
         var usable = cells.Where(c => c.Exposure > 0 && c.Loans > 0).ToList();
         if (usable.Count == 0) throw new InvalidOperationException("No calibration cells: the cohort has no consecutive loan-months with a market rate.");
@@ -140,6 +141,7 @@ public static class PrepaymentCalibrator
         }
         double[] Probabilities(double[] x)
         {
+            ct.ThrowIfCancellationRequested();
             var m = ModelAt(x);
             return fit.Select(c => Math.Clamp(ModelSmm(m, c), 1e-12, 1 - 1e-12)).ToArray();
         }
@@ -465,3 +467,4 @@ public static class PrepaymentCalibrator
         throw new InvalidOperationException("The Fisher information is singular: the data cannot identify the parameters being fitted.");
     }
 }
+
