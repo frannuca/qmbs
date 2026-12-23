@@ -188,3 +188,44 @@ multi-cohort pools, credit/default modelling for non-agency deals, and full poin
 Ginnie Mae is collected from the July 2026 layout onwards (the insuring agency, FHA/VA/RD, is not stored yet);
 PoolTalk pool-level and HMDA data are not collected yet. Market data in `examples/` is illustrative only.
 
+
+### CUSIP security acquisition and pricing
+
+Open **Loan data → Agency security disclosures**. Use PoolTalk with your
+authorized session, then upload normalized JSON. For one-click acquisition,
+configure an authorized JSON adapter/endpoint on the server (not an invented
+PoolTalk API):
+
+```bash
+export Qmbs__SecurityFeed__UrlTemplate='https://your-authorized-provider.example/disclosures/{cusip}'
+export Qmbs__SecurityFeed__Auth='bearer'  # none, bearer, or cookie
+export Qmbs__SecurityFeed__SecretEnvironment='QMBS_SECURITY_TOKEN'
+# Set QMBS_SECURITY_TOKEN securely in the server environment.
+```
+
+The example URL is a placeholder, not a working agency endpoint. The configured
+feed must return one normalized JSON object with this contract (invented test
+values, not market data):
+
+```json
+{
+  "cusip": "123456782", "pool": "TEST", "agency": "FNM", "securityType": "UMBS",
+  "issueDate": "2020-01-01", "maturityMonth": 205001, "factorMonth": 202612,
+  "knownDate": "2026-12-10", "source": "https://example.invalid/disclosure",
+  "originalUpb": 100000, "currentUpb": 80000, "factor": 0.8,
+  "coupon": 0.05, "wac": 0.0575, "wam": 280, "wala": 80,
+  "originalLoans": 10, "currentLoans": 8, "statedDelayDays": 55,
+  "factors": [{"month": 202612, "factor": 0.8}], "components": []
+}
+```
+
+For Supers, populate components with objects containing pool, cusip, originalUpb,
+currentUpb, wac, wam and wala. The 4 MiB JSON import is validated and saved to the
+same SQLite database as the loan pipeline. Direct requests reject redirects,
+support cancellation, and never include credentials in the request log.
+For existing databases upload JSON rather than replacing the database.
+In the Pricer choose the security disclosure version and optionally original
+position face and an appropriate saved calibration; use a valuation date in
+the factor month on/after the known date. Supers look-through is informational;
+the current engine supports single-level UMBS pricing only. See methodology
+for limitations and the separate loan-history CPR/SMM calibration workflow.

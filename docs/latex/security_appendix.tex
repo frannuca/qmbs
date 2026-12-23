@@ -1,0 +1,57 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=25mm]{geometry}
+\usepackage{amsmath}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\begin{document}
+\providecommand{\firstsecuritypage}{1}
+\setcounter{page}{\firstsecuritypage}
+\section*{Security disclosure and collateral pricing}
+Agency loan-performance files calibrate behaviour; security disclosures
+identify the instrument to price. A UMBS holds residential mortgages.
+A Supers holds previously issued MBS, so its constituents can have different
+age, note rate and refinancing exposures. The current contributing balances
+should reconcile to the parent. Any original-balance discrepancy is flagged
+for investigation. Supers look-through is stored; aggregate scenario pricing
+is not yet implemented.
+
+\paragraph{Acquire and preserve.}
+On Loan data, enter the CUSIP to download normalized JSON from an authorized
+operator-configured HTTPS feed, or upload a disclosure obtained through the
+agency portal. No portal endpoint is assumed. SQLite stores the CUSIP, factor
+month, actual known date, source, security type, balances, coupon, WAC,
+WAM, WALA, factor observations and constituent records in immutable
+content-addressed versions. Identical reimports are idempotent. A
+55-day stated UMBS delay maps to 24 days beyond model month end.
+
+\paragraph{Balance and prepayment.}
+If original pool principal is $B_0$, reported current principal is $B_t$,
+and the published factor is $f_t$, then
+\[
+f_t \simeq B_t/B_0,\qquad N_t=N_0 f_t.
+\]
+The second equation converts a position's original face $N_0$ to current
+face. The entire pool uses exact reported current UPB. Refinance incentive
+is WAC minus the primary mortgage rate, not the net coupon. The change in
+factor alone includes scheduled principal and other removals, and therefore
+cannot uniquely identify voluntary prepayment. Use the loan history
+pipeline for CPR/SMM estimation. WAM is remaining contractual term; WAL
+is principal-weighted expected repayment time.
+
+\paragraph{Price.}
+Select the immutable disclosure for the valuation month (known by the
+valuation date). Select a compatible same-agency, converged, zero-burnout
+historical calibration or explicit model assumptions. The model parameters
+are transferred without replacing the actual collateral; the request
+retains both version IDs. This requires validation of cohort suitability.
+Security-specific burnout, exact intramonth settlement and executable
+market prices are not inferred. For future Supers pricing, sum the
+constituent cash flows on each common interest-rate path,
+\[
+CF_t^{(i)}=\sum_k CF_{k,t}^{(i)},\qquad
+P(s)=\mathrm E^Q\left[\sum_t D_t e^{-st}CF_t\right].
+\]
+The existing UMBS engine prices a monthly representative loan; Supers
+pricing is deliberately disabled until that aggregation is implemented.
+Keep real agency data private and separate from the source repository.
+\end{document}

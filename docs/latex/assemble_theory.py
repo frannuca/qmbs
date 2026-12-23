@@ -40,9 +40,18 @@ appendix = PdfReader(here / "build/pipeline_appendix.pdf")
 appendix_start = len(writer.pages)
 writer.append(appendix, import_outline=False)
 writer.add_outline_item("Operational pipeline: versioned pricing inputs", appendix_start)
+subprocess.run(
+    ["pdflatex", "-halt-on-error", "-interaction=nonstopmode", "-output-directory=build",
+     "-jobname=security_appendix", rf"\def\firstsecuritypage{{{len(writer.pages) + 1}}}\input{{security_appendix.tex}}"],
+    cwd=here, check=True,
+)
+security = PdfReader(here / "build/security_appendix.pdf")
+security_start = len(writer.pages)
+writer.append(security, import_outline=False)
+writer.add_outline_item("Security disclosures and collateral pricing", security_start)
 out = here / "build/MBS_Theory.pdf"
 writer.write(out)
-if len(PdfReader(out).pages) != start + len(titles) + len(appendix.pages):
+if len(PdfReader(out).pages) != start + len(titles) + len(appendix.pages) + len(security.pages):
     raise ValueError("Incomplete PDF")
 out.replace(here.parent / out.name)
 

@@ -228,3 +228,51 @@ sum(month * principal)/(12 * sum(principal)). Monte Carlo pricing produces
 a separate scenario-dependent expected WAL. A cohort is not necessarily the
 actual security pool; saved versions are research/pricing inputs, not market
 quotes, and current disclosure release lags are not modelled.
+
+## Security disclosure workflow (CUSIP)
+
+Loan-performance datasets used for model estimation are not security master
+datasets. Fannie Mae PoolTalk (https://fanniemae.mbs-securities.com/fannie/)
+publishes security disclosures subject to its access and usage terms. A UMBS
+holds mortgages. A Supers holds existing securities; the current contributing
+balances must reconcile to the parent (within five cents for rounding). A
+difference in reported original balances is displayed for investigation rather
+than silently adjusted. Supers are presently stored for look-through, not priced
+as a representative pool.
+
+On **Loan data → Agency security disclosures**, enter a CUSIP, then download
+from an authorized server-configured normalized JSON source or upload a
+normalized disclosure obtained with your own authorized access. The existing
+loan history ZIP download and import pipeline remains independent. See README
+for the JSON contract. The server records the factor month and known date
+separately; the known date must be the actual first verified availability date
+(or conservative retrieval date), not a guessed publication date. All rates are
+decimals. Current UPB is checked against original UPB times the eight-decimal
+published factor, within rounding error. Reimporting the same normalized
+content is idempotent, with immutable SHA-256 versions.
+
+A position with original face N has current face N times the factor. The full
+pool uses exact disclosed current UPB instead. On Pricer select the disclosure
+and optionally a converged same-agency historical CPR model. The calibration
+must have zero burnout beta and a cutoff no later than valuation; selection is
+an explicit transfer of behavioural assumptions, not a pool-specific fit.
+Review cohort and holdout quality before using it. The request stores both
+version IDs, copies the pool's own WAC/WAM/WALA/coupon and clears previous marks.
+A security version requires valuation in its factor month and on or after
+known date; it is not a full historical point-in-time release archive.
+The 55-day UMBS stated delay maps to 24 days beyond model month end.
+
+For borrower incentive use WAC minus the projected primary mortgage rate,
+not the security coupon. WAL is projected from future principal cash flows;
+it is not disclosed WAM. A factor drop combines scheduled amortization and
+unscheduled removals, so factor history alone cannot identify voluntary CPR.
+The existing loan-level pipeline estimates CPR/SMM using eligible voluntary
+principal, scheduled principal and exposure. For Supers, a future exact
+implementation should sum constituent flows on common Monte Carlo scenarios,
+not average independently simulated OAS values.
+
+Current pricer is a monthly representative-loan model: full intramonth
+settlement, clean/dirty conversion, timely market prices and security-specific
+burnout are not inferred from disclosures. Do not interpret the output as an
+executable live quote. Agency disclosure data are private operational inputs
+and must not be committed to Git or redistributed.

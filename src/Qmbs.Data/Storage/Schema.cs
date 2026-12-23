@@ -22,6 +22,13 @@ internal static class Schema
         CREATE TABLE IF NOT EXISTS pipeline_snapshot (
             id TEXT PRIMARY KEY, created_utc TEXT NOT NULL, payload TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS security_disclosure (
+            id TEXT PRIMARY KEY, cusip TEXT NOT NULL, factor_month INTEGER NOT NULL,
+            known_date TEXT NOT NULL, payload TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS security_disclosure_lookup
+            ON security_disclosure(cusip, factor_month DESC, known_date DESC);
+
         CREATE TABLE IF NOT EXISTS pending_import (
             file_name TEXT NOT NULL, sha256 TEXT NOT NULL, PRIMARY KEY(file_name, sha256)
         );
