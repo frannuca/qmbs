@@ -60,7 +60,7 @@ public sealed record PrepaymentCell(
 public static class PrepaymentCells
 {
     public static IReadOnlyList<PrepaymentCell> Compute(LoanDatabase db, CohortFilter filter, int? from = null, int? to = null,
-        CellOptions? options = null)
+        CellOptions? options = null, CancellationToken ct = default)
     {
         var o = options ?? new CellOptions();
         if (o.RateBucket <= 0 || o.AgeBucketMonths <= 0 || o.IncentiveLagMonths < 0)
@@ -90,6 +90,7 @@ public static class PrepaymentCells
         {
             while (r.Read())
             {
+                ct.ThrowIfCancellationRequested();
                 string loanId = r.GetString(0);
                 int period = r.GetInt32(1);
                 if (loanId != loan)
@@ -158,3 +159,4 @@ public static class PrepaymentCells
         public double Start, Exposure, Unscheduled, Rate, Age, Burnout, Market;
     }
 }
+

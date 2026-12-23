@@ -91,6 +91,38 @@ public sealed class LoanDatabase : IDisposable
             ("$f", fileName), ("$k", kind), ("$h", sha256), ("$r", rows), ("$x", rejected),
             ("$t", DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)));
 
+    public void MarkImportPending(string name, string hash) =>
+        Execute("INSERT OR IGNORE INTO pending_import VALUES ($n,$h)", ("$n", name), ("$h", hash));
+
+    public void ClearImportPending(string name, string hash) =>
+        Execute("DELETE FROM pending_import WHERE file_name=$n AND sha256=$h", ("$n", name), ("$h", hash));
+
+    public bool IsImportPending(string name, string hash) =>
+        Convert.ToInt64(Scalar("SELECT COUNT(*) FROM pending_import WHERE file_name=$n AND sha256=$h", ("$n", name), ("$h", hash)), CultureInfo.InvariantCulture) > 0;
+
+    public string ImportManifest()
+    {
+        using var r = Reader("SELECT file_name, sha256, imported_utc FROM import_log ORDER BY id");
+        var lines = new System.Text.StringBuilder();
+        while (r.Read()) lines.AppendLine($"{r.GetString(0)} | {r.GetString(1)} | {r.GetString(2)}");
+        return lines.ToString();
+    }
+
+    public long DataVersion => Convert.ToInt64(Scalar("PRAGMA data_version"), CultureInfo.InvariantCulture);
+
+    public bool HasPendingImports => Convert.ToInt64(Scalar("SELECT COUNT(*) FROM pending_import"), CultureInfo.InvariantCulture) > 0;
+
+    public void SavePipelineSnapshot(string id, string createdUtc, string payload) =>
+        Execute("INSERT INTO pipeline_snapshot VALUES ($id,$utc,$payload)", ("$id", id), ("$utc", createdUtc), ("$payload", payload));
+
+    public IReadOnlyList<string> PipelineSnapshots()
+    {
+        using var r = Reader("SELECT payload FROM pipeline_snapshot ORDER BY created_utc DESC");
+        var result = new List<string>();
+        while (r.Read()) result.Add(r.GetString(0));
+        return result;
+    }
+
     /// <summary>Inserts or replaces market observations (values in percent, as published).</summary>
     public int UpsertSeries(string seriesId, IEnumerable<(DateOnly Date, double Value)> observations, string source)
     {
@@ -199,3 +231,4 @@ public sealed class LoanDatabase : IDisposable
         return cmd;
     }
 }
+

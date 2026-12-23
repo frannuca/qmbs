@@ -8,6 +8,8 @@ namespace Qmbs.Requests;
 public sealed class RequestDto
 {
     public DateOnly ValuationDate { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceCollateralVersion { get; set; }
     public MarketDto Market { get; set; } = new();
     public CollateralDto Collateral { get; set; } = new();
     public StructureDto Structure { get; set; } = new();
@@ -224,3 +226,4 @@ public sealed class RiskDto
     public double ShiftBp { get; set; } = 25;
     public List<double>? KeyRateTenors { get; set; }
 }
+

@@ -1,0 +1,78 @@
+@using Qmbs.Data.Storage
+@using Qmbs.Data
+@inject Workspace Ws
+@inject DataJobs Jobs
+
+<Card Title="Saved collateral and prepayment versions">
+    <div class="controls">
+        <button class="btn" @onclick="Load" disabled="@(Jobs.Running || _busy)">Refresh versions</button>
+        @if (_versions.Count > 0)
+        {
+            <label class="field" style="flex:1"><span>Version</span>
+                <select @bind="_id">
+                    @foreach (var v in _versions)
+                    {
+                        <option value="@v.Id">@v.Collateral.Description · @YearMonth.Format(v.Collateral.AsOf) · @(v.Id[..8])</option>
+                    }
+                </select>
+            </label>
+        }
+    </div>
+    @if (_error is not null) { <p class="error">@_error</p> }
+    @if (_versions.FirstOrDefault(v => v.Id == _id) is { } selected)
+    {
+        var p = selected.Collateral.Pool;
+        <div class="tiles">
+            <Tile Label="WAC" Value="@Fmt.Pct(p.Wac, 3)" />
+            <Tile Label="WAM / WALA" Value="@($"{p.Wam} / {p.Wala}")" Unit="months" />
+            <Tile Label="WAL (flat PMMS)" Value="@Fmt.Num(selected.WalYears, 2)" Unit="years" Sub="@Fmt.Pct(selected.MortgageRate, 2)" />
+            <Tile Label="Historical SMM / CPR" Value="@($"{selected.ObservedSmm:P2} / {selected.ObservedCpr:P2}")" />
+            <Tile Label="Fit RMSE" Value="@Fmt.Pct(selected.Calibration.InSample.RmseCpr, 2)" Sub="@(selected.Calibration.Holdout is { } h ? $"Hold-out {h.RmseCpr:P2}" : "No hold-out")" />
+        </div>
+        <button class="btn primary" @onclick="Apply" disabled="@(Ws.Busy || Jobs.Running)">Use version in pricer</button>
+        <p class="muted">Replaces collateral and prepayment assumptions, resets the structure to pass-through and clears quotes. Keeps market and valuation settings. Verify the collateral month and market date before pricing.</p>
+    }
+    @if (Ws.Dto.SourceCollateralVersion is { } id)
+    {
+        <p class="muted">Request source: @id (inputs may subsequently be edited).</p>
+    }
+</Card>
+
+@code {
+    private IReadOnlyList<CollateralVersion> _versions = [];
+    private string? _id, _error;
+    private bool _busy;
+
+    protected override Task OnInitializedAsync() => Jobs.Running ? Task.CompletedTask : Load();
+
+    private async Task Load()
+    {
+        _error = null;
+        if (!File.Exists(Ws.DatabasePath)) return;
+        _busy = true;
+        try
+        {
+            string path = Ws.DatabasePath;
+            _versions = await Task.Run(() =>
+            {
+                using var db = LoanDatabase.Open(path);
+                return CollateralPipeline.List(db);
+            });
+            if (!_versions.Any(v => v.Id == _id)) _id = _versions.FirstOrDefault()?.Id;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private void Apply()
+    {
+        _error = null;
+        try
+        {
+            if (_versions.FirstOrDefault(v => v.Id == _id) is not { } v) return;
+            CollateralPipeline.Apply(Ws.Dto, v);
+            Ws.MarkEdited();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException) { _error = ex.Message; }
+    }
+}

@@ -101,6 +101,8 @@ dotnet test Qmbs.slnx --filter "FullyQualifiedName~Tutorial.RefinancingSCurve"  
 
 ## Loan data (SQLite)
 
+Use the [operational pipeline and download configuration](docs/METHODOLOGY.md#operational-data-pipeline-and-reproducible-pricing-inputs) to acquire authorized files, prepare and calibrate a cohort, save immutable versions and select them in the Pricer.
+
 `Qmbs.Data` collects public US agency mortgage data into a local SQLite database (default `data/qmbs.db`,
 git-ignored; override with `--db` or `QMBS_DB`) and turns it into pricing inputs.
 
@@ -137,9 +139,7 @@ $Q price examples/db_cohort.json        # curve, mortgage spread and collateral 
 - **File names.** Files are recognized by the names the agencies give them (`sample_orig_YYYY.txt`, `orig_YYYYQn.txt`,
   `perf_YYYYQn.txt`, `historical_data_*`, `YYYYQn.csv`, `llmon_YYYYMM.txt`); Ginnie Mae and FRED files are also
   recognized by their header.
-- **No download API for the GSEs.** Freddie Mac (Clarity) and Fannie Mae (Data Dynamics) only serve files to a signed-in
-  browser, so they are downloaded by hand and imported from the downloads folder. Ginnie Mae documents automated
-  downloads with the profile cookie, which `qmbs` uses.
+- **Authorized downloads.** Freddie Mac and Fannie Mae support operator-configured exact authorized HTTPS archive links when available; interactive portal downloads can still be imported manually. Ginnie Mae uses its documented profile cookie. No GSE endpoints or credentials are bundled.
 - **Ginnie Mae.** Each monthly file is a snapshot of the loans in Ginnie Mae pools; a removed loan is reported once
   with a removal reason. Mortgagor payoffs are stored as zero-balance code 01 (voluntary), other removals as `G`+reason.
   Loan ids are `GNM:<pool>-<disclosure sequence>`. Files before July 2026 use the retired fixed-width layout and are
@@ -184,7 +184,7 @@ pieces connect, including a file-by-file trace of one valuation.
 
 What is covered and tested is listed in `docs/ARCHITECTURE.md`. Not yet implemented: settlement-date accrued
 interest / clean–dirty conversion, TBA/dollar-roll analytics, Z-accrual and floater/inverse-floater tranches,
-multi-cohort pools, credit/default modelling for non-agency deals, and automatic fitting of the S-curve to the
-historical speeds in the loan database (`qmbs data speeds` provides the data; the parameters are still inputs).
+multi-cohort pools, credit/default modelling for non-agency deals, and full point-in-time tracking of agency releases and revisions.
 Ginnie Mae is collected from the July 2026 layout onwards (the insuring agency, FHA/VA/RD, is not stored yet);
 PoolTalk pool-level and HMDA data are not collected yet. Market data in `examples/` is illustrative only.
+

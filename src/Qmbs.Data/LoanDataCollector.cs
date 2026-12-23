@@ -89,8 +89,8 @@ public sealed partial class LoanDataCollector(LoanDatabase db, TextWriter? log =
     private ImportedFile ImportOne(Input input, LoanFileKind kind, bool force, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        string sha = Hash(input);
-        if (!force && db.IsImported(input.Name, sha))
+        string sha = Hash(input, ct);
+        if (!force && db.IsImported(input.Name, sha) && !db.IsImportPending(input.Name, sha))
         {
             log?.WriteLine($"  {input.Name}: already imported (use --force to re-import)");
             return new ImportedFile(input.Name, kind, 0, 0, "skipped: already imported");
@@ -101,8 +101,16 @@ public sealed partial class LoanDataCollector(LoanDatabase db, TextWriter? log =
             return new ImportedFile(input.Name, kind, 0, 0, "skipped: legacy Ginnie Mae fixed-width layout");
         }
         log?.WriteLine($"  {input.Name}: importing as {kind}…");
+        db.MarkImportPending(input.Name, sha);
         var (rows, rejected) = kind == LoanFileKind.MarketSeriesCsv ? ImportSeries(input) : ImportLoans(input, kind, ct);
+        ct.ThrowIfCancellationRequested();
+        if (rows == 0)
+        {
+            log?.WriteLine($"  {input.Name}: no valid rows; import remains pending ({rejected:N0} rejected)");
+            return new ImportedFile(input.Name, kind, rows, rejected, "rejected: no valid rows");
+        }
         db.LogImport(input.Name, kind.ToString(), sha, rows, rejected);
+        db.ClearImportPending(input.Name, sha);
         log?.WriteLine($"  {input.Name}: {rows:N0} rows" + (rejected > 0 ? $", {rejected:N0} rejected" : ""));
         return new ImportedFile(input.Name, kind, rows, rejected, "imported");
     }
@@ -164,6 +172,7 @@ public sealed partial class LoanDataCollector(LoanDatabase db, TextWriter? log =
                 if (++rejected <= MaxReportedErrors) log?.WriteLine($"    line {lineNo}: {ex.Message}");
             }
         }
+        ct.ThrowIfCancellationRequested();
         writer.Complete();
         return (rows, rejected);
     }
@@ -206,10 +215,18 @@ public sealed partial class LoanDataCollector(LoanDatabase db, TextWriter? log =
         return reader.ReadLine();
     }
 
-    private static string Hash(Input input)
+    private static string Hash(Input input, CancellationToken ct = default)
     {
         using var stream = input.Open();
-        return Convert.ToHexStringLower(SHA256.HashData(stream));
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[128 * 1024];
+        int n;
+        while ((n = stream.Read(buffer)) > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            hash.AppendData(buffer, 0, n);
+        }
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
     // Freddie Mac names: sample_orig_YYYY / orig_YYYYQn (current Clarity downloads), historical_data_YYYYQn (older
@@ -254,3 +271,4 @@ public sealed partial class LoanDataCollector(LoanDatabase db, TextWriter? log =
         }
     }
 }
+

@@ -19,6 +19,13 @@ internal static class Schema
             PRIMARY KEY(as_of, source)
         );
 
+        CREATE TABLE IF NOT EXISTS pipeline_snapshot (
+            id TEXT PRIMARY KEY, created_utc TEXT NOT NULL, payload TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS pending_import (
+            file_name TEXT NOT NULL, sha256 TEXT NOT NULL, PRIMARY KEY(file_name, sha256)
+        );
+
         -- One row per successfully imported file. A file with the same name and SHA-256 is skipped unless forced.
         CREATE TABLE IF NOT EXISTS import_log (
             id           INTEGER PRIMARY KEY,
@@ -92,3 +99,4 @@ internal static class Schema
         ) WITHOUT ROWID;
         """;
 }
+

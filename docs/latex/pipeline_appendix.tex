@@ -1,0 +1,67 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=25mm]{geometry}
+\usepackage{amsmath}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\begin{document}
+\providecommand{\firstpipelinepage}{1}
+\setcounter{page}{\firstpipelinepage}
+
+\section*{Operational pipeline: versioned pricing inputs}
+The operational workflow is \textbf{acquire, import, prepare, calibrate,
+save, select, price}. On Loan data, configure the server with an authorized
+direct HTTPS archive URL for Freddie Mac or Fannie Mae, if the agency
+permits direct access. Authentication uses an operator-provided bearer
+token or cookie held in the server environment. There is no assumed
+portal API, and interactive sign-in downloads remain a supported fallback.
+Ginnie Mae uses its documented profile cookie. Downloaded archives stay
+outside source control. Temporary files are published only after archive
+validation; the job log reports bytes and rows and permits cancellation.
+
+SQLite stores loans by agency-prefixed identifier and performance by
+identifier and month. A file name and SHA-256 identify an import. Prepared
+upserts commit in batches; a pending-import marker prevents a new saved
+pricing version from using an interrupted file. Re-run with the original
+inputs to complete it. Row rejections and database coverage must still
+be checked. Acquire PMMS over the history before fitting.
+
+\paragraph{Prepare and calibrate.}
+Choose a cohort and a reporting month $T$. Compute the WAC, WAM and WALA
+on eligible outstanding balances. For consecutive loan-months through $T$,
+let $E_i=B_{i,t-1}-SP_{i,t}$ and let $U_i$ be eligible voluntary unscheduled
+principal. The pooled observed speeds are
+\[
+ \widehat{\mathrm{SMM}}=\frac{\sum_i U_i}{\sum_i E_i},
+ \qquad \widehat{\mathrm{CPR}}=1-(1-\widehat{\mathrm{SMM}})^{12}.
+\]
+Involuntary exits are excluded, and masked balances are not treated as
+curtailments. The model is calibrated on rate, age and period cells using
+the quasi-likelihood described earlier. Hold out the last calendar months
+of available cells. Fit quality, parameter bounds, coverage and sensitivity
+must be reviewed; convergence is not proof of predictive accuracy.
+
+\paragraph{Compute and save conditional WAL.}
+For the saved pool, project with the fitted model and a constant primary
+mortgage rate equal to the as-of month's PMMS average. If principal $P_k$
+is scheduled plus prepaid principal in month $k$, then
+\[
+ \mathrm{WAL}_{\mathrm{flat\ PMMS}}=
+ \frac{\sum_{k=1}^{N} k P_k}{12\sum_{k=1}^{N} P_k}.
+\]
+This quantity is in years and depends on the model; WAM is a contractual
+remaining term in months. The Monte Carlo pricer will report its own
+scenario-dependent WAL.
+
+\paragraph{Select and price.}
+SQLite saves a version ID, cohort and reporting month, aggregated training
+cells, market-rate history, model, calibration settings and diagnostics,
+import manifest and collateral statistics. The Pricer copies one selected
+version into its editable request, clearing old quotes and setting a
+pass-through structure while retaining the current market assumptions.
+It rejects valuation dates before the collateral month end. The request
+retains the source version ID. Release-date lags and full point-in-time
+data vintages are not implemented: this is not a historical trading signal
+without further controls. A cohort summary is not security-level collateral
+verification.
+
+\end{document}

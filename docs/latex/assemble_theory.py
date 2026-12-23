@@ -30,8 +30,19 @@ writer.append(notes, import_outline=False)
 parent = writer.add_outline_item("Quantitative modelling notes", start)
 for index, title in enumerate(titles, start):
     writer.add_outline_item(title, index, parent=parent)
+# Operational appendix follows the quantitative notes.
+subprocess.run(
+    ["pdflatex", "-halt-on-error", "-interaction=nonstopmode", "-output-directory=build",
+     "-jobname=pipeline_appendix", rf"\def\firstpipelinepage{{{len(writer.pages) + 1}}}\input{{pipeline_appendix.tex}}"],
+    cwd=here, check=True,
+)
+appendix = PdfReader(here / "build/pipeline_appendix.pdf")
+appendix_start = len(writer.pages)
+writer.append(appendix, import_outline=False)
+writer.add_outline_item("Operational pipeline: versioned pricing inputs", appendix_start)
 out = here / "build/MBS_Theory.pdf"
 writer.write(out)
-if len(PdfReader(out).pages) != start + len(titles):
+if len(PdfReader(out).pages) != start + len(titles) + len(appendix.pages):
     raise ValueError("Incomplete PDF")
 out.replace(here.parent / out.name)
+

@@ -136,3 +136,95 @@ Construct custom joint shocks in the pricing API. Preserve base security spreads
 **Seasoned pool exercise.** Compare [historical cells](../src/Qmbs.Data/Analytics/PrepaymentCells.cs) and the [structural fit](../src/Qmbs.Desk/PrepaymentCalibrator.cs) with the pricing kernel. Hold out the latest months, inspect convergence and compare exposure-weighted errors by incentive and age. The historical fit can include prior burnout and a lagged incentive. Projection uses contemporaneous incentive. Refit with zero lag before pricing. The explicit examples set `collateral.initialBurnout` to zero to preserve the controlled exercise. Try 0.02 instead (two years of 100 bp incentive), remove the price target, hold OAS fixed and compare first-year CPR, WAL and price. A fixed market price would hide the impact in the solved spread.
 
 For implementation details continue to the [architecture map](ARCHITECTURE.md).
+
+
+## Operational data pipeline and reproducible pricing inputs
+
+Use **Loan data & speeds** in order:
+
+1. Create/open the SQLite database. Import local agency files (including ZIPs) or
+   select **Authenticated download** for an operator-configured Freddie/Fannie
+   file list. Ginnie uses its existing profile-cookie download. Fetch FRED
+   Treasury and mortgage series over the entire loan history.
+2. Select a cohort and enter a specific reporting month (YYYY-MM). Run
+   **Prepare & calibrate**. Choose training start, hold-out length and optional
+   ramp, burnout and seasonality parameters; turnover and refinance curve are
+   fitted by default with the current pricing model as the prior.
+3. Review the job log and the saved version's fit statistics. Inspect more
+   detailed fit/bucket diagnostics using the existing calibration panel. A
+   cancelled/interrupted file import must be rerun from the same source bytes
+   before a new pricing version can be created.
+4. In **Saved collateral and prepayment versions**, select the version and
+   apply it. The Pricer has the same picker; Refresh versions if necessary.
+   Applying copies exact parameters and initial burnout, clears old quotes,
+   switches to pass-through and preserves the current valuation date, curve and
+   OAS. Check date, actual security collateral, curve and quote before pricing.
+   The request JSON preserves the source version ID and the copied inputs.
+
+### Authenticated Freddie/Fannie acquisition
+
+The server does not automate interactive portal login or assume a public
+download API exists. Only configure exact file URLs and credentials obtained
+through your agency account under the applicable terms. In local development,
+use .NET user secrets or the server environment (never commit the URL if it
+contains a signature or any credential). Example configuration **keys**:
+
+| Environment variable | Required value |
+| --- | --- |
+| Qmbs__AgencyDownloads__0__Agency | FRE or FNM |
+| Qmbs__AgencyDownloads__0__FileName | Actual agency archive basename ending in .zip |
+| Qmbs__AgencyDownloads__0__Url | Exact authorized HTTPS ZIP URL |
+| Qmbs__AgencyDownloads__0__Auth | cookie, bearer, or none (only for already-authorized signed links) |
+| Qmbs__AgencyDownloads__0__SecretEnvironment | Name of an environment variable holding the authorized cookie header value or bearer token |
+
+Add entries with successive indices. The selected agency's configured files
+download as a batch before import so origination precedes servicing. Redirects
+are intentionally rejected to avoid forwarding credentials to another origin;
+configure a permitted final URL, or use manual upload if the agency requires
+interactive authentication. No real endpoint or credential is distributed.
+The download writes a unique temporary file, checks ZIP structure and expected
+agency filenames, then replaces the destination. Download progress is byte
+based; cancellation removes the partial file. Retries are explicit.
+
+### SQLite and calibration lifecycle
+
+Schema additions are idempotent on opening the database for writing:
+`pending_import` records file name and SHA-256 before streaming batches,
+`pipeline_snapshot` stores an immutable JSON version. Existing tables,
+loan keys and month keys are unchanged. A failed/cancelled import may have
+committed earlier batches; re-importing the same inputs upserts them and
+clears the pending marker. Completely rejected inputs remain pending; review
+the log and missing origination dependencies. If the original input is lost,
+restore a known-clean database rather than treating partial history as complete.
+Partial row rejections are counted in the import log; examine them before
+production use. Hashing and row loading check cancellation; a SQLite query
+already executing may not stop immediately.
+
+Each saved version records the filter, explicit as-of, training start, model
+and starting parameters, calibration and cell settings, aggregated cells,
+monthly mortgage rates, hold-out diagnostics, import-name/hash manifest and
+collateral summary. Rates are decimals, except stored FRED values (percent).
+The pipeline checks for changes from other SQLite connections before persisting.
+Do not run CLI imports concurrently with production calibration; a full source
+snapshot/versioned raw data lake and point-in-time release/vintage tracking are
+not implemented.
+
+For each eligible consecutive loan-month, exposure is beginning UPB minus
+scheduled principal; voluntary payoffs and observed curtailments are the
+unscheduled numerator. Pooled SMM = sum(unscheduled)/sum(exposure);
+CPR = 1 - (1 - SMM)^12. Fit the existing exposure-weighted binomial
+quasi-likelihood on month/rate/age cells, never using performance after the
+collateral month. Hold out the last requested calendar months of available
+cells. Missing PMMS months are excluded by the cell builder. With nonzero
+burnout, the pool builder also requires PMMS coverage from first payment.
+Review exposure, hold-out error, identification/bounds and coverage before
+approving a version; numerical convergence alone is not approval.
+
+WAC, WAM and WALA are current-UPB-weighted loan attributes (maturity and age
+rounded to months). WAL is a projection, not a weighted maturity: the saved
+WAL uses the calibrated model under constant as-of-month PMMS,
+with the same monthly principal recursion as the pricer. WAL =
+sum(month * principal)/(12 * sum(principal)). Monte Carlo pricing produces
+a separate scenario-dependent expected WAL. A cohort is not necessarily the
+actual security pool; saved versions are research/pricing inputs, not market
+quotes, and current disclosure release lags are not modelled.
