@@ -97,7 +97,7 @@ public sealed class EndToEndWorkflowTests : IDisposable
         var wac = dynamicDeal.Report.MeanWac!;
         Assert.NotNull(wac);
         Assert.Equal(priced.Market.Pool.Wac, wac[0]!.Value, 10);
-        Assert.True(wac.Any(w => w is double v && Math.Abs(v - wac[0]!.Value) > 1e-5));
+        Assert.Contains(wac, w => w is double v && Math.Abs(v - wac[0]!.Value) > 1e-5);
         var dynSecurity = Assert.Single(dynamicDeal.Report.Securities);
         Assert.InRange(dynSecurity.MeanPrincipal.Sum() / dynSecurity.Face, .999999, 1.000001);
     }

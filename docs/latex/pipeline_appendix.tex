@@ -1,8 +1,8 @@
-\documentclass[11pt,a4paper]{article}
-\usepackage[margin=25mm]{geometry}
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=22mm]{geometry}
 \usepackage{amsmath}
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{6pt}
+\setlength{\parskip}{4pt}
 \begin{document}
 \providecommand{\firstpipelinepage}{1}
 \setcounter{page}{\firstpipelinepage}
@@ -63,5 +63,21 @@ retains the source version ID. Release-date lags and full point-in-time
 data vintages are not implemented: this is not a historical trading signal
 without further controls. A cohort summary is not security-level collateral
 verification.
+
+\paragraph{Reproduce from the command line or Python.}
+The repository's \texttt{run.md} gives commands for authorized downloads,
+market data, database inspection, and the complete pricing workflow.
+\texttt{qmbs data prepare} accepts an explicit as-of month, cohort,
+training start and fitted parameter groups. \texttt{qmbs data versions}
+lists saved version IDs; \texttt{qmbs data version ID --json} retrieves
+the exact diagnostics. \texttt{qmbs data apply-version ID template.json}
+emits a request with the selected collateral and prepayment model; price
+it with \texttt{qmbs price request.json --json --cashflows}.
+The integration test \texttt{EndToEndWorkflowTests} exercises the complete
+pipeline using synthetic HTTP responses and SQLite, and the notebook
+\texttt{09\_data\_\allowbreak calibration\_\allowbreak pricing.ipynb} follows the same operations
+with formulas, calibration plots, cash flows, price profiles and dynamic
+WAC. A dynamic request rebuilt from the database has live collateral,
+even if prepayment parameters are copied from the selected version.
 
 \end{document}

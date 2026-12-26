@@ -1444,6 +1444,24 @@ inverse-CDF design) and control variates (e.g.\ the no-option bond) are natural 
 
 %=====================================================================================================
 
+\subsection{Reproducible calibration-to-price workflow}
+The operational walkthrough is \code{run.md}. The CLI exposes the same
+saved-version pipeline as the Loan data web page:
+\begin{lstlisting}[language=bash]
+qmbs data prepare --agency FRE --vintage 2021 --as-of 2024-05 --fit turnover,scurve --holdout 6 --json
+qmbs data versions --json
+qmbs data version VERSION_ID --json
+qmbs data apply-version VERSION_ID template.json --json > request.json
+qmbs price request.json --json --cashflows
+\end{lstlisting}
+\code{EndToEndWorkflowTests} runs downloader, import, FRED collection,
+calibration, persisted version selection and pricing in a temporary
+SQLite database; HTTP uses synthetic fixtures, so debug it in Rider
+without network access or credentials.
+\code{09\_data\_calibration\_pricing.ipynb} invokes these .NET operations
+from Python, illustrates their equations and plots historical speeds,
+calibration diagnostics, projected cash flows, WAC and price profiles.
+
 \section{Dynamic WAC pricing option}
 \label{sec:dynamic-wac-code}
 Enable \code{collateral.dynamicWac} and supply explicit \code{cohorts}
