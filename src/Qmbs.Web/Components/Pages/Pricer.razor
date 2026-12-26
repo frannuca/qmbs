@@ -41,17 +41,38 @@
         <SavedCollateral />
 
         <Card Title="Collateral">
+            <label class="field">
+                <span>Dynamic WAC (cohort projection)</span>
+                <input type="checkbox" @bind="Dto.Collateral.DynamicWac" @bind:after="Edited" />
+            </label>
+            @if (Dto.Collateral.DynamicWac)
+            {
+                <p class="note">
+                    @if (Dto.Collateral.FromDatabase is not null)
+                    {
+                        <span>Groups surviving loans by coupon, remaining term and age.</span>
+                    }
+                    else if (Dto.Collateral.Cohorts is { Count: > 0 } cohorts)
+                    {
+                        <span>@cohorts.Count explicit cohorts; balance, WAC, WAM and WALA are derived from them. Edit cohorts in <a href="request">Request JSON</a>.</span>
+                    }
+                    else
+                    {
+                        <span>Dynamic WAC requires explicit loan cohorts in <a href="request">Request JSON</a> or a database-backed request. A pool-average WAC is not sufficient.</span>
+                    }
+                </p>
+            }
             @if (Dto.Collateral.FromDatabase is { } c)
             {
                 <p class="note">Built from the loan database: @(c.Agency ?? "all agencies"), vintage @(c.Vintage?.ToString() ?? $"{c.VintageFrom}–{c.VintageTo}"). The numbers below are ignored; use <a href="data">Loan data</a> to fix the pool instead.</p>
             }
             <div class="grid2">
                 <label class="field"><span>Pool id</span><input value="@Dto.Collateral.Id" @onchange="SetPoolId" /></label>
-                <ScaledInput Label="Balance" Value="Dto.Collateral.Balance" ValueChanged="v => Set(() => Dto.Collateral.Balance = v ?? Dto.Collateral.Balance)" />
-                <ScaledInput Label="WAC" Unit="%" Scale="100" Value="Dto.Collateral.Wac" ValueChanged="v => Set(() => Dto.Collateral.Wac = v ?? Dto.Collateral.Wac)" Hint="Gross weighted-average note rate paid by borrowers" />
+                <ScaledInput Label="Balance" Disabled="@Dto.Collateral.DynamicWac" Value="Dto.Collateral.Balance" ValueChanged="v => Set(() => Dto.Collateral.Balance = v ?? Dto.Collateral.Balance)" />
+                <ScaledInput Label="WAC" Disabled="@Dto.Collateral.DynamicWac" Unit="%" Scale="100" Value="Dto.Collateral.Wac" ValueChanged="v => Set(() => Dto.Collateral.Wac = v ?? Dto.Collateral.Wac)" Hint="Gross weighted-average note rate paid by borrowers" />
                 <ScaledInput Label="Net coupon" Unit="%" Scale="100" Value="Dto.Collateral.NetCoupon" ValueChanged="v => Set(() => Dto.Collateral.NetCoupon = v ?? Dto.Collateral.NetCoupon)" Hint="Pass-through rate paid to investors" />
-                <label class="field"><span>WAM <em>months</em></span><input type="number" @bind="Dto.Collateral.Wam" @bind:after="Edited" /></label>
-                <label class="field"><span>WALA <em>months</em></span><input type="number" @bind="Dto.Collateral.Wala" @bind:after="Edited" /></label>
+                <label class="field"><span>WAM <em>months</em></span><input type="number" disabled="@Dto.Collateral.DynamicWac" @bind="Dto.Collateral.Wam" @bind:after="Edited" /></label>
+                <label class="field"><span>WALA <em>months</em></span><input type="number" disabled="@Dto.Collateral.DynamicWac" @bind="Dto.Collateral.Wala" @bind:after="Edited" /></label>
                 <label class="field"><span>Payment delay <em>days</em></span><input type="number" @bind="Dto.Collateral.PaymentDelayDays" @bind:after="Edited" title="UMBS 24, Ginnie I 14, Ginnie II 19" /></label>
             </div>
         </Card>
@@ -270,6 +291,13 @@
                 <Tile Label="Refi incentive" Value="@Fmt.Bp(deal.Market.Incentive)" Unit="bp" Sub="@($"WAC {Fmt.Pct(deal.Market.Pool.Wac)} vs mtg {Fmt.Pct(deal.Market.MortgageRate)}")" Tone="@(deal.Market.Incentive > 0.005 ? "warn" : null)" />
             </div>
 
+            @if (deal.Report.MeanWac is { } wac)
+            {
+                <Card Title="Surviving pool WAC" Subtitle="@($"{deal.Market.Pool.Cohorts!.Count} cohorts · mean opening coupon of live pools across paths")">
+                    <Chart Series="WacSeries(wac)" XLabel="years" YFormat="@(x => Fmt.Pct(x))" />
+                </Card>
+            }
+
             <Card Title="Securities" Subtitle="@($"{deal.Report.Paths:N0} paths · {deal.Report.RateModel} (κ {deal.Market.Kappa:F4}, σ {deal.Market.Sigma * 1e4:F1}bp{SecondLabel(deal)}) · {deal.Report.PrepaymentModel} · {deal.Report.ElapsedMs:N0} ms")">
                 <div class="table-wrap">
                     <table class="data">
@@ -451,6 +479,13 @@
 
     private static IReadOnlyList<string> KeyRateKeys(PricedDeal deal) =>
         deal.Report.Securities.SelectMany(s => s.KeyRateDurations?.Keys ?? Enumerable.Empty<string>()).Distinct().ToList();
+
+    private static IReadOnlyList<ChartSeries> WacSeries(double?[] wac)
+    {
+        var points = wac.Select((v, i) => (v, i)).Where(p => p.v.HasValue).ToArray();
+        return [new ChartSeries("WAC", points.Select(p => p.i / 12.0).ToArray(),
+            points.Select(p => p.v!.Value).ToArray(), "var(--s4)")];
+    }
 
     private static IReadOnlyList<ChartSeries> CashflowSeries(SecurityValuation s)
     {

@@ -27,13 +27,19 @@ public sealed class ManagedKernel : IMbsKernel
 
         int steps = pool.RemainingTerm;
         var set = new PathSet(simulation.Paths, steps, rates.Dt, rates.Discounting);
+        if (pool.Cohorts is not null) set.Wac = new double[set.ShortRate.Length];
+        // Annuity factors depend only on contractual terms, not on the path.
+        var cohorts = pool.Cohorts?.Select(c => new CohortPlan(c,
+            Enumerable.Range(0, c.RemainingTerm).Select(i => AnnuityFactor(c.NoteRate / 12, c.RemainingTerm - i)).ToArray())).ToArray();
         if (rates.Second != null) set.MortgageRate = new double[set.ShortRate.Length];
         var options = new ParallelOptions { MaxDegreeOfParallelism = simulation.EffectiveThreads };
-        Parallel.For(0, simulation.Paths, options, p => SimulatePath(p, steps, pool, rates, prepayment, simulation, set));
+        Parallel.For(0, simulation.Paths, options, p => SimulatePath(p, steps, pool, rates, prepayment, simulation, set, cohorts));
         return set;
     }
 
-    private static void SimulatePath(int path, int steps, in PoolSpec pool, RatePathSpec rates, PrepaymentSpec pp, SimulationSpec sim, PathSet set)
+    private sealed record CohortPlan(LoanCohort Spec, double[] Annuity);
+
+    private static void SimulatePath(int path, int steps, in PoolSpec pool, RatePathSpec rates, PrepaymentSpec pp, SimulationSpec sim, PathSet set, CohortPlan[]? cohorts)
     {
         ulong stream = sim.Antithetic ? (ulong)(path / 2) : (ulong)path;
         double sign = sim.Antithetic && (path & 1) == 1 ? -1.0 : 1.0;
@@ -50,6 +56,8 @@ public sealed class ManagedKernel : IMbsKernel
         double corr = second?.InnovationCorrelation ?? 0;
         double independent = Math.Sqrt(Math.Max(0, 1 - corr * corr));
         double x = 0, y = 0, balance = pool.Balance, burn = pool.InitialBurnout ?? 0;
+        var balances = cohorts?.Select(c => c.Spec.Balance).ToArray();
+        var burns = cohorts?.Select(c => c.Spec.InitialBurnout ?? 0).ToArray();
         for (int i = 0; i < steps; i++)
         {
             double r = rates.Alpha[i] + x;
@@ -63,7 +71,30 @@ public sealed class ManagedKernel : IMbsKernel
             set.ShortRate[offset + i] = r;
 
             double interest = 0, scheduled = 0, prepaid = 0;
-            if (balance > 0)
+            if (cohorts is not null)
+            {
+                double opening = 0, weighted = 0;
+                for (int j = 0; j < cohorts.Length; j++)
+                {
+                    var c = cohorts[j].Spec;
+                    double b = balances![j];
+                    if (b <= 0) continue;
+                    opening += b;
+                    weighted += b * c.NoteRate;
+                    double sp = i + 1 == c.RemainingTerm ? b : Math.Clamp(b * cohorts[j].Annuity[i] - b * (c.NoteRate / 12), 0, b);
+                    double incentive = c.NoteRate - mortgageRate;
+                    double cpr = Cpr(pp, c.Age + i + 1, (pp.StartCalendarMonth + i) % 12, incentive, burns![j]);
+                    double smm = 1.0 - Math.Pow(1.0 - cpr, 1.0 / 12.0);
+                    double up = smm * (b - sp);
+                    scheduled += sp;
+                    prepaid += up;
+                    balances![j] = Math.Max(0, b - sp - up);
+                    burns![j] += Math.Max(incentive, 0) * rates.Dt;
+                }
+                interest = opening * netMonthly;
+                set.Wac![offset + i] = opening > 0 ? weighted / opening : double.NaN;
+            }
+            else if (balance > 0)
             {
                 int remaining = pool.RemainingTerm - i;
                 double payment = balance * AnnuityFactor(grossMonthly, remaining);

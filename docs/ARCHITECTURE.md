@@ -130,3 +130,22 @@ Every row also has a tutorial version, written as a learning path rather than a 
   consistent with the exact curve fit) or `Simple` (1/(1+rΔt), as in the notes).
 * Prices per 100 of current face (IO: per 100 of notional); valuation date = settlement date, so no accrued interest.
 * First cash-flow period is the calendar month after the valuation date (for seasonality).
+
+### Dynamic WAC mode
+
+`CollateralDto.DynamicWac` opts in; `RequestMapper` maps explicit
+`LoanCohortDto` entries or database-built groups into
+`MortgagePool.FromCohorts`. The optional immutable cohort list flows
+through `PoolSpec`; null preserves the original simulation branch. WAM
+remains a descriptive statistic and `ProjectionMonths` is the maximum
+cohort maturity. `ManagedKernel` precomputes cohort annuity factors,
+simulates one rate path per path index, holds independent balance and
+burnout arrays, and writes the summed principal/interest and opening WAC
+into the existing row-major path matrices. The OAS solver and allocation
+continue to consume aggregate cash flows. Static projections use the same
+cohort kernel on a deterministic one-path grid, including PAC schedule
+construction. `ValuationReport.MeanWac` and `PathAnalysis.MeanWac` expose
+conditional mean opening WAC; the original aggregate mode does not
+allocate a WAC path matrix. No changes are needed to the rate model or
+discount integration. The synthetic coupon stack explicitly rejects
+dynamic collateral rather than silently changing the model.

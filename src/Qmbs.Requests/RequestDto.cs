@@ -134,9 +134,26 @@ public sealed class CollateralDto
     public double? InitialBurnout { get; set; }
     public int PaymentDelayDays { get; set; }
 
+    /// <summary>Project surviving loan cohorts, instead of a fixed representative WAC.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DynamicWac { get; set; }
+
+    /// <summary>Explicit cohort balances, note rates, remaining terms, ages and historical burnout.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<LoanCohortDto>? Cohorts { get; set; }
+
     /// <summary>Aggregate a loan cohort from the loan database instead of the fields above.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CohortDto? FromDatabase { get; set; }
+}
+
+public sealed class LoanCohortDto
+{
+    public double Balance { get; set; }
+    public double NoteRate { get; set; }
+    public int RemainingTerm { get; set; }
+    public int Age { get; set; }
+    public double? InitialBurnout { get; set; }
 }
 
 public sealed class CohortDto

@@ -1,0 +1,108 @@
+\section{Optional cohort projection and dynamic WAC}\label{sec:dynamic-wac}
+
+The representative-loan projection uses one fixed WAC. In the optional
+cohort model, let $j=1,\ldots,J$ index homogeneous groups of fixed-rate
+loans, each with opening current balance $B_{j,0}$, contractual note rate
+$g_j$, remaining term $N_j$ in months, initial age $a_j$, and initial
+burnout $H_{j,0}$. The net pass-through coupon $c$ remains a contractual
+security input. The initial pool statistics and projection horizon are
+\[
+ B_0=\sum_j B_{j,0},\qquad
+ \mathrm{WAC}_0=\frac{\sum_j B_{j,0}g_j}{B_0},\qquad
+ \mathrm{WAM}=\frac{\sum_j B_{j,0}N_j}{B_0},
+ \quad N=\max_j N_j.
+\]
+The horizon is not WAM. WALA is similarly the balance-weighted age;
+reported WAM and WALA are rounded to months.
+
+\subsection{Monthly update on one interest-rate path}
+For each period $i=0,\ldots,N-1$ beginning at $t_i=i/12$, generate the
+conditional mortgage rate $R_i$ and short rate $r_i$ on a single shared
+Hull--White or G2++ path. For each live cohort, write $q_j=g_j/12$ and
+$n_{ji}=N_j-i$. Scheduled and unscheduled principal are
+\begin{align*}
+ M_{ji} &= B_{ji}\frac{q_j}{1-(1+q_j)^{-n_{ji}}},&
+ SP_{ji}&=M_{ji}-q_j B_{ji},\\
+ I_{ji} &= g_j-R_i,&
+ H_{j,i+1}&=H_{ji}+\frac{\max(I_{ji},0)}{12},\\
+ \CPR_{ji}&=A(a_j+i+1)\left[
+ c_{\rm turn} S_i+
+ \frac{c_{\max}\exp(-\beta H_{ji})}{1+\exp[-k(I_{ji}-I_*)]}
+ \right],\\
+ \SMM_{ji}&=1-(1-\CPR_{ji})^{1/12},&
+ UP_{ji}&=\SMM_{ji}(B_{ji}-SP_{ji}),\\
+ B_{j,i+1}&=B_{ji}-SP_{ji}-UP_{ji}.
+\end{align*}
+For zero note rate, use $M_{ji}=B_{ji}/n_{ji}$. Clamp scheduled principal
+to available balance, repay the entire balance on the cohort's final
+date, and cap CPR below one as in the aggregate model. The seasoning
+ramp is $A$, the calendar turnover multiplier is $S_i$, and the prior
+burnout enters CPR before updating $H$. Cohorts without remaining
+principal contribute zero. Shared parameters are used for each cohort.
+
+The opening WAC of the surviving pool and investor cash flows are
+\[
+ \boxed{\mathrm{WAC}_i=\frac{\sum_j B_{ji}g_j}{\sum_j B_{ji}}},\qquad
+ CF_i=\frac{c}{12}\sum_j B_{ji}+\sum_j(SP_{ji}+UP_{ji}).
+\]
+WAC is undefined after full redemption. It is a path-dependent
+\emph{output}, not the rate fed back into each cohort's contractual
+amortization or refinancing decision. Discount payments at the same
+short rate plus OAS, and apply the investor payment delay; continue to
+use the existing security allocation and OAS inversion. Because each
+cohort receives the same simulated rates, no nested Monte Carlo is
+required.
+
+\subsection{Hand calculation}
+Two mature cohorts start with \$500,000 each at 6\% and 7\%, both with
+360 remaining months. WAC is 6.50\%. Let the market mortgage rate be
+5.50\%, the turnover CPR 6\%, maximum additional refinancing CPR 40\%,
+slope 300, midpoint 75 bp and initial burnout zero. Seasonality is one.
+The resulting incentives are 50 and 150 bp. Calculate each CPR and SMM
+separately, then subtract scheduled and unscheduled principal:
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+& Cohort 1 & Cohort 2\\
+\midrule
+Opening balance & 500,000.00 & 500,000.00\\
+Note rate & 6.00\% & 7.00\%\\
+Incentive & 50 bp & 150 bp\\
+CPR & 18.8329\% & 42.1860\%\\
+SMM & 1.7238\% & 4.4635\%\\
+Scheduled principal & 497.75 & 409.85\\
+Unscheduled principal & 8,610.42 & 22,299.12\\
+Closing balance & 490,891.83 & 477,291.03\\
+\bottomrule
+\end{tabular}
+\end{center}
+Closing WAC is $(490891.83\cdot0.06+477291.03\cdot0.07)/968182.86=6.49298\%$. The higher-rate borrowers generally leave faster, lowering WAC. WAC
+can instead increase if lower-rate cohorts mature earlier. The
+nonlinear S-curve generally makes the sum of group-level prepayments
+different from prepayment evaluated at the average coupon.
+
+\subsection{Implementation and validation}
+Set \texttt{collateral.dynamicWac} to true and provide explicit
+\texttt{cohorts} (balance, noteRate, remainingTerm, age, initialBurnout)
+or a database-backed collateral filter. The explicit list determines
+balance, WAC, WAM, and WALA. For database inputs, groups are built using
+25 bp coupon buckets, exact remaining term and 12-month age buckets;
+actual note rates and historical exposure are weighted by balance,
+not set to bucket midpoints. The common mortgage proxy and fixed net
+coupon are unchanged. The CLI price example
+\texttt{examples/umbs30\_dynamic\_wac.json} is synthetic and uses an
+intentional zero burnout reset. It can also be priced using the old
+representative inputs by disabling the option.
+
+The managed kernel precomputes annuity factors and stores only each
+path's live cohort balances and burnout, plus the usual aggregate
+cash-flow matrices and one opening WAC matrix. The report mean WAC is
+an average across live paths, not a ratio of expected balances.
+An input containing only pool averages does not identify a cohort
+distribution; old saved aggregate snapshots require additional
+collateral data for this mode. Before approving the model, fit the
+prepayment parameters against held-out cohorts and compare with actual
+pools, since the burnout coefficient can overlap with explicit
+selection. Check one-cohort equivalence, total principal on every
+path, OAS round trips, deterministic projections, the longest
+maturity, and common-random-number risk calculations.

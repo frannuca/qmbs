@@ -98,8 +98,12 @@ public static class RequestMapper
         return new MortgageRateModel(kind, m.TenorYears, spread);
     }
 
-    public static MortgagePool BuildPool(RequestDto dto) =>
-        dto.Collateral.FromDatabase is not null ? BuildCohortPool(dto).Pool : BuildExplicitPool(dto);
+    public static MortgagePool BuildPool(RequestDto dto)
+    {
+        if (dto.Collateral.FromDatabase is not null && dto.Collateral.DynamicWac && dto.Collateral.Cohorts is not null)
+            throw new InvalidDataException("Dynamic WAC requires either explicit cohorts or fromDatabase, not both.");
+        return dto.Collateral.FromDatabase is not null ? BuildCohortPool(dto).Pool : BuildExplicitPool(dto);
+    }
 
     /// <summary>Aggregates collateral.fromDatabase into a pool (see <see cref="CohortPoolBuilder"/>).</summary>
     public static CohortPool BuildCohortPool(RequestDto dto)
@@ -119,8 +123,12 @@ public static class RequestMapper
         var initial = dto.Collateral.InitialBurnout;
         if (initial is null && BuildPrepayment(dto) is RefinanceModel { BurnoutBeta: > 0, RefiMaxCpr: > 0 })
             options = options with { BurnoutThrough = dto.ValuationDate };
+        if (dto.Collateral.DynamicWac && dto.Collateral.Cohorts is not null)
+            throw new InvalidDataException("Dynamic WAC accepts either explicit cohorts or fromDatabase, not both.");
+        if (dto.Collateral.DynamicWac)
+            options = options with { DynamicWac = true, InitialBurnoutOverride = initial };
         var cohort = CohortPoolBuilder.Build(db, filter, options);
-        if (initial is null) return cohort;
+        if (initial is null || dto.Collateral.DynamicWac) return cohort;
         return cohort with { Pool = cohort.Pool with { InitialBurnout = Guard.NonNegative(initial.Value) } };
     }
 
@@ -134,6 +142,13 @@ public static class RequestMapper
     private static MortgagePool BuildExplicitPool(RequestDto dto)
     {
         var c = dto.Collateral;
+        if (c.DynamicWac)
+        {
+            if (c.Cohorts is not { Count: > 0 })
+                throw new InvalidDataException("Dynamic WAC requires collateral.cohorts or collateral.fromDatabase; a pool WAC alone cannot identify borrower selection.");
+            return MortgagePool.FromCohorts(c.Id, c.NetCoupon, c.PaymentDelayDays,
+                c.Cohorts.Select(x => x is null ? throw new InvalidDataException("Null cohort entry.") : new LoanCohort(x.Balance, x.NoteRate, x.RemainingTerm, x.Age, x.InitialBurnout)).ToArray());
+        }
         var pool = new MortgagePool(c.Id, c.Balance, c.Wac, c.NetCoupon, c.Wam, c.Wala, c.PaymentDelayDays) { InitialBurnout = c.InitialBurnout };
         pool.Validate();
         return pool;

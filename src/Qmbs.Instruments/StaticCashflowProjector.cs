@@ -25,6 +25,26 @@ public static class StaticCashflowProjector
         if (prepayment.RefiMaxCpr > 0 && (mortgageRates is null || mortgageRates.Count < spec.RemainingTerm))
             throw new ArgumentException("A rate-dependent prepayment model needs a mortgage rate for every period.");
 
+        if (spec.Cohorts is not null)
+        {
+            // Reuse the cohort cash-flow recursion on a deterministic one-path rate grid.
+            var rates = new RatePathSpec(spec.RemainingTerm, 1.0 / 12, 0, 0,
+                new double[spec.RemainingTerm], mortgageRates?.Take(spec.RemainingTerm).ToArray() ?? new double[spec.RemainingTerm],
+                0, Qmbs.Core.DiscountConvention.Continuous);
+            var paths = ManagedKernel.Instance.Simulate(spec, rates, prepayment, new SimulationSpec(1, Antithetic: false));
+            var result = new List<CashflowRow>(spec.RemainingTerm);
+            double b = spec.Balance;
+            for (int i = 0; i < spec.RemainingTerm; i++)
+            {
+                double sp = paths.ScheduledPrincipal[i], up = paths.Prepayment[i];
+                double exposure = b - sp;
+                double cpr = exposure > 0 ? 1 - Math.Pow(1 - Math.Clamp(up / exposure, 0, 1), 12) : 0;
+                result.Add(new CashflowRow(i + 1, b, paths.Interest[i], sp, up, cpr));
+                b = Math.Max(0, b - sp - up);
+            }
+            return result;
+        }
+
         var rows = new List<CashflowRow>(spec.RemainingTerm);
         double gm = spec.GrossRate / 12.0, nm = spec.NetCoupon / 12.0, balance = spec.Balance, burn = spec.InitialBurnout ?? 0;
         for (int i = 0; i < spec.RemainingTerm; i++)

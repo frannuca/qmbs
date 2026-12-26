@@ -35,9 +35,15 @@
             <Card Title="Short rate">
                 <Chart Series="Fan(a.ShortRate, a, true)" XLabel="years" YFormat="Pct" />
             </Card>
-            <Card Title="Mortgage rate" Subtitle="@($"Dashed: pool WAC {Fmt.Pct(deal.Market.Pool.Wac)}; below it borrowers have a refinancing incentive")">
+            <Card Title="Mortgage rate" Subtitle="@($"Dashed: initial pool WAC {Fmt.Pct(deal.Market.Pool.Wac)}; below it borrowers have a refinancing incentive")">
                 <Chart Series="@(Fan(a.MortgageRate, a, false).Append(Flat("WAC", deal.Market.Pool.Wac, a)).ToList())" XLabel="years" YFormat="Pct" />
             </Card>
+            @if (a.MeanWac is not null)
+            {
+                <Card Title="Surviving pool WAC" Subtitle="Mean opening WAC across paths with remaining collateral">
+                    <Chart Series="WacSeries(a)" XLabel="years" YFormat="Pct" />
+                </Card>
+            }
             <Card Title="Prepayment speed (CPR)" Subtitle="Annualized monthly speed per path">
                 <Chart Series="Fan(a.Cpr, a, false)" XLabel="years" YFormat="Pct" />
             </Card>
@@ -68,7 +74,7 @@
 
     private static string Pct(double y) => (y * 100).ToString("0.#", CultureInfo.InvariantCulture) + "%";
 
-    private int Months(PathAnalysis a) => Math.Clamp(_years * 12, 12, a.Months);
+    private int Months(PathAnalysis a) => Math.Clamp(_years * 12, Math.Min(12, a.Months), a.Months);
 
     private List<ChartSeries> Fan(PercentileBand b, PathAnalysis a, bool samples)
     {
@@ -91,6 +97,13 @@
     {
         double end = (Months(a) - 1) / 12.0;
         return new ChartSeries(name, [0, end], [level, level], "var(--s4)") { Dashed = true };
+    }
+
+    private IReadOnlyList<ChartSeries> WacSeries(PathAnalysis a)
+    {
+        var points = a.MeanWac!.Take(Months(a)).Select((v, i) => (v, i)).Where(p => p.v.HasValue).ToArray();
+        return [new ChartSeries("WAC", points.Select(p => p.i / 12.0).ToArray(),
+            points.Select(p => p.v!.Value).ToArray(), "var(--s4)")];
     }
 
     private static IReadOnlyList<ChartSeries> Histogram(PathAnalysis a)

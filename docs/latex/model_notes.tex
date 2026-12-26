@@ -1,8 +1,16 @@
 \documentclass[11pt,a4paper]{article}
 \usepackage[margin=25mm]{geometry}
-\usepackage{fontspec,unicode-math,amsmath,booktabs,xcolor,fancyhdr}
-\setmainfont{TeX Gyre Pagella}
-\setmathfont{TeX Gyre Pagella Math}
+\usepackage{iftex,amsmath,booktabs,xcolor,fancyhdr}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage{mathpazo}
+  \renewcommand{\ttdefault}{lmtt}
+  \renewcommand{\sfdefault}{lmss}
+\else
+  \usepackage{fontspec,unicode-math}
+  \setmainfont{TeX Gyre Pagella}
+  \setmathfont{TeX Gyre Pagella Math}
+\fi
 \definecolor{ink}{HTML}{154C78}
 \pagestyle{fancy}\fancyhf{}\fancyhead[L]{\small qmbs \quad Quantitative modelling notes}\fancyhead[R]{\small December 2026}\fancyfoot[C]{\thepage}
 \setlength{\headheight}{15pt}\setlength{\parindent}{0pt}\setlength{\parskip}{6pt}

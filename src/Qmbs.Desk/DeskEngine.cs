@@ -87,6 +87,8 @@ public sealed class DeskEngine(ValuationService service)
     public IReadOnlyList<StackRow> CouponStack(PricedDeal deal, IEnumerable<double> coupons, double oas, double? grossSpread = null, int? paths = null)
     {
         var pool = deal.Request.Structure.Collateral;
+        if (pool.Cohorts is not null)
+            throw new NotSupportedException("Coupon stack uses synthetic representative pools. Disable dynamic WAC for that analysis.");
         double gross = grossSpread ?? pool.Wac - pool.NetCoupon;
         var settings = Settings(deal, paths) with { KeyRateTenors = null, ComputeRisk = true };
         var rows = new List<StackRow>();
@@ -123,7 +125,7 @@ public sealed class DeskEngine(ValuationService service)
         if (model.IsRateDependent)
         {
             var m = deal.Request.Market;
-            mortgageRates = m.RateModel.WithSigma(0).BuildPathSpec(pool.Wam, 1.0 / 12, m.MortgageRate, Qmbs.Core.DiscountConvention.Continuous).MortgageIntercept;
+            mortgageRates = m.RateModel.WithSigma(0).BuildPathSpec(pool.ProjectionMonths, 1.0 / 12, m.MortgageRate, Qmbs.Core.DiscountConvention.Continuous).MortgageIntercept;
         }
         return StaticCashflowProjector.Project(pool, model.ToSpec(deal.Request.Market.ValuationDate.Month % 12), mortgageRates);
     }

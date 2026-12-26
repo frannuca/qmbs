@@ -7,6 +7,7 @@ followed by the quantitative modelling notes (model_notes.tex).
 """
 from pathlib import Path
 import subprocess
+import os
 
 from pypdf import PdfReader, PdfWriter
 
@@ -14,7 +15,7 @@ here = Path(__file__).resolve().parent
 intro = PdfReader(here / "build/mbs_theory.pdf")
 # Continue the printed numbers even when the length of the introduction changes.
 subprocess.run(
-    ["lualatex", "-halt-on-error", "-interaction=nonstopmode", "-output-directory=build",
+    ["pdflatex" if os.getenv("QMBS_PDFLATEX") == "1" else "lualatex", "-halt-on-error", "-interaction=nonstopmode", "-output-directory=build",
      "-jobname=model_notes", rf"\def\firstnotepage{{{len(intro.pages) + 1}}}\input{{model_notes.tex}}"],
     cwd=here, check=True,
 )

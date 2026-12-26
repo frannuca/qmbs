@@ -40,7 +40,11 @@ public sealed record ValuationReport(
     string PrepaymentModel,
     int Paths,
     double ElapsedMs,
-    IReadOnlyList<SecurityValuation> Securities);
+    IReadOnlyList<SecurityValuation> Securities)
+{
+    /// <summary>Opening WAC at each period, averaged across paths with surviving collateral.</summary>
+    public double?[]? MeanWac { get; init; }
+}
 
 /// <summary>Price-versus-curve-shift profile at constant OAS.</summary>
 public sealed record ProfilePoint(double ShiftBp, double ShortRate, IReadOnlyDictionary<string, double> Prices);
@@ -102,7 +106,7 @@ public sealed class ValuationService(MonteCarloEngine engine)
             results = AddRisk(request, results, oas);
 
         return new ValuationReport(Engine.Kernel.Name, request.Market.RateModel.Name, request.Prepayment.Name,
-            s.Simulation.Paths, sw.Elapsed.TotalMilliseconds, results);
+            s.Simulation.Paths, sw.Elapsed.TotalMilliseconds, results) { MeanWac = baseScenario.Paths.MeanWac() };
     }
 
     private List<SecurityValuation> AddRisk(ValuationRequest request, List<SecurityValuation> results, Dictionary<string, double> oas)

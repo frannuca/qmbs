@@ -30,6 +30,27 @@ public sealed class PathSet
     public double[] ShortRate { get; }
     // Two different factor loadings prevent reconstruction from the short rate alone.
     public double[]? MortgageRate { get; internal set; }
+    /// <summary>Opening balance-weighted WAC per path/month; NaN after full redemption. Null in aggregate mode.</summary>
+    public double[]? Wac { get; internal set; }
+
+    /// <summary>Mean opening WAC conditional on a live pool; null when no paths remain or mode is aggregate.</summary>
+    public double?[]? MeanWac()
+    {
+        if (Wac is not { } wac) return null;
+        var mean = new double?[Steps];
+        for (int i = 0; i < Steps; i++)
+        {
+            double sum = 0;
+            int count = 0;
+            for (int p = 0; p < Paths; p++)
+            {
+                double value = wac[p * Steps + i];
+                if (double.IsFinite(value)) { sum += value; count++; }
+            }
+            if (count > 0) mean[i] = sum / count;
+        }
+        return mean;
+    }
 
     /// <summary>Net interest to investors, c/12 · B_{i}.</summary>
     public double[] Interest { get; }

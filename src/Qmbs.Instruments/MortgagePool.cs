@@ -31,6 +31,31 @@ public sealed record MortgagePool(string Id, double Balance, double Wac, double 
     /// <summary>Positive refinance incentive accumulated before projection, in rate-years.</summary>
     public double? InitialBurnout { get; init; }
 
+    /// <summary>Nonempty cohort list selects dynamic WAC; null selects the original aggregate model.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<LoanCohort>? Cohorts { get; init; }
+
+    /// <summary>WAM remains a weighted statistic; projection extends to the longest cohort maturity.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int ProjectionMonths => Cohorts is { Count: > 0 } ? Cohorts.Max(c => c.RemainingTerm) : Wam;
+
+    public static MortgagePool FromCohorts(string id, double netCoupon, int paymentDelayDays, IReadOnlyList<LoanCohort> cohorts)
+    {
+        ArgumentNullException.ThrowIfNull(cohorts);
+        if (cohorts.Count == 0) throw new ArgumentException("Dynamic WAC requires nonempty cohorts.");
+        foreach (var c in cohorts) c.Validate();
+        double balance = Guard.Positive(cohorts.Sum(c => c.Balance));
+        double Weighted(Func<LoanCohort, double> selector) => cohorts.Sum(c => c.Balance / balance * selector(c));
+        var pool = new MortgagePool(id, balance, Weighted(c => c.NoteRate), netCoupon,
+            (int)Math.Round(Weighted(c => c.RemainingTerm)), (int)Math.Round(Weighted(c => c.Age)), paymentDelayDays)
+        {
+            Cohorts = Array.AsReadOnly(cohorts.ToArray()),
+            InitialBurnout = cohorts.All(c => c.InitialBurnout.HasValue) ? Weighted(c => c.InitialBurnout!.Value) : null,
+        };
+        pool.Validate();
+        return pool;
+    }
+
     public void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(Id);
@@ -51,6 +76,6 @@ public sealed record MortgagePool(string Id, double Balance, double Wac, double 
     public PoolSpec ToSpec()
     {
         Validate();
-        return new PoolSpec(Balance, Wac, NetCoupon, Wam, Wala) { InitialBurnout = InitialBurnout };
+        return new PoolSpec(Balance, Wac, NetCoupon, ProjectionMonths, Wala) { InitialBurnout = InitialBurnout, Cohorts = Cohorts };
     }
 }

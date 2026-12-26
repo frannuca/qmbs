@@ -230,3 +230,60 @@ sum(month * principal)/(12 * sum(principal)). Monte Carlo pricing produces
 a separate scenario-dependent expected WAL. A cohort is not necessarily the
 actual security pool; saved versions are research/pricing inputs, not market
 quotes, and current disclosure release lags are not modelled.
+
+## Optional dynamic WAC: cohort-level Monte Carlo
+
+The representative model remains the default. Use
+`examples/umbs30_dynamic_wac.json` (or set `collateral.dynamicWac` with
+`fromDatabase`). In the explicit request the two $500,000 cohorts have note
+rates 6% and 7%, terms 360 and 300 months, ages 0 and 60 months. Thus opening
+WAC = 6.50%, WAM = 330 months, but **projection horizon = 360 months**.
+The example's zero historical burnout is intentional and synthetic.
+
+At interval i starting at t_i, compute the common model mortgage rate R_i
+and short rate r_i. For cohort j, q_j = noteRate_j / 12 and
+n_ji = remainingTerm_j − i. Compute:
+
+- SP_ji = B_ji [q_j/(1−(1+q_j)^(-n_ji)) − q_j]; with q=0,
+  use B_ji/n_ji. At the final cohort date repay all surviving principal.
+- Incentive I_ji = noteRate_j − R_i. Pass I_ji, cohort age plus i+1,
+  calendar month and prior H_ji to the prepayment S-curve.
+- SMM_ji = 1 − (1−CPR_ji)^(1/12); UP_ji = SMM_ji (B_ji−SP_ji).
+- B_j,i+1 = B_ji − SP_ji − UP_ji;
+  H_j,i+1 = H_ji + max(I_ji,0)/12.
+- Sum SP and UP over cohorts. Investor interest is fixed net coupon
+  times total opening balance / 12. WAC_i = sum(B_ji noteRate_j)/sum(B_ji).
+
+WAC is a diagnostic of selection, **not** a replacement for each cohort's
+contractual rate when calculating amortization or incentive. OAS and the
+short rate discount the aggregated security cash flow, including the
+existing payment delay. A single cohort reduces to the aggregate model.
+
+For a hand calculation, choose mature equal-balance $500,000 cohorts at 6%
+and 7%, both with 360 months remaining, a 5.50% mortgage rate, turnover 6%,
+refi maximum 40%, slope 300, midpoint 75 bp, zero burnout and flat seasonality.
+Compute the two monthly payments and apply the S-curve separately. Higher
+note rates have a larger refinancing incentive and generally pay down faster.
+WAC can also increase when lower-coupon cohorts mature sooner; monotonic
+decrease is not an assumption.
+
+The database builder uses the same active-loan filters as the aggregate
+builder. Coupon buckets are 25 bp, remaining term is exact, and age bands
+are 12 months; cohort note rate, age (rounded), and historical exposure
+are balance-weighted. With nonzero refinance burnout, the default prior
+exposure is replayed from historical PMMS, as in aggregate mode, but
+retained per cohort. A common explicit override is possible; it does not
+recover individual history. Explicit seasoned cohorts require their own
+initial burnout. Saved aggregate snapshots do not contain this distribution.
+
+Run `dotnet test --filter FullyQualifiedName~DynamicWac` and compare
+the price request with dynamicWac enabled and disabled at a **common OAS**.
+Use the Pricer WAC plot or CLI `--json --cashflows` to inspect `meanWac`.
+It is the mean of path WACs conditional on surviving collateral; it is not
+the ratio of expected coupon dollars to expected balance. It is null after
+all paths have redeemed. The same rate paths and seeds are shared, with
+the same cohort selection in risk, spread inversion and zero-volatility
+valuation. Complexity is proportional to paths × months × cohort count;
+balances and burnout are per-path and no loan-by-path cube is stored.
+Validate calibrated parameters on held-out cohorts before production;
+explicit coupon selection changes the interpretation of fitted burnout.

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Qmbs.Data.Storage;
 using Qmbs.Instruments;
+using Qmbs.Kernels;
 
 namespace Qmbs.Data.Analytics;
 
@@ -19,6 +20,8 @@ public sealed record PoolOptions(
     int? MaxDelinquencyMonths = 3, int PaymentDelayDays = PaymentDelays.Umbs, string? Id = null)
 {
     public DateOnly? BurnoutThrough { get; init; }
+    public bool DynamicWac { get; init; }
+    public double? InitialBurnoutOverride { get; init; }
 }
 
 /// <summary>A cohort aggregated into one representative loan, with descriptive statistics.</summary>
@@ -72,7 +75,44 @@ public static class CohortPoolBuilder
         string id = options.Id ?? $"{description} @{YearMonth.Format(asOf)}";
         double netCoupon = options.NetCoupon ?? Math.Max(0, wac - options.FeeStrip);
         var pool = new MortgagePool(id, balance, wac, netCoupon, wam, wala, options.PaymentDelayDays);
-        if (options.BurnoutThrough is DateOnly cutoff)
+        if (options.DynamicWac)
+        {
+            if (options.InitialBurnoutOverride is double initial && (!double.IsFinite(initial) || initial < 0))
+                throw new ArgumentOutOfRangeException(nameof(options.InitialBurnoutOverride));
+            // Exact remaining term, 25 bp coupon bucket, 12-month age bucket. Preserve the
+            // balance-weighted actual coupon and historical incentive, not the bucket midpoint.
+            var history = options.BurnoutThrough is DateOnly through ? db.MonthlyAverages("MORTGAGE30US", through) : null;
+            var groups = new SortedDictionary<(int Coupon, int Term, int Age), (double Balance, double Rate, double Age, double Burn)>();
+            using var rows = db.Reader("SELECT l.first_payment, m.rate, m.remaining_months, COALESCE(m.loan_age, 0), SUM(m.upb) " +
+                sql + " GROUP BY l.first_payment, m.rate, m.remaining_months, COALESCE(m.loan_age, 0) ORDER BY 1,2,3,4", [.. parameters]);
+            var exposures = new Dictionary<(int First, double Rate), double>();
+            while (rows.Read())
+            {
+                int first = rows.GetInt32(0), term = rows.GetInt32(2), age = rows.GetInt32(3);
+                double rate = rows.GetDouble(1), b = rows.GetDouble(4), exposure = options.InitialBurnoutOverride ?? 0;
+                if (history is not null && options.InitialBurnoutOverride is null && !exposures.TryGetValue((first, rate), out exposure))
+                {
+                    for (int month = first; month <= asOf; month = YearMonth.AddMonths(month, 1))
+                    {
+                        if (!history.TryGetValue(month, out double pmms))
+                            throw new InvalidDataException($"Missing MORTGAGE30US for {month}. Supply collateral.initialBurnout explicitly.");
+                        exposure += Math.Max(rate - pmms / 100, 0) / 12;
+                    }
+                    exposures[(first, rate)] = exposure;
+                }
+                var key = ((int)Math.Floor(rate * 400 + 1e-9), term, age / 12);
+                var g = groups.GetValueOrDefault(key);
+                groups[key] = (g.Balance + b, g.Rate + b * rate, g.Age + b * age, g.Burn + b * exposure);
+            }
+            var cohorts = groups.Select(kv =>
+            {
+                var g = kv.Value;
+                return new LoanCohort(g.Balance, g.Rate / g.Balance, kv.Key.Term, (int)Math.Round(g.Age / g.Balance),
+                    history is not null || options.InitialBurnoutOverride.HasValue ? g.Burn / g.Balance : null);
+            }).ToArray();
+            pool = MortgagePool.FromCohorts(id, netCoupon, options.PaymentDelayDays, cohorts);
+        }
+        else if (options.BurnoutThrough is DateOnly cutoff)
         {
             // Same active loans and filters as the pool. Group fixed-rate loans before replaying PMMS.
             var rates = db.MonthlyAverages("MORTGAGE30US", cutoff);

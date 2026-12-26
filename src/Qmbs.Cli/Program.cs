@@ -96,6 +96,9 @@ static int Price(Options o)
             report.Kernel, report.RateModel, report.PrepaymentModel, report.Paths, report.ElapsedMs,
             Calibration = calibration,
             Collateral = request.Structure.Collateral,
+            DynamicWac = request.Structure.Collateral.Cohorts is not null,
+            ProjectionMonths = request.Structure.Collateral.ProjectionMonths,
+            MeanWac = o.IncludeCashflows ? report.MeanWac : null,
             MortgageSpread = request.Market.MortgageRate.Spread,
             Securities = report.Securities.Select(s => new
             {
@@ -110,12 +113,14 @@ static int Price(Options o)
         return 0;
     }
     Console.WriteLine($"kernel={report.Kernel}  model={report.RateModel}  prepay={report.PrepaymentModel}  paths={report.Paths}  time={report.ElapsedMs:F0}ms");
-    if (dto.Collateral.FromDatabase is not null || dto.Market.MortgageRate.SpreadFromDatabase is not null)
+    if (dto.Collateral.DynamicWac || dto.Collateral.FromDatabase is not null || dto.Market.MortgageRate.SpreadFromDatabase is not null)
     {
         var pool = request.Structure.Collateral;
         Console.WriteLine($"collateral {pool.Id}: balance={pool.Balance:N0} WAC={pool.Wac * 100:F3}% net={pool.NetCoupon * 100:F3}% WAM={pool.Wam} WALA={pool.Wala}" +
                           $"  mortgage spread={request.Market.MortgageRate.Spread * 1e4:F0}bp");
     }
+    if (request.Structure.Collateral.Cohorts is { } cohorts)
+        Console.WriteLine($"dynamic WAC: {cohorts.Count} cohorts; {request.Structure.Collateral.ProjectionMonths} projection months");
     if (calibration is not null)
         Console.WriteLine($"calibrated {report.RateModel}: kappa={calibration.Kappa:F4} sigma={calibration.Sigma * 1e4:F1}bp rmse={calibration.RmseBp:F2}bp" + (calibration.B is null ? "" : $" b={calibration.B:F5} eta={calibration.Eta:F6} rho={calibration.Rho:F5}"));
     Console.WriteLine();
@@ -164,7 +169,7 @@ static int Cashflows(Options o)
         // Rate-dependent model: project along the zero-volatility (forward) path.
         var curve = RequestMapper.BuildCurve(dto);
         var (rateModel, _) = RequestMapper.BuildRateModel(dto, curve);
-        var spec = rateModel.WithSigma(0).BuildPathSpec(pool.Wam, 1.0 / 12.0, RequestMapper.BuildMortgageRate(dto, curve), Qmbs.Core.DiscountConvention.Continuous);
+        var spec = rateModel.WithSigma(0).BuildPathSpec(pool.ProjectionMonths, 1.0 / 12.0, RequestMapper.BuildMortgageRate(dto, curve), Qmbs.Core.DiscountConvention.Continuous);
         mortgageRates = spec.MortgageIntercept;
     }
     var rows = StaticCashflowProjector.Project(pool, model.ToSpec(dto.ValuationDate.Month % 12), mortgageRates);
@@ -217,7 +222,7 @@ static int Bench(Options o)
     var dto = RequestDto.Load(o.File);
     var (request, _) = RequestMapper.Build(dto, o.Paths);
     var pool = request.Structure.Collateral;
-    var spec = request.Market.RateModel.BuildPathSpec(pool.Wam, 1.0 / 12.0, request.Market.MortgageRate, request.Settings.Discounting);
+    var spec = request.Market.RateModel.BuildPathSpec(pool.ProjectionMonths, 1.0 / 12.0, request.Market.MortgageRate, request.Settings.Discounting);
     var prepay = request.Prepayment.ToSpec(dto.ValuationDate.Month % 12);
     var kernel = ManagedKernel.Instance;
 

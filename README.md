@@ -188,3 +188,53 @@ multi-cohort pools, credit/default modelling for non-agency deals, and full poin
 Ginnie Mae is collected from the July 2026 layout onwards (the insuring agency, FHA/VA/RD, is not stored yet);
 PoolTalk pool-level and HMDA data are not collected yet. Market data in `examples/` is illustrative only.
 
+
+### Optional dynamic WAC pricing
+
+The default price request uses the original representative pool (constant WAC).
+Set `collateral.dynamicWac: true` and specify the underlying groups of surviving
+fixed-rate loans, or use the existing `collateral.fromDatabase` filter. Each
+cohort has an independent balance, contractual note rate, remaining term,
+age and initial burnout; all cohorts share the same simulated interest-rate
+path. The pass-through coupon is fixed across cohorts.
+
+```json
+"collateral": {
+  "id": "EXAMPLE",
+  "dynamicWac": true,
+  "netCoupon": 0.055,
+  "paymentDelayDays": 24,
+  "cohorts": [
+    {"balance": 500000, "noteRate": 0.06, "remainingTerm": 360, "age": 0, "initialBurnout": 0},
+    {"balance": 500000, "noteRate": 0.07, "remainingTerm": 300, "age": 60, "initialBurnout": 0}
+  ]
+}
+```
+
+In explicit mode the cohort list is authoritative for balance, WAC, WAM and
+WALA; the horizon is the **longest** remaining term, not the WAM. With the
+database filter, QMBS groups active loans at the selected as-of by 25 bp
+coupon buckets, exact remaining term and 12-month age buckets, preserving
+balance-weighted actual note rates and prior burnout. Explicit cohort
+burnout must be supplied for seasoned groups when the refinance burnout
+model is enabled; database mode can replay available PMMS history (or use
+an explicit pool-level burnout override for all groups). Do not use zero
+for historical burnout except as an intentional reset.
+
+```bash
+Q=src/Qmbs.Cli/bin/Release/net10.0/qmbs.dll
+dotnet "$Q" price examples/umbs30_dynamic_wac.json --json --cashflows
+```
+
+The JSON returns `dynamicWac`, `projectionMonths` and, with `--cashflows`,
+`meanWac` (opening WAC conditional on positive balance, averaged across
+live paths, decimals). The Pricer has a dynamic WAC checkbox and the Pricer
+and Paths pages display the projected WAC. Edit explicit cohorts in Request
+JSON. To compare fixed WAC with the dynamic example, set `dynamicWac: false`
+(the example also supplies the original representative inputs). Both Hull–White
+and G2++ use the new mode; OAS, risk and deterministic cash-flow projections
+use the same selected collateral mode. Coupon stack remains a representative
+pool analysis; disable dynamic mode for it. Old saved collateral versions
+contain only aggregate values, so supply explicit cohorts or use a database
+request rather than inventing coupon dispersion. See the methodology and PDFs
+for limitations, equations and validation.

@@ -14,7 +14,10 @@ public sealed record Histogram(double[] Edges, int[] Counts);
 /// <param name="PathPrices">Price implied by each path on its own (per 100 face) for <paramref name="Security"/>.</param>
 public sealed record PathAnalysis(
     int Paths, int Months, PercentileBand ShortRate, PercentileBand MortgageRate, PercentileBand Cpr,
-    PercentileBand BalanceFactor, double[][] SampleShortRates, string Security, double[] PathPrices, Histogram PriceHistogram);
+    PercentileBand BalanceFactor, double[][] SampleShortRates, string Security, double[] PathPrices, Histogram PriceHistogram)
+{
+    public double?[]? MeanWac { get; init; }
+}
 
 public static class PathStatistics
 {
@@ -43,7 +46,7 @@ public static class PathStatistics
         }
         var sampleRates = Enumerable.Range(0, Math.Min(samples, n)).Select(p => ps.ShortRate.AsSpan(p * steps, steps).ToArray()).ToArray();
         return new PathAnalysis(n, steps, Band(ps.ShortRate, n, steps), Band(mortgage, n, steps), Band(cpr, n, steps),
-            Band(factor, n, steps), sampleRates, security, pathPrices, Bin(pathPrices, 40));
+            Band(factor, n, steps), sampleRates, security, pathPrices, Bin(pathPrices, 40)) { MeanWac = ps.MeanWac() };
     }
 
     /// <summary>

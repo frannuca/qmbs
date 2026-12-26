@@ -242,6 +242,24 @@ public sealed class DataTests : IDisposable
     }
 
     [Fact]
+    public void DynamicWac_database_cohorts_preserve_balance_coupon_and_history()
+    {
+        using var db = SeededDatabase();
+        db.UpsertSeries("MORTGAGE30US", Enumerable.Range(3, 7).Select(m => (new DateOnly(2020, m, 1), 3.0)), "test");
+        var filter = new CohortFilter { Agency = "FRE" };
+        var options = new PoolOptions(AsOf: 202009) { BurnoutThrough = new DateOnly(2020, 9, 15) };
+        var aggregate = CohortPoolBuilder.Build(db, filter, options).Pool;
+        var dynamicPool = CohortPoolBuilder.Build(db, filter, options with { DynamicWac = true }).Pool;
+        var cohorts = dynamicPool.Cohorts!;
+        Assert.Equal(2, cohorts.Count);
+        Assert.Equal(aggregate.Balance, dynamicPool.Balance, 6);
+        Assert.Equal(aggregate.Wac, dynamicPool.Wac, 12);
+        Assert.Equal(aggregate.InitialBurnout!.Value, dynamicPool.InitialBurnout!.Value, 12);
+        Assert.Equal(7 * (.03875 - .03) / 12, cohorts.Max(c => c.InitialBurnout)!.Value, 12);
+        Assert.Equal(7 * (.035 - .03) / 12, cohorts.Min(c => c.InitialBurnout)!.Value, 12);
+    }
+
+    [Fact]
     public void SpeedsCountPayoffsAndCurtailmentsAgainstSchedule()
     {
         using var db = SeededDatabase();

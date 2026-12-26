@@ -210,7 +210,7 @@ calibration or securities.
 \draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d); \draw[arr] (d)--(e); \draw[arr] (e)--(f);
 \end{tikzpicture}
 \end{center}
-The orchestration lives in \code{ValuationService\db Value} (\src{src/Qmbs.Pricing/Valuation.cs}{73}); a single
+The orchestration lives in \code{ValuationService\db Value} (\src{src/Qmbs.Pricing/Valuation.cs}{77}); a single
 simulation (steps 3--5) is \code{MonteCarloEngine\db Simulate} (\src{src/Qmbs.Pricing/MonteCarloEngine.cs}{29}).
 
 %=====================================================================================================
@@ -376,10 +376,10 @@ included.
 & \textbf{Code} & \textbf{What happens} \\
 \midrule
 1 & \code{Price} \src{src/Qmbs.Cli/Program.cs}{70} & Parse options; load the JSON (\code{RequestDto.Load}). \\
-2 & \code{RequestMapper.Build} \src{src/Qmbs.Requests/RequestMapper.cs}{208} & Curve (quotes $\to$
+2 & \code{RequestMapper.Build} \src{src/Qmbs.Requests/RequestMapper.cs}{223} & Curve (quotes $\to$
 \code{CurveBootstrapper}, or the database), Hull--White model with optional calibration, mortgage-rate map, pool,
 structure, prepayment model and settings; all validated. Result: a \code{ValuationRequest}. \\
-3 & \code{ValuationService.Value} \src{src/Qmbs.Pricing/Valuation.cs}{73} & Simulates the base scenario and the
+3 & \code{ValuationService.Value} \src{src/Qmbs.Pricing/Valuation.cs}{77} & Simulates the base scenario and the
 zero-volatility scenario (line 62--63). \\
 4 & \code{MonteCarloEngine.Simulate} \src{src/Qmbs.Pricing/MonteCarloEngine.cs}{29} & \code{pool.ToSpec()},
 \code{RateModel.BuildPathSpec} (the exact curve fit, §\ref{sec:fit}), \code{prepayment.ToSpec}, then
@@ -391,7 +391,7 @@ securities: one for a pass-through, IO and PO for strips, tranches for a CMO. \\
 7 & \code{SolveSpread} \src{src/Qmbs.Pricing/MonteCarloEngine.cs}{92} & For securities with a market price: Brent on
 the spread, re-discounting the \emph{same} paths with \code{Kernel.PresentValues}. This gives the OAS, and on
 the zero-volatility scenario the Z-spread. \\
-8 & \code{AddRisk} \src{src/Qmbs.Pricing/Valuation.cs}{108} & Re-simulates on shifted curves with the same seed
+8 & \code{AddRisk} \src{src/Qmbs.Pricing/Valuation.cs}{112} & Re-simulates on shifted curves with the same seed
 (parallel $\pm$ shift and key rates) at constant OAS. \\
 9 & back in \code{Price} & Prints the table or JSON. \\
 \bottomrule
@@ -489,7 +489,7 @@ UMBS30-5.5     10,000,000.00    100.5000  0.0134    127.9   166.9     38.9    5.
 
 \subsection{Request schema}\label{sec:schema}
 The DTOs are in \src{src/Qmbs.Requests/RequestDto.cs}{8} and are mapped to domain objects, with validation, by
-\code{RequestMapper.Build} (\src{src/Qmbs.Requests/RequestMapper.cs}{208}). JSON is camelCase; comments and trailing
+\code{RequestMapper.Build} (\src{src/Qmbs.Requests/RequestMapper.cs}{223}). JSON is camelCase; comments and trailing
 commas are allowed. All rates are decimals unless a field name ends in \code{Bp}.
 
 \begin{longtable}{>{\ttfamily\small}p{5.2cm}p{10cm}}
@@ -555,7 +555,7 @@ refers to that period:
       $d(r)=e^{-r\Delta t}$ (\code{Continuous}) or $1/(1+r\Delta t)$ (\code{Simple}); see
       \code{DiscountConvention} (\src{src/Qmbs.Core/DiscountConvention.cs}{4}).
 \item Payment delay $\delta$ (years) multiplies each payment by $d_\delta(r_i+s)$, i.e.\ the period's own rate is used
-      for the extra $\delta$ (\src{src/Qmbs.Kernels/ManagedKernel.cs}{140}).
+      for the extra $\delta$ (\src{src/Qmbs.Kernels/ManagedKernel.cs}{171}).
 \item Loan age in period $i$ is $\mathrm{WALA}+i+1$ (seasoning ramp); calendar month is
       $(\text{start}+i)\bmod 12$ with start $=$ \code{valuationDate\db Month \% 12}, i.e.\ the month \emph{after} the
       valuation date (\src{src/Qmbs.Pricing/MonteCarloEngine.cs}{39}).
@@ -571,7 +571,7 @@ no accrued interest and prices are effectively full prices.
 \subsection{Validation policy}
 Every public entry point validates eagerly with \code{Guard} (\src{src/Qmbs.Core/Guard.cs}{6}), which uses
 \code{CallerArgumentExpression} so messages name the offending argument. Specs validate themselves
-(\code{PoolSpec.Validate}, \src{src/Qmbs.Kernels/Specs.cs}{21}), and \code{ManagedKernel.Simulate} validates all
+(\code{PoolSpec.Validate}, \src{src/Qmbs.Kernels/Specs.cs}{42}), and \code{ManagedKernel.Simulate} validates all
 four specs before any path starts, so callers that bypass the pricing layer (the notebooks' \code{q.Kernel}) get the
 same checks.
 
@@ -775,7 +775,7 @@ Euler step; qmbs uses the exact OU transition, which explains differences of a f
 %=====================================================================================================
 \section{Qmbs.Prepayment — prepayment models}
 %=====================================================================================================
-All models compile to one parametric \code{PrepaymentSpec} (\src{src/Qmbs.Kernels/Specs.cs}{38}) evaluated in the
+All models compile to one parametric \code{PrepaymentSpec} (\src{src/Qmbs.Kernels/Specs.cs}{67}) evaluated in the
 kernel by \code{ManagedKernel.Cpr}:
 \[
 \begin{aligned}
@@ -817,7 +817,7 @@ relevant coupon/vintage cohort, and validate projected CPRs against recent speed
 
 \subsection{Specs and the PathSet}
 The kernel interface (\src{src/Qmbs.Kernels/IMbsKernel.cs}{7}) takes four plain records from
-\src{src/Qmbs.Kernels/Specs.cs}{11}: \code{PoolSpec} (balance, WAC, net coupon, WAM, WALA, initial burnout), \code{PrepaymentSpec},
+\src{src/Qmbs.Kernels/Specs.cs}{24}: \code{PoolSpec} (balance, WAC, net coupon, WAM, WALA, initial burnout), \code{PrepaymentSpec},
 \code{RatePathSpec} (steps, $\Delta t$, $\kappa$, $\sigma$, $\alpha_i$, $c_i$, $b$, discounting) and
 \code{SimulationSpec} (paths, seed, antithetic, threads). The output \code{PathSet}
 (\src{src/Qmbs.Kernels/PathSet.cs}{9}) holds four base \code{[paths, WAM]} matrices: \code{ShortRate},
@@ -834,7 +834,7 @@ concurrent ones; \code{PathSet} rejects sizes above \code{Array.MaxLength}.
 \code{ManagedKernel\db SimulatePath} fuses the rate simulation with the pool recursion of \theory{4.5}: payment
 recomputed on the current balance with the \emph{remaining} term (Lemma 2.5), scheduled principal, prepayment as SMM
 times the post-scheduled balance, net interest, balance update, burnout update, then the OU step.
-\excerpt{[Sharp]C}{src/Qmbs.Kernels/ManagedKernel.cs}{36}{113}{path loop, annuity factor and CPR}
+\excerpt{[Sharp]C}{src/Qmbs.Kernels/ManagedKernel.cs}{42}{144}{path loop, annuity factor and CPR}
 
 Details worth knowing:
 \begin{itemize}
@@ -988,7 +988,7 @@ $[-200, 500]$\,bp bracket if needed. \code{PricingTests\db Oas\_round\_trip} rec
 \subsection{Z-spread and option cost}
 The Z-spread \theory{Def 9.2} uses cash flows projected along a single path on which rates follow today's forward
 curve. qmbs obtains it consistently by re-simulating with \code{RateModel\db WithSigma(0)}, one path, no antithetics
-(\src{src/Qmbs.Pricing/Valuation.cs}{81}): with $\sigma=0$, $x\equiv0$, $r_i=\alpha_i$ are the discrete forwards and
+(\src{src/Qmbs.Pricing/Valuation.cs}{85}): with $\sigma=0$, $x\equiv0$, $r_i=\alpha_i$ are the discrete forwards and
 the mortgage rate is the forward 10-year yield plus spread, so the prepayment model sees the forward path. The same
 spread solver then finds $z$ (line 77). Option cost $=z-\text{OAS}$ \theory{Def 9.4}; its sign depends on the instrument and model assumptions.
 
@@ -996,9 +996,9 @@ When no market price is given, $z$ is solved against the \emph{model} price at t
 still meaningful.
 
 \subsection{Effective duration, convexity and key-rate durations}
-\code{AddRisk} (\src{src/Qmbs.Pricing/Valuation.cs}{108}) re-simulates with the curve shifted by $\pm h$
+\code{AddRisk} (\src{src/Qmbs.Pricing/Valuation.cs}{112}) re-simulates with the curve shifted by $\pm h$
 (\code{RiskShiftBp}, default 25\,bp) and re-prices every security \emph{at its OAS}, using the same seed:
-\excerpt{[Sharp]C}{src/Qmbs.Pricing/Valuation.cs}{142}{154}{finite differences \theory{8.3}}
+\excerpt{[Sharp]C}{src/Qmbs.Pricing/Valuation.cs}{146}{158}{finite differences \theory{8.3}}
 \begin{itemize}
 \item \textbf{Common random numbers.} The same seed means the same normals, so most simulation noise cancels in
 $P_--P_+$; without it, effective convexity would be dominated by noise.
@@ -1011,11 +1011,11 @@ convexity ($\propto 1/h^2$). For deep-discount or IO/PO securities consider 50\,
 \end{itemize}
 
 \subsection{ValuationService}
-\code{Value} (\src{src/Qmbs.Pricing/Valuation.cs}{73}) orchestrates one valuation:
-\excerpt{[Sharp]C}{src/Qmbs.Pricing/Valuation.cs}{56}{71}{per-security base spreads}
+\code{Value} (\src{src/Qmbs.Pricing/Valuation.cs}{77}) orchestrates one valuation:
+\excerpt{[Sharp]C}{src/Qmbs.Pricing/Valuation.cs}{60}{75}{per-security base spreads}
 A quote key must name a positive-face security exactly. An unused key or a non-positive or non-finite price fails the request. For intentionally unquoted rows the fallback is \code{request.Oas}.
-\excerpt{[Sharp]C}{src/Qmbs.Pricing/Valuation.cs}{73}{106}{orchestration}
-\excerpt{[Sharp]C}{src/Qmbs.Pricing/Valuation.cs}{160}{176}{hold the resolved base spread across shocks}
+\excerpt{[Sharp]C}{src/Qmbs.Pricing/Valuation.cs}{77}{110}{orchestration}
+\excerpt{[Sharp]C}{src/Qmbs.Pricing/Valuation.cs}{164}{180}{hold the resolved base spread across shocks}
 Simulation count per request: 1 (base) $+$ 1 (zero-vol) $+$ 2 (effective risk) $+$ 2 per key rate.
 \code{Profile} (line 144) prices all securities under a list of parallel shifts at constant OAS, the basis of the
 negative-convexity plots.
@@ -1068,7 +1068,7 @@ $Q price examples/db_cohort.json                     # market + collateral from 
 \end{lstlisting}
 \code{data pool} prints a \code{collateral} JSON block that can be pasted into any request, which freezes a pool
 snapshot. Alternatively, \code{collateral.fromDatabase} in \code{examples/db\_cohort.json} re-aggregates the pool on
-every run (\code{RequestMapper.BuildCohortPool}, \src{src/Qmbs.Requests/RequestMapper.cs}{105}).
+every run (\code{RequestMapper.BuildCohortPool}, \src{src/Qmbs.Requests/RequestMapper.cs}{109}).
 
 \subsection{Import pipeline}
 \code{LoanDataCollector\db Import} (\src{src/Qmbs.Data/LoanDataCollector.cs}{43}) works in five steps.
@@ -1138,7 +1138,7 @@ the cohort's \emph{active} loans at the as-of month into the representative loan
 \text{WAM}=\Big[\frac{\sum_j B_j m_j}{\sum_j B_j}\Big],\quad
 \text{WALA}=\Big[\frac{\sum_j B_j a_j}{\sum_j B_j}\Big].
 \]
-\excerpt{SQL}{src/Qmbs.Data/Analytics/CohortPoolBuilder.cs}{43}{53}{one aggregate query}
+\excerpt{SQL}{src/Qmbs.Data/Analytics/CohortPoolBuilder.cs}{46}{56}{one aggregate query}
 Practical defaults, all overridable through \code{PoolOptions}:
 \begin{itemize}
 \item \textbf{As-of month.} The latest month in the database that is not after the valuation date.
@@ -1366,8 +1366,8 @@ and stores outputs (also done in CI).
 
 \subsection{Add a parameter to the prepayment model (e.g.\ a loan-size multiplier)}
 \begin{enumerate}
-\item Add the field to \code{PrepaymentSpec} and its \code{Validate} (\src{src/Qmbs.Kernels/Specs.cs}{38}).
-\item Use it in \code{ManagedKernel.Cpr} (\src{src/Qmbs.Kernels/ManagedKernel.cs}{105}).
+\item Add the field to \code{PrepaymentSpec} and its \code{Validate} (\src{src/Qmbs.Kernels/Specs.cs}{67}).
+\item Use it in \code{ManagedKernel.Cpr} (\src{src/Qmbs.Kernels/ManagedKernel.cs}{136}).
 \item Add a keyword argument to \code{Kernel.simulate} in \code{qmbs\_nb.py} and pass it to \code{PrepaymentSpec}.
 \item Expose it on \code{RefinanceModel} and in \code{PrepaymentDto}/\code{RequestMapper\db BuildPrepayment}.
 \item Add a step to the \code{RefinancingSCurve} tutorial and run \code{scripts/build.sh}.
@@ -1430,7 +1430,7 @@ Calibration RMSE large & $\kappa$ not identifiable from the quotes (single expir
 \begin{itemize}
 \item \textbf{Settlement and accrued interest.} Valuation date $=$ settlement; add accrued interest and clean/dirty
 conversion, and TBA settlement calendars, before quoting against the market.
-\item \textbf{Prepayment calibration.} The structural fit includes optional burnout and seasoning. Use zero lag for projection and supply prior exposure for seasoned pools. A representative pool suppresses variation in loan age and note rates.
+\item \textbf{Prepayment calibration.} The structural fit includes optional burnout and seasoning. Use zero lag for projection and supply prior exposure for seasoned pools. The default representative pool suppresses variation in loan age and note rates; dynamic WAC instead resolves cohorts, but remaining within-cohort heterogeneity and burnout calibration still need validation.
 \item \textbf{Rate model.} G2++ supports different short and long rate responses through two correlated factors. Volatility smile is not modelled.
 \item \textbf{Mortgage-rate map.} Uses a zero yield proxy and a constant spread; a primary/secondary spread model
 would improve refinancing timing.
@@ -1443,6 +1443,40 @@ inverse-CDF design) and control variates (e.g.\ the no-option bond) are natural 
 \end{itemize}
 
 %=====================================================================================================
+
+\section{Dynamic WAC pricing option}
+\label{sec:dynamic-wac-code}
+Enable \code{collateral.dynamicWac} and supply explicit \code{cohorts}
+or the existing database filter. \code{RequestMapper.BuildPool} constructs
+\code{MortgagePool.FromCohorts}; each cohort carries balance, note rate,
+remaining term, age and initial burnout. The pool WAC, WAM and WALA are
+derived, and \code{ProjectionMonths} is the maximum term. The database
+builder uses 25 bp coupon buckets, exact remaining term and annual age
+buckets, retaining actual balance-weighted note rates and historical
+burnout. The aggregate branch remains the default.
+
+\code{ManagedKernel.SimulatePath} shares the same OU states across all
+cohorts, using independent balance and burnout vectors. It precomputes
+contractual annuity factors once, sums scheduled and unscheduled principal,
+and pays the fixed investor coupon on the total opening balance. Opening
+WAC is computed as $\sum_j B_j g_j/\sum_j B_j$; no WAC is defined on an
+empty path. \code{PathSet.MeanWac()} reports the conditional mean across
+live paths (null after complete redemption). The price report and the
+Pricer and Paths pages expose the series. CLI \code{price --json --cashflows}
+returns it in decimal units.
+
+OAS, Z-spread, key-rate risk and CMO allocation retain the chosen mode.
+\code{StaticCashflowProjector} uses a deterministic one-path instance of
+the cohort kernel, so PSA and PAC schedules have the correct horizon.
+The synthetic coupon-stack tool requires aggregate collateral.
+Old saved collateral snapshots lack coupon dispersion; set explicit
+cohorts or use the database filter. Refit and validate prepayment
+coefficients with this granularity before use in production.
+
+Use \code{examples/umbs30\_dynamic\_wac.json} to exercise the optional
+mode, and \code{DynamicWacTests} for single-cohort equivalence, shared
+paths, principal conservation, selection, OAS, risk and CMO tests.
+
 \section{Maintaining this document}\label{sec:docs}
 %=====================================================================================================
 Source: \code{docs/latex/qmbs\_code\_guide.tex}; build with \code{scripts/docs.sh}, which runs
@@ -1462,7 +1496,7 @@ check that every excerpt still starts and ends on the intended lines; references
 \toprule
 \textbf{Theory notes} & \textbf{Implementation} & \textbf{Verified by} \\
 \midrule
-Def 1.2, Sec 1.3 discounting & \code{ManagedKernel\db PathPresentValue} (\code{ManagedKernel.cs}:140) & \code{KernelTests\db Present\_value\_…} \\
+Def 1.2, Sec 1.3 discounting & \code{ManagedKernel\db PathPresentValue} (\code{ManagedKernel.cs}:171) & \code{KernelTests\db Present\_value\_…} \\
 Prop 1.6 option-free convexity & — & \code{TheoryTests\db Option\_free\_bond\_…} \\
 Thm 2.2 level payment & \code{ManagedKernel\db AnnuityFactor} (:101) & \code{Level\_payment\_amortizes\_…} \\
 Cor 2.3 remaining balance & recursion in \code{SimulatePath} (:53--67) & \code{Remaining\_balance\_closed\_form} \\
@@ -1485,7 +1519,7 @@ Sec 7.3 mortgage rate & \code{MortgageRateModel}, intercepts (:134) & \code{Zero
 Sec 8.1 algorithm & \code{MonteCarloEngine\db Simulate\slb Price} & \code{PricingTests} \\
 Prop 8.1, 8.2 error, antithetics & \code{MonteCarloEngine\db Estimate} (:59) & \code{Antithetic\_sampling\_reduces\_…}, notebook 02 \\
 Sec 8.3, Prop 8.3 eff. risk & \code{ValuationService\db AddRisk} (:108) & \code{Key\_rate\_durations\_sum\_…} \\
-Def 9.2 Z-spread & zero-vol scenario (\code{Valuation.cs}:81) & \code{Option\_cost\_is\_positive} \\
+Def 9.2 Z-spread & zero-vol scenario (\code{Valuation.cs}:85) & \code{Option\_cost\_is\_positive} \\
 Def 9.3, Thm 9.6 OAS & \code{MonteCarloEngine\db SolveSpread} (:92) & \code{Oas\_round\_trip} \\
 Def 9.4 option cost & \code{SecurityValuation\db OptionCost} & \code{Option\_cost\_is\_positive} \\
 Sec 10, Prop 10.1 IO/PO & \code{StrippedMbs} & \code{Po\_gains\_and\_io\_loses…}, \code{Strips\_sum\_to\_pass\_through} \\

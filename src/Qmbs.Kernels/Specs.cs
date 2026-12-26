@@ -2,6 +2,19 @@ using Qmbs.Core;
 
 namespace Qmbs.Kernels;
 
+/// <summary>A homogeneous group of surviving fixed-rate loans; no investor coupon override.</summary>
+public sealed record LoanCohort(double Balance, double NoteRate, int RemainingTerm, int Age, double? InitialBurnout = null)
+{
+    public void Validate()
+    {
+        Guard.Positive(Balance);
+        Guard.InRange(NoteRate, 0, 0.5);
+        if (RemainingTerm is < 1 or > 600) throw new ArgumentOutOfRangeException(nameof(RemainingTerm));
+        Guard.NonNegative(Age);
+        if (InitialBurnout is double b) Guard.NonNegative(b);
+    }
+}
+
 /// <summary>Representative-loan description of a pool (Section 3.2 / 4.5 of the theory notes).</summary>
 /// <param name="Balance">Current pool balance B₀.</param>
 /// <param name="GrossRate">WAC as a decimal; drives amortization and the refinancing incentive.</param>
@@ -11,9 +24,18 @@ namespace Qmbs.Kernels;
 public readonly record struct PoolSpec(double Balance, double GrossRate, double NetCoupon, int RemainingTerm, int Age)
 {
     public double? InitialBurnout { get; init; }
+    /// <summary>Null preserves representative-loan mode; nonempty enables cohort projection.</summary>
+    public IReadOnlyList<LoanCohort>? Cohorts { get; init; }
 
     public void ValidateBurnout(PrepaymentSpec prepayment)
     {
+        if (Cohorts is { } cohorts)
+        {
+            foreach (var c in cohorts)
+                if (c.Age > 0 && prepayment.BurnoutBeta > 0 && prepayment.RefiMaxCpr > 0 && c.InitialBurnout is null)
+                    throw new InvalidDataException("Each seasoned cohort needs initialBurnout in rate-years (zero only for an intentional reset).");
+            return;
+        }
         if (Age > 0 && prepayment.BurnoutBeta > 0 && prepayment.RefiMaxCpr > 0 && InitialBurnout is null)
             throw new InvalidDataException("Seasoned refinance collateral requires collateral.initialBurnout in rate-years. Supply zero only for an intentional reset.");
     }
@@ -26,6 +48,17 @@ public readonly record struct PoolSpec(double Balance, double GrossRate, double 
         Guard.InRange(NetCoupon, 0, 1);
         Guard.Positive(RemainingTerm);
         Guard.NonNegative(Age);
+        if (Cohorts is { } cohorts)
+        {
+            if (cohorts.Count == 0) throw new ArgumentException("Dynamic WAC requires nonempty cohorts.");
+            foreach (var c in cohorts) c.Validate();
+            if (Math.Abs(cohorts.Sum(c => c.Balance) - Balance) > 1e-10 * Balance)
+                throw new ArgumentException("Cohort balances must sum to pool balance.");
+            if (cohorts.Max(c => c.RemainingTerm) != RemainingTerm)
+                throw new ArgumentException("Projection term must equal longest cohort maturity.");
+            if (Math.Abs(cohorts.Sum(c => c.Balance / Balance * c.NoteRate) - GrossRate) > 1e-10)
+                throw new ArgumentException("Pool WAC must equal the balance-weighted cohort note rate.");
+        }
     }
 }
 

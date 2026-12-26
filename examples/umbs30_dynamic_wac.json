@@ -1,0 +1,32 @@
+{
+  "valuationDate": "2026-12-18",
+  "market": {
+    "curve": { "flatRate": 0.04 },
+    "rateModel": { "type": "hullWhite", "kappa": 0.10, "sigma": 0.01 },
+    "mortgageRate": { "kind": "tenorYield", "tenorYears": 10, "spread": 0.015 }
+  },
+  "collateral": {
+    "id": "UMBS30-DYNAMIC",
+    "dynamicWac": true,
+    "balance": 1000000,
+    "wac": 0.065,
+    "netCoupon": 0.055,
+    "wam": 330,
+    "wala": 30,
+    "initialBurnout": 0,
+    "paymentDelayDays": 24,
+    "cohorts": [
+      { "balance": 500000, "noteRate": 0.06, "remainingTerm": 360, "age": 0, "initialBurnout": 0 },
+      { "balance": 500000, "noteRate": 0.07, "remainingTerm": 300, "age": 60, "initialBurnout": 0 }
+    ]
+  },
+  "structure": { "type": "passThrough" },
+  "prepayment": {
+    "type": "refinance", "turnoverCpr": 0.06, "refiMaxCpr": 0.40,
+    "refiMidpoint": 0.0075, "refiSlope": 300,
+    "rampMonths": 30, "burnoutBeta": 15, "seasonality": "typical"
+  },
+  "simulation": { "paths": 4096, "seed": 20261219, "antithetic": true },
+  "risk": { "compute": true, "shiftBp": 25 },
+  "oas": 0.005
+}

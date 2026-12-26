@@ -59,7 +59,7 @@ public sealed class CmoDeal : ICashflowStructure
             throw new ArgumentException($"Tranche balances ({total}) exceed collateral balance ({collateral.Balance}).");
 
         double pacBalance = tranches.Where(t => t.Type == TrancheType.Pac).Sum(t => t.Balance);
-        _pacTargetBalance = new double[collateral.Wam];
+        _pacTargetBalance = new double[collateral.ProjectionMonths];
         if (pacBalance > 0)
         {
             if (pacBand is null) throw new ArgumentException("PAC tranches require a PSA band.");
@@ -107,7 +107,7 @@ public sealed class CmoDeal : ICashflowStructure
     public IReadOnlyList<TrancheCashflows> Allocate(PathSet paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        if (paths.Steps != Collateral.Wam) throw new ArgumentException("Path set does not match the collateral term.");
+        if (paths.Steps != Collateral.ProjectionMonths) throw new ArgumentException("Path set does not match the collateral term.");
         int nT = Tranches.Count, steps = paths.Steps;
         long size = (long)paths.Paths * steps;
         var interest = new double[nT + 1][];
