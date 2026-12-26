@@ -4,6 +4,8 @@ using Qmbs.Data;
 using Qmbs.Data.Analytics;
 using Qmbs.Data.Sources;
 using Qmbs.Data.Storage;
+using Qmbs.Desk;
+using Qmbs.Prepayment;
 using Qmbs.MarketData;
 using Qmbs.Requests;
 
@@ -24,6 +26,11 @@ internal static class DataCommands
       qmbs data speeds       [--db PATH] [cohort] [--from YYYY-MM] [--to YYYY-MM] [--json]
       qmbs data calibrate    [--db PATH] [cohort] [--from YYYY-MM] [--to YYYY-MM] [--fit turnover,scurve,ramp,burnout,seasonality]
                              [--prior LAMBDA] [--holdout MONTHS] [--lag MONTHS] [--rate-bucket BP] [--age-bucket MONTHS] [--json]
+      qmbs data prepare      --as-of YYYY-MM [cohort] [--from YYYY-MM] [--fit turnover,scurve,ramp,burnout,seasonality]
+                             [--prior LAMBDA] [--holdout MONTHS] [--rate-bucket BP] [--age-bucket MONTHS] [--db PATH] [--json]
+      qmbs data versions     [--db PATH] [--json]
+      qmbs data version      <version-id> [--db PATH] [--json]
+      qmbs data apply-version <version-id> <template.json> [--db PATH] [--json]
       qmbs data curve        --date YYYY-MM-DD [--db PATH] [--json]
         cohort: [--agency FRE|FNM|GNM] [--vintage YYYY[:YYYY]] [--rate MIN:MAX] [--term N] [--state CA,TX] [--purpose P|C|N] [--min-fico N]
         PATH defaults to $QMBS_DB, then data/qmbs.db. --profile defaults to $GINNIE_PROFILE; --dir to data/downloads/ginnie
@@ -47,6 +54,10 @@ internal static class DataCommands
             "speeds" => Speeds(o),
             "calibrate" => Calibrate(o),
             "curve" => Curve(o),
+            "prepare" => Prepare(o),
+            "versions" => Versions(o),
+            "version" => Version(o),
+            "apply-version" => ApplyVersion(o),
             _ => throw new ArgumentException($"Unknown data subcommand '{args[0]}'.\nUsage:\n{Usage}"),
         };
     }
@@ -248,6 +259,72 @@ internal static class DataCommands
             Console.WriteLine($"  {p.Name,-18}{p.Start,12:G5}{p.Estimate,12:G5}{(p.AtBound ? "at bound" : p.StdError?.ToString("G3", CultureInfo.InvariantCulture) ?? "-"),12}");
         Console.WriteLine("prepayment block:");
         Console.WriteLine(JsonSerializer.Serialize(prepayment, RequestDto.JsonOptions));
+        return 0;
+    }
+
+    // The same immutable calibration and collateral pipeline used by the web Data page.
+    private static int Prepare(DataOptions o)
+    {
+        if (o.Inputs.Count != 0 || o.ToPeriod is not null || o.Lag is not (null or 0) ||
+            o.NetCoupon is not null || o.FeeStrip is not null || o.MaxDelinquency != 3)
+            throw new ArgumentException("data prepare uses --as-of as its training cutoff, zero lag and standard pool fees/delinquency.");
+        int asOf = o.AsOf ?? throw new ArgumentException("data prepare requires --as-of YYYY-MM.");
+        var fit = o.Fit ?? ["turnover", "scurve"];
+        foreach (var f in fit)
+            if (f is not ("turnover" or "scurve" or "ramp" or "burnout" or "seasonality"))
+                throw new ArgumentException($"Unknown --fit group '{f}'.");
+        using var db = LoanDatabase.Open(o.Database);
+        var version = CollateralPipeline.Run(db, o.Cohort, asOf, o.FromPeriod, new RefinanceModel(),
+            new CalibrationOptions
+            {
+                FitTurnover = fit.Contains("turnover"), FitSCurve = fit.Contains("scurve"),
+                FitRamp = fit.Contains("ramp"), FitBurnout = fit.Contains("burnout"),
+                FitSeasonality = fit.Contains("seasonality"), PriorWeight = o.Prior ?? 1, HoldoutMonths = o.Holdout ?? 0,
+            },
+            new CellOptions { RateBucket = (o.RateBucketBp ?? 12.5) / 1e4, AgeBucketMonths = o.AgeBucket ?? 3 },
+            o.Json ? Console.Error : Console.Out);
+        if (o.Json) Console.WriteLine(JsonSerializer.Serialize(version, RequestDto.JsonOptions));
+        else Console.WriteLine($"Saved version {version.Id}; {version.Cells.Count:N0} cells, WAL {version.WalYears:F2}y.");
+        return 0;
+    }
+
+    private static int Versions(DataOptions o)
+    {
+        using var db = LoanDatabase.Open(o.Database, readOnly: true);
+        var versions = CollateralPipeline.List(db);
+        if (o.Json)
+            Console.WriteLine(JsonSerializer.Serialize(versions.Select(v => new
+            {
+                v.Id, v.CreatedUtc, v.Collateral.AsOf, v.Collateral.Description,
+                v.Calibration.Converged, v.WalYears, v.Calibration.InSample, v.Calibration.Holdout,
+            }), RequestDto.JsonOptions));
+        else foreach (var v in versions)
+            Console.WriteLine($"{v.Id}  {YearMonth.Format(v.Collateral.AsOf)}  {v.Collateral.Description}  WAL {v.WalYears:F2}y");
+        return 0;
+    }
+
+    private static CollateralVersion FindVersion(DataOptions o)
+    {
+        using var db = LoanDatabase.Open(o.Database, readOnly: true);
+        return CollateralPipeline.List(db).SingleOrDefault(v => v.Id == o.Inputs[0])
+            ?? throw new InvalidDataException($"Saved version '{o.Inputs[0]}' not found. Use data versions.");
+    }
+
+    private static int Version(DataOptions o)
+    {
+        if (o.Inputs.Count != 1) throw new ArgumentException("data version requires a version ID.");
+        Console.WriteLine(JsonSerializer.Serialize(FindVersion(o), RequestDto.JsonOptions));
+        return 0;
+    }
+
+    private static int ApplyVersion(DataOptions o)
+    {
+        if (o.Inputs.Count != 2) throw new ArgumentException("data apply-version requires a version ID and template request JSON.");
+        var dto = RequestDto.Load(o.Inputs[1]);
+        CollateralPipeline.Apply(dto, FindVersion(o));
+        // Emitted request can be saved anywhere; bind database-backed market inputs to the selected DB.
+        dto.Database = Path.GetFullPath(o.Database);
+        Console.WriteLine(JsonSerializer.Serialize(dto, RequestDto.JsonOptions));
         return 0;
     }
 

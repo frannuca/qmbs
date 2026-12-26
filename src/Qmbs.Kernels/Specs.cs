@@ -56,7 +56,7 @@ public readonly record struct PoolSpec(double Balance, double GrossRate, double 
                 throw new ArgumentException("Cohort balances must sum to pool balance.");
             if (cohorts.Max(c => c.RemainingTerm) != RemainingTerm)
                 throw new ArgumentException("Projection term must equal longest cohort maturity.");
-            if (Math.Abs(cohorts.Sum(c => c.Balance / Balance * c.NoteRate) - GrossRate) > 1e-10)
+            if (Math.Abs(cohorts.Sum(c => c.Balance * c.NoteRate) / Balance - GrossRate) > 1e-10)
                 throw new ArgumentException("Pool WAC must equal the balance-weighted cohort note rate.");
         }
     }

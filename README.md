@@ -22,6 +22,8 @@ See [theory §§14–15](docs/MBS_Theory.pdf) for the two-factor proofs and agen
 
 ## Quick start
 
+For the full operational workflow, see [run.md](run.md): authorized downloads, SQLite, S-curve calibration, saved-version selection, pricing, Rider integration-test debugging and the Python notebook.
+
 ```bash
 scripts/build.sh                                   # build + all tests
 Q="dotnet src/Qmbs.Cli/bin/Release/net10.0/qmbs.dll"
