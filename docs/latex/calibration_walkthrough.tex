@@ -1,0 +1,1076 @@
+% A self-contained, executable learning exercise; see also docs/sql/scurve_walkthrough.sql.
+\clearpage
+\section{Worked walkthrough: S-curve calibration with SQLite}
+\label{sec:cal-walkthrough}
+
+This is the practical companion to Section~\ref{sec:calibration}. Work through the
+equations on paper, run the corresponding SQL against \path{data/qmbs.db}, and
+compare the intermediate results before invoking an optimizer. The ultimate aim is
+to understand how a historical mortgage payment becomes a parameter of the
+prepayment model used in Monte Carlo pricing.
+
+The SQL uses the real schema in \path{src/Qmbs.Data/Storage/Schema.cs} and the
+conventions of \path{PrepaymentCells.cs} and \path{PrepaymentCalibrator.cs}.
+It is an educational implementation, not a replacement for the production
+calibrator. The first fit deliberately isolates seasoned loans, uses the same
+month's market rate, and disables seasonality and burnout. All worked numbers
+are synthetic; the queries on your database will return actual imported data.
+
+\paragraph{How to run.}
+From the repository root, open an existing, stable database with the SQLite
+shell (install the shell if needed):
+\begin{lstlisting}[language=bash]
+sqlite3 data/qmbs.db
+.headers on
+.mode column
+SELECT sqlite_version();
+SELECT POWER(2.0, 3), EXP(0.0), LN(1.0), FLOOR(-0.5);
+.read docs/sql/scurve_walkthrough.sql
+\end{lstlisting}
+The last command runs all the SQL listings in this section in order; alternatively,
+execute one listing at a time in the same session. The math-function check must
+return 8, 1, 0 and $-1$; SQLite must be built with math functions enabled.
+All new views are temporary (session-local); no original table or imported
+loan record is changed. Change the cohort in Step 1 to match your imports.
+For production use the repository's CLI or Data page; do not run concurrently
+with imports. Keep agency data in the authorized local database, not in Git.
+
+\subsection{Step 1: from database rows to loan-month observations}
+
+The basic keys and units are:
+\begin{center}
+\small
+\begin{tabular}{p{3.0cm}p{5.2cm}p{6.0cm}}
+\toprule
+Table & Key & Relevant fields and stored units \\
+\midrule
+\texttt{loan} & \texttt{loan\_id} & Agency, original UPB (USD), original rate (decimal), original term (months), first payment (YYYYMM). \\
+\texttt{loan\_month} & \texttt{loan\_id}, \texttt{period} & End-of-month UPB (USD), note rate (decimal), loan age/remaining months, balance-reporting and exit flags. \\
+\texttt{market\_series} & \texttt{series\_id}, \texttt{obs\_date} & FRED date (YYYY-MM-DD), published percentage points (e.g. 5.25, not 0.0525). \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{A loan-month} is one eligible loan observed over one payment month:
+its index is $(i,t)$, not just $i$. A loan active for four consecutive months
+contributes up to four observations, provided the preceding balance is known.
+An observed voluntary payoff month contributes its final trial; subsequent
+months with zero opening balance contribute none. A reporting gap is not a
+single-month trial.
+
+\begin{center}
+\begin{tabular}{lccccc}
+\toprule
+Loan & Jan & Feb & Mar & Apr & Loan-months \\
+\midrule
+A & Active & Active & Active & Active & 4 \\
+B & Active & Payoff & -- & -- & 2 \\
+C & Active & Active & Active & Active & 4 \\
+\midrule
+Total & 3 & 3 & 2 & 2 & 10 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Here we assume December balances exist and all observations are eligible.
+Three unique loans produce ten loan-months, not ten independent borrowers.
+The months of the same loan and the loans facing a common rate environment
+can be dependent; this matters for statistical uncertainty.
+
+\paragraph{Inspect and choose a cohort.}
+The defaults below use Freddie Mac 30-year loans whose first payments were in
+2019--2021; broaden the vintage range if positive incentives are scarce.
+The first-payment year is the repository's vintage convention. Verify that
+loans are comparable fixed-rate, amortizing mortgages before fitting; a 360-month
+original term alone does not prove a fixed rate. Inspect modifications, rate
+changes and eligibility separately. A fixed-rate subset is required for the
+simplified burnout SQL in Step 9.
+
+\begin{lstlisting}[language=SQL]
+SELECT agency, COUNT(*) AS unique_loans,
+       MIN(first_payment) AS earliest,
+       MAX(first_payment) AS latest
+FROM loan GROUP BY agency;
+
+SELECT MIN(period), MAX(period), COUNT(*) AS rows,
+       COUNT(DISTINCT loan_id) AS unique_loans
+FROM loan_month;
+
+DROP VIEW IF EXISTS temp.walk_settings;
+CREATE TEMP VIEW walk_settings AS
+SELECT 'FRE' AS agency, 201901 AS first_vintage,
+       202112 AS last_vintage, 360 AS term,
+       0 AS lag_months, 30 AS min_age,
+       12 AS holdout_months;
+\end{lstlisting}
+
+For each loan, inspect its raw performance history. Here the first ID in the
+cohort is chosen for demonstration; substitute an actual ID as needed.
+\begin{lstlisting}[language=SQL]
+SELECT m.loan_id, m.period, m.upb, m.rate,
+       m.loan_age, m.remaining_months, m.upb_reported,
+       m.dlq, m.mod_flag, m.zero_balance_code
+FROM loan_month m
+WHERE m.loan_id = (
+    SELECT l.loan_id FROM loan l CROSS JOIN walk_settings s
+    WHERE l.agency = s.agency AND l.orig_term = s.term
+      AND l.first_payment BETWEEN s.first_vintage
+                              AND s.last_vintage
+    ORDER BY l.loan_id LIMIT 1
+)
+ORDER BY m.period;
+\end{lstlisting}
+
+\subsection{Step 2: scheduled amortization and prepayment exposure}
+
+Write $B_{i,t-1}$ for the opening unpaid principal balance (BOP),
+$B_{i,t}$ for the closing balance (EOP), $R_{i,t-1}$ for the annual note
+rate, $r=R_{i,t-1}/12$ for its monthly rate, and $n$ for the number of
+remaining payments at the beginning of the month.
+Let $P$ denote the contractual level payment (we reserve $M$ for maximum
+refinancing CPR later). Without unscheduled payments,
+\[
+ B_j=(1+r)B_{j-1}-P.
+\]
+Unrolling and imposing a zero balance at maturity,
+\[
+ 0=(1+r)^n B_{i,t-1}-P\frac{(1+r)^n-1}{r},
+ \qquad
+ P=\frac{rB_{i,t-1}}{1-(1+r)^{-n}}.
+\]
+The amount of interest is $rB_{i,t-1}$, so
+\begin{align*}
+ SP_{i,t}&=P-rB_{i,t-1}
+  =\frac{rB_{i,t-1}}{(1+r)^n-1},\\
+ E_{i,t}&=B_{i,t-1}-SP_{i,t}.
+\end{align*}
+$SP$ is scheduled principal; $E$ is the principal still exposed to prepayment
+after scheduled amortization. At zero rate $SP=B_{i,t-1}/n$; in the final
+month $SP=B_{i,t-1}$ and no exposure remains. The formula assumes a level-pay
+amortizing mortgage; at pool level it is generally inaccurate to substitute
+weighted average coupon and maturity for the individual loan terms.
+
+\paragraph{Worked example: one loan.}
+Opening balance \$300,000; annual note rate 3\%; remaining term 336 months;
+closing balance \$299,300. The monthly rate is $0.03/12=0.0025$.
+\begin{align*}
+ P&=\frac{300000(0.0025)}{1-(1.0025)^{-336}}
+       =\$1,320.80,\\
+ \text{interest}&=300000(0.0025)=\$750.00,\\
+ SP&=\$570.80,\\
+ E&=300000-570.80=\$299,429.20,\\
+ U_{\text{raw}}&=E-299300=\$129.20.
+\end{align*}
+Use unrounded numbers in calculations. Scheduled payments cannot explain
+the entire observed change in balance: the remaining \$129.20 is inferred
+unscheduled principal.
+
+\paragraph{SQL: pair consecutive observations.}
+The primary key gives at most one row per loan and period. Here
+\texttt{LAG} reads the preceding row within each selected loan. In December,
+adding 89 to YYYYMM gives January of the next year. Select the cohort
+before applying the window, but apply any performance-date range after it,
+so the first calibration month keeps access to its opening balance.
+The age is the current month's reported age, with the same fallback as
+\texttt{PrepaymentCells}; this corrects the potential one-month shift from
+using beginning age for seasoning.
+
+\begin{lstlisting}[language=SQL]
+DROP VIEW IF EXISTS temp.loan_pairs;
+CREATE TEMP VIEW loan_pairs AS
+WITH history AS (
+  SELECT l.loan_id, l.agency, l.first_payment,
+         l.orig_term, m.period AS current_period,
+         m.upb AS eop, m.upb_reported AS eop_reported,
+         m.loan_age AS current_age, m.dlq AS current_dlq,
+         m.mod_flag AS current_mod_flag,
+         m.zero_balance_code,
+         LAG(m.period) OVER w AS previous_period,
+         LAG(m.upb) OVER w AS bop,
+         LAG(m.upb_reported) OVER w AS bop_reported,
+         LAG(m.rate) OVER w AS note_rate,
+         LAG(m.remaining_months) OVER w AS wam,
+         LAG(m.loan_age) OVER w AS previous_age,
+         LAG(m.dlq) OVER w AS previous_dlq,
+         LAG(m.mod_flag) OVER w AS previous_mod_flag
+  FROM loan_month m JOIN loan l USING (loan_id)
+  CROSS JOIN walk_settings s
+  WHERE l.agency = s.agency AND l.orig_term = s.term
+    AND l.first_payment BETWEEN s.first_vintage
+                            AND s.last_vintage
+  WINDOW w AS (PARTITION BY l.loan_id ORDER BY m.period)
+)
+SELECT *,
+       COALESCE(current_age, previous_age + 1,
+          12 * (current_period / 100 - first_payment / 100)
+          + current_period % 100 - first_payment % 100
+       ) AS age
+FROM history
+WHERE current_period = CASE
+    WHEN previous_period % 100 = 12
+    THEN previous_period + 89 ELSE previous_period + 1 END;
+\end{lstlisting}
+
+\subsection{Step 3: voluntary prepayment, SMM and CPR}
+
+Given exposure $E$, the raw balance difference is $U_{\mathrm{raw}}=E-B_{i,t}$.
+A balance reduction alone does not establish voluntary prepayment.
+The repository handles agency termination codes as follows:
+\[
+ U_{i,t}=
+ \begin{cases}
+ E_{i,t}, & \text{voluntary payoff (code 01)},\\
+ \min(E_{i,t},\max(0,E_{i,t}-B_{i,t})),
+       & \text{both balances reported, no exit},\\
+ 0, & \text{masked balance, no exit}.
+ \end{cases}
+\]
+Other non-null exit codes are excluded from both numerator and denominator.
+The current parsers normalize non-exit codes to SQL NULL. No exposure is
+left when $E\leq0$. The production cell builder clamps the inferred
+curtailment; it does not discard every negative raw difference or every
+masked record. Keep a diagnostic for these observations because a discrepancy
+can reflect rounding, missed payments, modifications or inaccurate amortization.
+Likewise, the cell builder does not independently filter on delinquency or
+modification flags; screen the cohort and quantify the effect of extra filters
+rather than silently equating them with the production implementation.
+
+For a positive exposure define the observed Single Monthly Mortality:
+\[
+ y_{i,t}=\SMM_{i,t}=\frac{U_{i,t}}{E_{i,t}},
+ \qquad 0\leq y_{i,t}\leq 1.
+\]
+No prepayment gives zero; a complete voluntary payoff gives one. A partial
+curtailment gives a fractional $y$. If this monthly fraction were constant for
+12 months, then survival against unscheduled principal alone would be
+$(1-y)^{12}$, hence
+\[
+ \boxed{\CPR=1-(1-\SMM)^{12}},\qquad
+ \boxed{\SMM=1-(1-\CPR)^{1/12}}.
+\]
+This is annualization, not a prediction that the rate stays constant.
+For the loan example, $y=129.1977/299429.1977=0.000431480$,
+or 0.043148\% monthly, and CPR is 0.516549\%.
+
+\begin{lstlisting}[language=SQL]
+DROP VIEW IF EXISTS temp.prepayment_observations;
+CREATE TEMP VIEW prepayment_observations AS
+WITH amort AS (
+  SELECT *, note_rate / 12.0 AS r,
+    CASE
+      WHEN COALESCE(wam, 1) <= 1 THEN bop
+      WHEN note_rate <= 0 THEN bop / wam
+      ELSE MIN(bop, bop * (note_rate/12.0) /
+        (POWER(1.0 + note_rate/12.0, wam) - 1.0))
+    END AS scheduled_principal
+  FROM loan_pairs WHERE bop > 0
+), principal AS (
+  SELECT *, bop - scheduled_principal AS exposure,
+            bop - scheduled_principal - eop AS implied_up
+  FROM amort
+), classified AS (
+  SELECT *,
+    CASE
+      WHEN exposure <= 0 THEN NULL
+      WHEN zero_balance_code = '01' THEN exposure
+      WHEN zero_balance_code IS NOT NULL THEN NULL
+      WHEN bop_reported = 1 AND eop_reported = 1
+        THEN MIN(exposure, MAX(0.0, implied_up))
+      ELSE 0.0
+    END AS unscheduled_principal,
+    CASE
+      WHEN exposure <= 0 THEN 'NO_EXPOSURE'
+      WHEN zero_balance_code = '01' THEN 'VOLUNTARY_PAYOFF'
+      WHEN zero_balance_code IS NOT NULL THEN 'OTHER_EXIT'
+      WHEN bop_reported = 0 OR eop_reported = 0 THEN 'MASKED'
+      WHEN implied_up < 0 THEN 'NEGATIVE_RAW_UP'
+      WHEN implied_up > exposure THEN 'RAW_UP_ABOVE_E'
+      ELSE 'REPORTED'
+    END AS diagnostic
+  FROM principal
+), speeds AS (
+  SELECT *, unscheduled_principal /
+       NULLIF(exposure, 0.0) AS smm
+  FROM classified
+)
+SELECT *, 1.0 - POWER(1.0 - smm, 12.0) AS cpr
+FROM speeds;
+
+SELECT diagnostic, COUNT(*) AS loan_months,
+       SUM(bop) AS starting_balance,
+       SUM(exposure) AS exposure
+FROM prepayment_observations GROUP BY diagnostic;
+
+SELECT loan_id, current_period, bop, eop,
+       scheduled_principal, exposure, unscheduled_principal,
+       smm, cpr, diagnostic
+FROM prepayment_observations
+ORDER BY loan_id, current_period LIMIT 20;
+\end{lstlisting}
+
+\paragraph{Exercise.}
+For two loans with exposures \$100,000 and \$900,000, the first prepays in
+full, the second does not prepay. Their individual SMMs are 1 and 0;
+the simple mean is 50\%, but the pooled SMM is
+$100000/(100000+900000)=10\%$. If $f(s)=1-(1-s)^{12}$,
+$f''(s)=-132(1-s)^{10}\leq0$; hence averaging individual CPRs
+understates the CPR of the pooled SMM (Jensen's inequality). First pool the
+principal, then annualize:
+\[
+ y_G=\frac{\sum_G U_{i,t}}{\sum_G E_{i,t}},\qquad
+ \CPR_G=1-(1-y_G)^{12}.
+\]
+
+\subsection{Step 4: refinancing incentive and the market-rate join}
+
+The relevant rate is the gross mortgage note rate paid by the borrower,
+not the MBS pass-through coupon. The reference market rate is the 30-year
+primary mortgage market survey (PMMS, FRED series \texttt{MORTGAGE30US}).
+Average the weekly observations in each calendar month:
+\[
+ \bar R_t=\frac{1}{N_t}\sum_{j=1}^{N_t}R_{t,j},\qquad
+ I_{i,t}=R_{i,t-1}-\bar R_{t-L}.
+\]
+$L$ is the lag in months. QMBS pricing uses contemporaneous simulated incentive,
+so use $L=0$ for the first fit. A lag of 1--2 can describe lock-to-payoff delays
+in historical analysis, but exported nonzero-lag fits are not accepted by the
+current pricing mapper. A same-month average is a retrospective covariate,
+not data entirely known at the start of that month; a strict real-time forecast
+needs a documented publication and observation cutoff.
+
+\textbf{Example.} Four weekly rates of 6.60, 6.50, 6.40 and 6.30\%
+average to 6.45\%. For a 7.00\% loan, $I=0.07-0.0645=0.0055=55$ bp.
+For a 6.00\% loan, $I=-45$ bp. Negative incentive means refinancing for a
+lower rate is unattractive, not that prepayments are impossible; turnover
+(home sales, life events and curtailments) persists.
+
+\begin{lstlisting}[language=SQL]
+DROP VIEW IF EXISTS temp.monthly_mortgage_rates;
+CREATE TEMP VIEW monthly_mortgage_rates AS
+SELECT CAST(STRFTIME('%Y%m', obs_date) AS INTEGER) AS period,
+       AVG(value) / 100.0 AS mortgage_rate,
+       COUNT(*) AS weekly_count,
+       MIN(obs_date) AS first_obs, MAX(obs_date) AS last_obs
+FROM market_series
+WHERE series_id = 'MORTGAGE30US'
+GROUP BY 1;
+
+DROP VIEW IF EXISTS temp.calibration_observations;
+CREATE TEMP VIEW calibration_observations AS
+WITH dated AS (
+  SELECT p.*, CAST(STRFTIME('%Y%m',
+    PRINTF('%04d-%02d-01', current_period/100,
+                           current_period%100),
+    PRINTF('-%d months', s.lag_months)) AS INTEGER)
+      AS incentive_period
+  FROM prepayment_observations p CROSS JOIN walk_settings s
+  WHERE p.smm IS NOT NULL AND p.exposure > 0
+)
+SELECT d.*, m.mortgage_rate, m.weekly_count,
+       note_rate - m.mortgage_rate AS incentive,
+       10000.0*(note_rate - m.mortgage_rate) AS incentive_bp
+FROM dated d LEFT JOIN monthly_mortgage_rates m
+  ON m.period = d.incentive_period;
+
+SELECT current_period, COUNT(*) AS missing_loan_months,
+       SUM(exposure) AS missing_exposure
+FROM calibration_observations
+WHERE mortgage_rate IS NULL GROUP BY current_period;
+
+SELECT COUNT(*) AS loan_months,
+       COUNT(DISTINCT loan_id) AS unique_loans,
+       SUM(exposure) AS exposure, AVG(exposure) AS avg_e,
+       MIN(incentive_bp), MAX(incentive_bp)
+FROM calibration_observations WHERE mortgage_rate IS NOT NULL;
+\end{lstlisting}
+
+Do not substitute zero for missing market data: that manufactures a positive
+incentive. The left join retains unmatched observations for auditing; subsequent
+calibration excludes them. Check weekly counts, incomplete first/last months
+and date coverage. To fetch missing market data, use the repository's
+\texttt{qmbs data fetch-market --from YYYY-MM-DD} on the correct database.
+
+\subsection{Step 5: visualize the empirical S-curve (25 bp buckets)}
+
+A single loan-month may have $y=0$ or $y=1$ even with identical incentives.
+For a stable descriptive chart, group incentives into intervals of width
+25 basis points ($25/10000=0.0025$ in decimal rates):
+\[
+ j=\left\lfloor I^{\rm bp}/25\right\rfloor,quad
+ [25j,25(j+1)),\quad \text{midpoint}=25(j+1/2)\;\text{bp}.
+\]
+For negative incentives use floor, not integer truncation:
+$-1$ bp belongs to $[-25,0)$, not $[0,25)$.
+
+\begin{center}
+\begin{tabular}{rrrr}
+\toprule
+Incentive (bp) & Exposure (USD) & Observed SMM & Unscheduled (USD) \\
+\midrule
+27 & 100,000 & 0\% & 0 \\
+31 & 200,000 & 0\% & 0 \\
+35 & 300,000 & 2\% & 6,000 \\
+42 & 150,000 & 0\% & 0 \\
+48 & 250,000 & 4\% & 10,000 \\
+\midrule
+Total & 1,000,000 & & 16,000 \\
+\bottomrule
+\end{tabular}
+\end{center}
+These all belong to $[25,50)$: $y=16000/1000000=1.6\%$ and
+$\CPR=1-0.984^{12}\approx17.60\%$. Plot at 37.5 bp (bucket centre)
+or at the exposure-weighted actual incentive, consistently labelled.
+The empirical curve is a diagnostic, not the production fit dataset.
+
+\begin{lstlisting}[language=SQL]
+DROP VIEW IF EXISTS temp.empirical_s_curve;
+CREATE TEMP VIEW empirical_s_curve AS
+WITH b AS (
+  SELECT *, FLOOR(ROUND(incentive_bp, 8)/25.0) AS bucket
+  FROM calibration_observations CROSS JOIN walk_settings
+  WHERE mortgage_rate IS NOT NULL AND age >= min_age
+), pooled AS (
+  SELECT bucket, COUNT(*) AS loan_months,
+         SUM(exposure) AS total_exposure,
+         SUM(unscheduled_principal) AS total_up,
+         SUM(exposure*incentive_bp)/SUM(exposure) AS mean_bp,
+         SUM(unscheduled_principal)/SUM(exposure) AS smm
+  FROM b GROUP BY bucket
+)
+SELECT *, 25*bucket AS lower_bp, 25*(bucket+1) AS upper_bp,
+       25*(bucket+0.5) AS midpoint_bp,
+       1-POWER(1-smm,12.0) AS cpr
+FROM pooled;
+SELECT midpoint_bp, loan_months, total_exposure,
+       100*smm AS smm_pct, 100*cpr AS cpr_pct
+FROM empirical_s_curve ORDER BY bucket;
+\end{lstlisting}
+The rounding of basis points to eight decimal places avoids a plotting
+bucket change from a tiny floating-point error at an exact boundary.
+A 10 bp plot has higher resolution and fewer observations per bin;
+50 bp is smoother but blurs the slope. 25 bp is a visualization choice.
+
+\subsection{Step 6: build the actual calibration cells and weights}
+
+The production fit keeps three dimensions: performance month $t$, nearest
+note-rate grid point $k_r$, and three-month age band $k_a$:
+\[
+ c=(t,k_r,k_a),\quad
+ k_r=\operatorname{roundEven}(R_{i,t-1}/0.00125),\quad
+ k_a=\left\lfloor\frac{\max(a_{i,t}-1,0)}{3}\right\rfloor .
+\]
+The rate grid is 12.5 bp, since $0.125\%=0.00125$. Thus 5.00\% maps to
+40 and 5.125\% maps to 41. The implementation uses .NET
+\texttt{Math.Round} (ties to even), not floor. Age bands are 1--3,
+4--6, 7--9, etc.; ages 30 and 31 are in different bands.
+The SQL below implements the tie convention explicitly (subject to
+ordinary floating-point arithmetic).
+
+Why narrower buckets? In one month all loans share the same market rate, so
+a narrow note-rate bucket restricts incentive dispersion. For a logistic
+response $\ell(I)$, a second-order Taylor expansion gives
+\[
+ \E[\ell(I)]\approx\ell(\bar I)+\tfrac12\ell''(\bar I)
+ \operatorname{Var}(I),\qquad
+ \ell''=k^2\ell(1-\ell)(1-2\ell).
+\]
+At constant curvature and uniform spread of width $h$,
+$\operatorname{Var}(I)=h^2/12$; halving $h$ quarters this second-order
+aggregation term. This is an approximation, not an exact bound for
+heterogeneous loans. Keeping month and age also helps separate the effects
+of incentive, calendar season and loan age.
+
+For each cell define
+\[
+ n_c=\#\{(i,t)\in c\},\quad E_c=\sum_{(i,t)\in c}E_{i,t},\quad
+ U_c=\sum_{(i,t)\in c}U_{i,t},\quad y_c=U_c/E_c.
+\]
+For any input $z$ (rate, age, incentive, later burnout), use
+$\bar z_c=\sum_{(i,t)\in c}E_{i,t}z_{i,t}/E_c$.
+$n_c$ is the \emph{number of loan-month rows} in cell $c$, not the loan
+age, original term, payoff count, or number of cells. Because each cell
+has one month, the loans in that one cell are distinct, but the same
+loan may occur in many cells over time.
+
+\begin{lstlisting}[language=SQL]
+DROP VIEW IF EXISTS temp.scurve_calibration_cells;
+CREATE TEMP VIEW scurve_calibration_cells AS
+WITH grid AS (
+  SELECT *, note_rate/0.00125 AS q,
+         FLOOR(note_rate/0.00125) AS qlow
+  FROM calibration_observations CROSS JOIN walk_settings
+  WHERE mortgage_rate IS NOT NULL AND age >= min_age
+), buckets AS (
+  SELECT *,
+    CASE WHEN q-qlow = 0.5
+         THEN CAST(qlow AS INTEGER) +
+              ABS(CAST(qlow AS INTEGER) % 2)
+         ELSE ROUND(q) END AS rate_bucket,
+    CAST(MAX(age-1,0)/3 AS INTEGER) AS age_bucket
+  FROM grid
+)
+SELECT current_period, rate_bucket, age_bucket,
+       COUNT(*) AS loan_months,
+       SUM(exposure) AS total_exposure,
+       SUM(unscheduled_principal) AS total_up,
+       SUM(CASE WHEN zero_balance_code='01' THEN 1 ELSE 0 END)
+          AS payoffs,
+       SUM(unscheduled_principal)/SUM(exposure) AS observed_smm,
+       SUM(note_rate*exposure)/SUM(exposure) AS weighted_note_rate,
+       SUM(incentive*exposure)/SUM(exposure) AS incentive,
+       SUM(age*exposure)/SUM(exposure) AS weighted_age
+FROM buckets
+GROUP BY current_period, rate_bucket, age_bucket;
+
+SELECT * FROM scurve_calibration_cells
+ORDER BY current_period, rate_bucket, age_bucket LIMIT 20;
+\end{lstlisting}
+
+Split by time before computing the weight normalization. Here the last
+12 calendar months (relative to the most recent usable observation) are
+kept out of the fit; set \texttt{holdout\_months} to zero in Step 1 for a
+small teaching dataset, not for production validation.
+\begin{lstlisting}[language=SQL]
+DROP VIEW IF EXISTS temp.scurve_training;
+CREATE TEMP VIEW scurve_training AS
+WITH last_month AS (
+  SELECT MAX(current_period) AS last_period
+  FROM scurve_calibration_cells
+), cutoff AS (
+  SELECT s.holdout_months, CAST(STRFTIME('%Y%m',
+     PRINTF('%04d-%02d-01', last_period/100,last_period%100),
+     PRINTF('%+d months',1-s.holdout_months)) AS INTEGER)
+       AS holdout_from
+  FROM last_month CROSS JOIN walk_settings s
+)
+SELECT c.* FROM scurve_calibration_cells c CROSS JOIN cutoff h
+WHERE h.holdout_months=0 OR c.current_period<h.holdout_from;
+
+DROP VIEW IF EXISTS temp.scurve_weighted_cells;
+CREATE TEMP VIEW scurve_weighted_cells AS
+WITH stats AS (
+  SELECT SUM(total_exposure)/NULLIF(SUM(loan_months),0)
+           AS average_exposure,
+         SUM(loan_months) AS total_loan_months
+  FROM scurve_training
+)
+SELECT c.*, s.average_exposure, s.total_loan_months,
+       c.total_exposure/s.average_exposure AS weight
+FROM scurve_training c CROSS JOIN stats s;
+
+SELECT COUNT(*) AS cells, SUM(loan_months) AS loan_months,
+       SUM(total_exposure) AS exposure,
+       MAX(average_exposure) AS avg_e, SUM(weight) AS sum_w
+FROM scurve_weighted_cells;
+\end{lstlisting}
+
+\paragraph{What are $\bar e$, $n_c$ and $w_c$?}
+The denominator of $\bar e$ counts the eligible training loan-months, not the
+cells. The global weight formula is
+\[
+ N=\sum_{c=1}^{C}n_c,\qquad
+ \boxed{\bar e=\frac{\sum_c E_c}{\sum_c n_c}},
+ \qquad \boxed{w_c=\frac{E_c}{\bar e}}.
+\]
+$\bar e$ is measured in dollars per loan-month; $w_c$ is a dimensionless
+equivalent number of average-sized loan-months. It is not necessarily the
+number of independent trials. For the three synthetic cells below:
+\begin{center}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Cell & $n_c$ & $E_c$ (USD m) & $E_c/n_c$ (USD) & $w_c$ \\
+\midrule
+1 & 100 & 20 & 200,000 & 70.59 \\
+2 & 200 & 60 & 300,000 & 211.76 \\
+3 & 300 & 90 & 300,000 & 317.65 \\
+\midrule
+Total & 600 & 170 & & 600.00 \\
+\bottomrule
+\end{tabular}
+\end{center}
+$\bar e=170,000,000/600=283,333.33$ USD. Cell 1 has 100 rows but weight
+70.59 because its average balance is lower than the global average.
+Writing $\bar e_c=E_c/n_c$ yields
+\[
+ w_c=n_c\frac{\bar e_c}{\bar e},\qquad
+ \sum_c w_c=\frac{\sum_cE_c}{\bar e}=N.
+\]
+Thus a cell with the global average loan size has $w_c=n_c$. A cell with
+larger loans gets more weight; smaller loans get less. In a single-loan
+representation, $w_{i,t}=E_{i,t}/\bar e$. Normalization does not change
+the unpenalized optimum, but it controls the scale relative to a prior
+and provides loan units for dispersion diagnostics. It is not the
+independent effective sample size
+$(\sum_i E_i)^2/\sum_i E_i^2$.
+
+\subsection{Step 7: the four-parameter model and the quasi-likelihood}
+
+With fully seasoned loans ($a_{i,t}\geq30$ for the default ramp),
+flat seasonality and zero burnout, the actual QMBS parametric response is
+\[
+ \theta=(T,M,m,k),\quad
+ \ell_c=\frac{1}{1+\exp[-k(I_c-m)]},\quad
+ q_c(\theta)=\CPR_c=\operatorname{clip}_{[0,0.9999]}(T+M\ell_c).
+\]
+$T$ is the turnover floor and $M$ is the maximum \emph{additional}
+refinancing CPR, not the upper total; $m$ is the midpoint in decimal
+rates and $k$ is the slope in inverse decimal-rate units. When not clipped,
+$q(-\infty)=T$, $q(m)=T+M/2$, $q(+\infty)=T+M$ and
+$q'(m)=Mk/4$. For the default $(0.06,0.35,0.0075,200)$,
+the floor is 6\%, the upper asymptote is 41\%, and the midpoint is 75 bp
+with CPR 23.5\%. Calibrate monthly predictions, not annualized data:
+\[
+ \boxed{p_c(\theta)=1-(1-q_c(\theta))^{1/12}}.
+\]
+At $I_c=100$ bp ($0.01$), $k(I_c-m)=0.5$, $\ell_c=0.622459$,
+$q_c=0.27786077$, and $p_c=0.02676345$ (2.676345\% monthly).
+
+\paragraph{Bernoulli: what is $X_i$?}
+For the simpler full-payoff-only model, conditional on an active loan and
+its covariates, a loan-month has a Bernoulli random variable
+\[
+ X_{i,t}=\begin{cases}1,&\text{full voluntary payoff},\\
+                       0,&\text{no full payoff}.\end{cases}
+ \quad X_{i,t}\sim\operatorname{Bernoulli}(p_{i,t}).
+\]
+$X$ is a random variable, $x$ its realized observation (0 or 1), and $p$
+its model probability. For $x\in\{0,1\}$,
+\[
+ P(X=x)=p^x(1-p)^{1-x},\quad
+ \E[X]=p,\quad\operatorname{Var}(X)=p(1-p).
+\]
+If $x=1$ the expression selects $p$; if $x=0$ it selects $1-p$.
+For five independent, otherwise homogeneous loan-months with $p=0.03$
+and realizations $(0,0,1,0,0)$, the count $K=\sum X_i$ has
+$\operatorname{Binomial}(5,0.03)$ distribution; the observed $K=1$
+gives frequency 20\%, not 3\%. Random realizations need not match
+expectations in a small sample.
+
+Taking logs of the product of Bernoulli probabilities, a homogeneous
+cell with $K_c$ payoffs in $n_c$ trials contributes
+\[
+ K_c\ln p_c+(n_c-K_c)\ln(1-p_c)
+ =n_c[\tfrac{K_c}{n_c}\ln p_c+
+        (1-\tfrac{K_c}{n_c})\ln(1-p_c)].
+\]
+In a mortgage portfolio, partial prepayments matter and balances differ.
+For a loan with exposure \$200,000 and unscheduled principal \$50,000,
+$y=0.25$ is not a Bernoulli outcome. QMBS generalizes the expression:
+replace the payoff frequency by $y_c=U_c/E_c$ and the count by
+$w_c=E_c/\bar e$. A model probability is now a predicted conditional
+\emph{fraction of exposure} prepaid; it equals the full-payoff probability
+only under the Bernoulli approximation (equal conditional full-payoff
+propensities and no partial repayments).
+\[
+ \boxed{\mathcal Q(\theta)=\sum_c w_c
+ [y_c\ln p_c(\theta)+(1-y_c)\ln(1-p_c(\theta))]}.
+\]
+Substitute $w_c$ and $y_c$:
+\[
+ \mathcal Q(\theta)=\frac1{\bar e}\sum_c
+ [U_c\ln p_c+(E_c-U_c)\ln(1-p_c)].
+\]
+The two terms weight prepaid dollars and surviving dollars. This is
+a quasi-likelihood, not an exact likelihood of independent dollar
+trials. Boundary observations $y=0$ and $y=1$ are valid; predictions
+are clipped to $[10^{-12},1-10^{-12}]$ before taking logs.
+
+For fixed $y$, differentiate the bracket with respect to $p$:
+\[
+ \frac{y}{p}-\frac{1-y}{1-p}=\frac{y-p}{p(1-p)}.
+\]
+The sign changes at $p=y$, so the cell's objective is maximized there
+(with boundary optima at 0 or 1). Four shared parameters must explain
+all cells simultaneously. In contrast to unweighted least squares, the
+quasi-score accounts for the binomial working variance $p(1-p)/w_c$.
+The true uncertainty can exceed or differ from this working variance.
+
+\paragraph{Deviance and regularization.}
+Compare the fitted model to a saturated model in which $p_c=y_c$:
+\[
+ D(\theta)=2\sum_c w_c\left[
+ y_c\ln\frac{y_c}{p_c}+(1-y_c)\ln\frac{1-y_c}{1-p_c}\right]\geq0.
+\]
+A term $0\ln0$ is defined by continuity as zero.
+Minimizing $D$ is the same as maximizing $\mathcal Q$.
+QMBS also uses the penalized objective
+\[
+ O(\theta)=D(\theta)+\lambda\sum_j
+      \left(\frac{\theta_j-\theta_{0j}}{d_j}\right)^2.
+\]
+$\theta_0$ is the starting model, $\lambda=1$ by default and the scales for
+$(T,M,m,k)$ are $(0.02,0.10,0.0025,100)$.
+Set $\lambda=0$ to study the unpenalized objective. In the absence of a
+well-covered upper or lower plateau, a prior can stabilize parameters but
+cannot create information missing from the data. The box bounds in the
+current calibrator are $T\in[0,0.5]$, $M\in[0,0.9]$,
+$m\in[-0.03,0.04]$, $k\in[5,2000]$.
+
+\paragraph{SQL: one evaluation of the objective.}
+This uses the training-cell view, computes predicted CPR/SMM, residuals
+and the two objective contributions. Change the four parameters in the
+temporary view and compare the objective. SQL evaluates a supplied model;
+the numerical optimizer lives in the application layer.
+\begin{lstlisting}[language=SQL]
+DROP VIEW IF EXISTS temp.scurve_parameters;
+CREATE TEMP VIEW scurve_parameters AS
+SELECT 0.06 AS turnover, 0.35 AS refi_max,
+       0.0075 AS midpoint, 200.0 AS slope, 1.0 AS lambda;
+
+DROP VIEW IF EXISTS temp.scurve_predictions;
+CREATE TEMP VIEW scurve_predictions AS
+WITH annual AS (
+  SELECT c.*, MIN(0.9999,MAX(0.0,
+    p.turnover+p.refi_max/(1.0+EXP(-p.slope*
+                                      (c.incentive-p.midpoint)))
+  )) AS predicted_cpr
+  FROM scurve_weighted_cells c CROSS JOIN scurve_parameters p
+), monthly AS (
+  SELECT *, MIN(1.0-1e-12,MAX(1e-12,
+    1.0-POWER(1.0-predicted_cpr,1.0/12.0))) AS predicted_smm
+  FROM annual
+)
+SELECT *, observed_smm-predicted_smm AS residual,
+       total_exposure*predicted_smm AS predicted_up,
+       weight*(observed_smm*LN(predicted_smm)
+       +(1-observed_smm)*LN(1-predicted_smm)) AS quasi_loglik,
+       2*weight*(
+         CASE WHEN observed_smm>0
+           THEN observed_smm*LN(observed_smm/predicted_smm)
+           ELSE 0 END
+         + CASE WHEN observed_smm<1
+           THEN (1-observed_smm)*
+                LN((1-observed_smm)/(1-predicted_smm))
+           ELSE 0 END) AS deviance
+FROM monthly;
+
+SELECT SUM(quasi_loglik) AS quasi_loglik,
+       SUM(deviance) AS deviance,
+       SUM(deviance)+p.lambda*(
+          POWER((p.turnover-0.06)/0.02,2)
+         +POWER((p.refi_max-0.35)/0.10,2)
+         +POWER((p.midpoint-0.0075)/0.0025,2)
+         +POWER((p.slope-200.0)/100.0,2)
+       ) AS penalized_objective
+FROM scurve_predictions CROSS JOIN scurve_parameters p;
+\end{lstlisting}
+
+\paragraph{Numerical calibration exercise.}
+Use these seven synthetic, fully seasoned training cells, assuming every
+loan-month has exposure \$250,000. Thus $w_c=n_c$, the total exposure is
+\$115m and $N=460$.
+\begin{center}
+\small
+\begin{tabular}{rrrrrr}
+\toprule
+$I$ (bp) & $E_c$ (USD m) & $n_c$ & Observed SMM & Default CPR & Default SMM \\
+\midrule
+-100 & 10 & 40 & 0.550\% & 7.026\% & 0.605\% \\
+0    & 15 & 60 & 0.900\% & 12.385\% & 1.096\% \\
+50   & 20 & 80 & 1.400\% & 19.214\% & 1.762\% \\
+75   & 25 & 100& 2.200\% & 23.500\% & 2.208\% \\
+100  & 20 & 80 & 2.900\% & 27.786\% & 2.676\% \\
+150  & 15 & 60 & 3.800\% & 34.615\% & 3.479\% \\
+250  & 10 & 40 & 4.200\% & 39.974\% & 4.164\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+At 100 bp, $U_c=20m(0.029)=580000$ dollars,
+$w_c=20m/250000=80$,
+and
+\[
+ \mathcal Q_c=80[0.029\ln(0.02676345)
+              +0.971\ln(0.97323655)]\approx-10.50738.
+\]
+Summing seven contributions yields $\mathcal Q\approx-48.13420$,
+$D\approx0.122954$. These are loan-unit objectives; the tiny illustrative
+sample with fractional speeds is not evidence of a good market fit.
+Try changing $T$, $M$, $m$, $k$ one at a time before solving jointly.
+
+\subsection{Step 8: derive the Jacobian and take an optimizer step}
+
+Write $q=T+M\ell$, $p=1-(1-q)^{1/12}$ for an interior point
+(no clipping). The chain rule gives
+\[
+ \frac{dp}{dq}=\frac1{12}(1-q)^{-11/12},\qquad
+ \frac{d\ell}{dz}=\ell(1-\ell),\quad z=k(I-m).
+\]
+Then the four CPR derivatives are
+\begin{align*}
+ \partial_T q&=1,&
+ \partial_M q&=\ell,\\
+ \partial_m q&=-Mk\ell(1-\ell),&
+ \partial_k q&=M(I-m)\ell(1-\ell).
+\end{align*}
+Each row of the SMM Jacobian is therefore
+\[
+ J_c=\frac{(1-q_c)^{-11/12}}{12}
+ \begin{bmatrix}
+ 1 & \ell_c & -Mk\ell_c(1-\ell_c) &
+ M(I_c-m)\ell_c(1-\ell_c)
+ \end{bmatrix}.
+\]
+For the 100 bp example at defaults, the row is approximately
+\[
+ J_c=(0.112309,\;0.069908,\;-1.847519,\;0.000023094).
+\]
+The negative midpoint derivative makes sense: moving the refinancing
+threshold higher reduces the predicted monthly speed. This analytic
+expression is useful for learning and checking numerical derivatives;
+the production calibrator uses finite differences with steps
+$10^{-4}d_j$ (appropriately truncated at bounds). At clipping boundaries
+and seasoning kinks, the smooth interior formula must not be used blindly.
+
+\paragraph{From score to Fisher scoring.}
+Using the derivative of the quasi-log-likelihood with respect to $p_c$,
+\[
+ g_{\mathcal Q}=\sum_c
+ \frac{w_c(y_c-p_c)}{p_c(1-p_c)}J_c^{\top}=J^\top W(y-p),
+ \quad W_{cc}=\frac{w_c}{p_c(1-p_c)} .
+\]
+Do not confuse the fixed exposure weight $w_c$ with the
+iteration-dependent working weight $W_{cc}$.
+Taking the expected negative Hessian eliminates residual terms when
+the conditional mean is correctly specified, giving $\mathcal I=J^\top WJ$.
+For the penalized deviance, let
+$\Lambda=\operatorname{diag}(\lambda/d_j^2)$; solve a linear system:
+\begin{align*}
+ H&=J^\top WJ+\Lambda,\\
+ g&=J^\top W(y-p)-\Lambda(\theta-\theta_0),\\
+ (H+\mu\operatorname{diag}H)\delta&=g,
+       \qquad\theta_{\rm trial}=\operatorname{project}(\theta+\delta).
+\end{align*}
+Damping $\mu>0$ improves stability when the curvature is poorly conditioned.
+Use a linear solver, not an explicit matrix inverse. In QMBS the
+initial damping is $10^{-3}$, a successful step reduces it by 10,
+and a failed step multiplies it by 10. The actual implementation floors
+the damping diagonal at $10^{-12}$. Parameter scales differ enormously, so
+express trial moves relative to the typical scales when checking convergence.
+
+\textbf{One actual arithmetic step on the seven synthetic cells.}
+With $\lambda=0$, $\mu=0.001$ and the analytic Jacobian, the score is
+approximately $(-1.55525,0.24925,19.70202,0.00124855)^\top$ and solving the
+damped system yields
+\[
+ \delta\approx(0.0151604,-0.0280043,0.00029195,98.33919)^\top.
+\]
+The trial parameters are $(0.0751604,0.3219957,0.00779195,298.33919)$.
+The deviance falls from 0.122954 to 0.031555: accept the step.
+An independent unpenalized numerical minimization of this synthetic table
+gives approximately $(0.06865,0.33435,0.00772,326.7)$, with deviance 0.01417.
+These numbers check the mathematics, not the precise iteration path of
+the finite-difference production implementation.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=.94\textwidth,height=6.1cm,
+ xlabel={Refinancing incentive (bp)},ylabel={SMM (\%)},
+ xmin=-120,xmax=270,ymin=0,ymax=5,
+ grid=major,grid style={black!10}, legend pos=north west,
+ legend cell align=left,legend style={font=\small}]
+\addplot[only marks,mark=*,black] coordinates
+ {(-100,.55)(0,.9)(50,1.4)(75,2.2)(100,2.9)(150,3.8)(250,4.2)};
+\addlegendentry{Synthetic training cells}
+\addplot[blue!70!black,dashed,thick,domain=-120:270,samples=100]
+ {100*(1-(1-.06-.35/(1+exp(-200*(x/10000-.0075))))^(1/12))};
+\addlegendentry{Default parameters}
+\addplot[red!65!black,thick,domain=-120:270,samples=100]
+ {100*(1-(1-.06865-.33435/(1+exp(-326.7*(x/10000-.007722))))^(1/12))};
+\addlegendentry{Unpenalized fitted curve}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\paragraph{Pseudocode: full calibration loop.}
+\begin{lstlisting}[language={}]
+cells = ReadWeightedTrainingCells()
+theta = theta0
+mu = 0.001
+repeat:
+    p = ModelSmm(cells, theta)    # clip probabilities
+    J = JacobianOfModelSmm(cells, theta)
+    W = diagonal(w / (p * (1 - p)))
+    H = transpose(J)*W*J + Lambda
+    g = transpose(J)*W*(y-p) - Lambda*(theta-theta0)
+    delta = Solve(H + mu*diag(H), g)
+    trial = ProjectToBounds(theta + delta)
+    if Objective(trial) <= Objective(theta):
+        improvement = Objective(theta) - Objective(trial)
+        theta = trial
+        mu = max(mu/10, 1e-10)
+        if improvement or scaled move is small: stop
+    else:
+        mu = 10*mu
+    stop at iteration/attempt limit; report diagnostics
+return theta
+\end{lstlisting}
+The production stopping criteria include either small relative objective gain
+or small scaled move, or no improving damped trial. A reported convergence
+flag alone is not evidence that all parameters are identified.
+
+\subsection{Step 9: extend to seasoning, burnout and seasonality}
+
+The full model of Section~\ref{sec:calibration} is
+\[
+ q_{i,t}=\operatorname{clip}_{[0,0.9999]}
+ \left\{\min\left(\frac{a_{i,t}}{R},1\right)
+  \left[T s_{\mathrm{month}(t)}
+     + M\ell(I_{i,t}) e^{-\beta b_{i,t}}\right]\right\}.
+\]
+$R$ is the seasoning ramp in months; age 15 with $R=30$ produces a
+multiplier 0.5. $s_j$ is a calendar-month turnover multiplier with
+$\frac1{12}\sum_j s_j=1$. It multiplies turnover, not the refinance term.
+The full joint fit estimates monthly turnover levels $T_j=T s_j$ if
+both seasonality and turnover are free; then recover
+$T=\frac1{12}\sum_j T_j$ and $s_j=T_j/T$ for $T>0$.
+
+Burnout represents the accumulated positive incentive entering the current
+month, including months before the training window:
+\[
+ b_{i,t}=\sum_{u<t}\frac{\max(I_{i,u},0)}{12},\qquad
+ b_{i,t+1}=b_{i,t}+\frac{\max(I_{i,t},0)}{12}.
+\]
+The units are decimal-rate years. Twelve months at 100 bp produce
+$b=12(0.01)/12=0.01$; with $\beta=20$, the refinance multiplier is
+$e^{-0.2}=0.81873$. For age 15, $R=30$, $s_t=1.1$, incentive 100 bp
+and the default S-curve, the resulting CPR is
+$0.5[0.06(1.1)+0.35(0.622459)(0.81873)]\approx12.22\%$.
+The corresponding SMM is about 1.08\%. These modifiers are not independent
+of incentive in the historical dataset; fit one group at a time and
+test whether held-out performance improves.
+
+For genuinely fixed-note-rate loans, a readable diagnostic SQL expression
+for burnout is the sum of positive rate differences over market months
+from first payment up to but not including the performance month. With
+zero lag, the following query also counts how many prior PMMS months
+were available. It is intentionally a small-sample diagnostic, not an
+efficient large-database query. Do not apply it to modified/floating-rate
+loans or nonzero lag without reconstructing the corresponding historical
+rates and shifting the market months. Missing rates must be audited.
+\begin{lstlisting}[language=SQL]
+WITH sample AS (
+  SELECT * FROM calibration_observations
+  WHERE mortgage_rate IS NOT NULL
+  ORDER BY loan_id, current_period LIMIT 20
+)
+SELECT p.loan_id, p.current_period, p.age,
+       COUNT(m.period) AS covered_prior_months,
+       12*(p.current_period/100-p.first_payment/100)
+         +p.current_period%100-p.first_payment%100
+           AS expected_prior_months,
+       COALESCE(SUM(MAX(p.note_rate-m.mortgage_rate,0.0)),0.0)
+         /12.0 AS burnout_fixed_rate_zero_lag
+FROM sample p LEFT JOIN monthly_mortgage_rates m
+  ON m.period>=p.first_payment AND m.period<p.current_period
+GROUP BY p.loan_id,p.current_period;
+\end{lstlisting}
+The production cell builder streams each loan's history, accrues past
+positive incentive before checking the fit range, and stores the
+exposure-weighted burnout in each cell. It uses the prior note rate for
+replayed months; inspect rate changes or gaps separately. Missing market
+months contribute nothing in that replay, which is why coverage should
+start before the oldest first payment. Do not simply sum over filtered
+training rows: that would discard pre-training burnout.
+
+\subsection{Step 10: run QMBS and reconcile the results}
+
+The SQL walkthrough is a deliberately restricted four-parameter teaching
+fit; production fits turnover and S-curve with the other parameters fixed
+but can include younger loans through the existing fixed ramp. To run the
+repository calibration with its own eligibility, start model and cells:
+\begin{lstlisting}[language=bash]
+scripts/build.sh
+Q="dotnet src/Qmbs.Cli/bin/Release/net10.0/qmbs.dll"
+$Q data summary
+$Q data calibrate --agency FRE --vintage 2021 \
+    --fit turnover,scurve --prior 1 --holdout 12
+\end{lstlisting}
+Use the same database path (\texttt{QMBS\_DB} or CLI \texttt{--db}),
+cohort, periods, lag, start parameters and eligibility for any
+numerical reconciliation. Do not expect the SQL teaching fit to equal
+the CLI result without matching those details. With a 2021-only cohort,
+check the positive incentive range; if it never reaches the upper
+plateau, broaden vintages and history before trusting $M$ or $k$.
+
+\paragraph{Validation.}
+Hold out entire calendar months, never a random mixture of loan-months.
+The following query scores the held-out cells without refitting or averaging
+individual CPRs. After fitting, substitute the estimated parameters in
+\texttt{scurve\_parameters}. With a zero-month hold-out the query is empty.
+\begin{lstlisting}[language=SQL]
+WITH test AS (
+  SELECT c.*
+  FROM scurve_calibration_cells c
+  WHERE NOT EXISTS (
+    SELECT 1 FROM scurve_training t
+    WHERE t.current_period=c.current_period
+      AND t.rate_bucket=c.rate_bucket
+      AND t.age_bucket=c.age_bucket
+  )
+), annual AS (
+  SELECT c.*, MIN(0.9999,MAX(0.0,
+    p.turnover+p.refi_max/(1.0+EXP(-p.slope*
+                              (c.incentive-p.midpoint)))
+  )) AS predicted_cpr
+  FROM test c CROSS JOIN scurve_parameters p
+), monthly AS (
+  SELECT *, 1.0-POWER(1.0-predicted_cpr,1.0/12.0) AS p
+  FROM annual
+), pooled AS (
+  SELECT current_period,
+         SUM(total_exposure) AS exposure,
+         SUM(loan_months) AS loan_months,
+         SUM(total_up)/SUM(total_exposure) AS observed_smm,
+         SUM(total_exposure*p)/SUM(total_exposure) AS model_smm
+  FROM monthly GROUP BY current_period
+)
+SELECT *, 1.0-POWER(1.0-observed_smm,12.0) AS observed_cpr,
+          1.0-POWER(1.0-model_smm,12.0) AS predicted_cpr,
+          POWER(1.0-observed_smm,12.0)
+            -POWER(1.0-model_smm,12.0) AS cpr_bias
+FROM pooled ORDER BY current_period;
+\end{lstlisting}
+
+Report actual and predicted pooled speeds:
+\[
+ \hat y=\frac{\sum_c E_c p_c}{\sum_c E_c},\quad
+ y=\frac{\sum_c U_c}{\sum_c E_c},\quad
+ \text{CPR bias}=f(\hat y)-f(y),\quad f(s)=1-(1-s)^{12}.
+\]
+Compute the deviance explained $1-D/D_0$ where $D_0$ is the deviance of a
+constant pooled SMM (undefined if $D_0=0$). The Pearson dispersion
+$\phi=(C-P)^{-1}\sum_c W_{cc}(y_c-p_c)^2$ uses $C$ training cells and
+$P$ fitted parameters, not loan-month count $N$ as degrees of freedom.
+The reported approximate covariance is
+$\phi(J^\top WJ+\Lambda)^{-1}$ on free parameters; boundary parameters
+have no ordinary standard error. These working uncertainty estimates do
+not automatically account for serial dependence, common economic
+shocks or selection. Use time-block/cluster robustness checks for
+production reliance. Check coverage, hold-out bias and errors by age,
+incentive, calendar month and performance month, and inspect parameter
+correlations, bounds and rolling-window stability. A small in-sample
+loss alone is not a release criterion.
+
+\paragraph{From calibrated speeds to price.}
+Use the accepted zero-lag prepayment model in the pricer, with initial
+burnout reconstructed for a seasoned pool. In each Monte Carlo month,
+map the simulated yield curve to the mortgage rate, obtain incentive,
+evaluate CPR and convert it to SMM. The prepayment cash flow is
+$U_t^{\rm model}=p_t(B_{t-1}-SP_t)$ and the surviving balance is
+$B_t=(1-p_t)(B_{t-1}-SP_t)$; update burnout after the month.
+The OAS solver discounts these path-dependent cash flows to match market
+price. The fitted historical parameters describe physical behavior;
+as discussed in Section~\ref{sec:calibration}, the OAS also reflects
+unmodeled prepayment risk premia. Validate prices and hedges separately.
+
+\paragraph{Implementation map.}
+\begin{itemize}[nosep]
+ \item \path{src/Qmbs.Data/Storage/Schema.cs}: physical data and units.
+ \item \path{PrepaymentCells.cs} (Qmbs.Data/Analytics): consecutive
+       loan-months, PMMS, burnout and homogeneous cells.
+ \item \path{PrepaymentCalibrator.cs} (Qmbs.Desk): unit weights,
+       structural CPR, quasi-deviance, damped Fisher scoring, uncertainty,
+       time hold-out and diagnostic buckets.
+ \item \path{scurve_walkthrough.sql} (docs/sql): companion executable
+       SQL listings; these are teaching views, not production tables.
+\end{itemize}

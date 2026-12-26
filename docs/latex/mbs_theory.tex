@@ -42,13 +42,13 @@
 
 \title{\textbf{Mortgage-Backed Securities}\\[0.3em]\large Payoff, Prepayment and Pricing --- a Self-Contained Introduction with Proofs}
 \author{Prepared for Fran}
-\date{17 December 2026, calibration section added 21 December 2026}
+\date{17 December 2026, calibration walkthrough added 26 December 2026}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-This document explains, from first principles, what a mortgage-backed security (MBS) is, how its cash flows are generated, why those cash flows are uncertain, and how the security is priced. Every abbreviation is written out the first time it appears, and Section~\ref{sec:glossary} collects all terms in a glossary. Statements that are not obvious are proved. Section~\ref{sec:calibration} shows in detail how the prepayment model (SMM/CPR as a function of incentive, age, season and burnout) is calibrated to the agencies' loan-level history: measurement, likelihood, estimation, uncertainty and validation. The mathematics needed is: geometric series, derivatives, Taylor expansion, expected value and variance, a little statistics (likelihood, central limit theorem), and (for Sections~\ref{sec:rates} and~\ref{sec:g2}) a little stochastic calculus, all introduced where they are used.
+This document explains, from first principles, what a mortgage-backed security (MBS) is, how its cash flows are generated, why those cash flows are uncertain, and how the security is priced. Every abbreviation is written out the first time it appears, and Section~\ref{sec:glossary} collects all terms in a glossary. Statements that are not obvious are proved. Section~\ref{sec:calibration} shows in detail how the prepayment model (SMM/CPR as a function of incentive, age, season and burnout) is calibrated to the agencies' loan-level history: measurement, likelihood, estimation, uncertainty and validation. Section~\ref{sec:cal-walkthrough} follows the same calibration end to end with SQLite queries, worked numbers and an optimizer step. The mathematics needed is: geometric series, derivatives, Taylor expansion, expected value and variance, a little statistics (likelihood, central limit theorem), and (for Sections~\ref{sec:rates} and~\ref{sec:g2}) a little stochastic calculus, all introduced where they are used.
 \end{abstract}
 
 \input{learning_path}
@@ -800,7 +800,7 @@ for t in range(1, n + 1):
     B -= sched + prepay
 \end{lstlisting}
 
-\input{calibration}\input{gaussian_factors}\input{agency_data}
+\input{calibration}\input{gaussian_factors}\input{agency_data}\input{calibration_walkthrough}
 
 %=====================================================================
 \section{Summary}
@@ -829,6 +829,7 @@ for t in range(1, n + 1):
 \item[Burnout] Declining prepayment sensitivity of a pool after its most rate-sensitive borrowers have refinanced.
 \item[Calibration] Choosing model parameters so that the model reproduces observed data (here: loan-level prepayment history).
 \item[Call option] Right to buy an asset at a fixed strike price.
+\item[Loan-month] One eligible mortgage loan observed over one payment month; the unit counted in $n_c$.
 \item[Cell] Loan-months of one performance month with similar note rate and age, the unit of the prepayment calibration.
 \item[CMO (collateralized mortgage obligation)] Structure that divides a pool's cash flows into tranches.
 \item[Contraction risk] Risk that falling rates shorten the MBS through prepayment.
