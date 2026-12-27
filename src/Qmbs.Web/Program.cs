@@ -7,6 +7,14 @@ CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
 var builder = WebApplication.CreateBuilder(args);
+// Keep the local credential outside the web project and its publish output.
+if (string.IsNullOrWhiteSpace(builder.Configuration["FRED_API_KEY"]) &&
+    QmbsPaths.FindRoot(builder.Environment.ContentRootPath) is { } root)
+{
+    var path = Path.Combine(root, "data", "fred.key");
+    if (File.Exists(path)) builder.Configuration["FRED_API_KEY"] = File.ReadAllText(path).Trim();
+}
+
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddSingleton(new DeskEngine());
 builder.Services.AddSingleton(sp => QmbsPaths.Resolve(builder.Configuration, builder.Environment.ContentRootPath));

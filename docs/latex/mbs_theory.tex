@@ -42,13 +42,13 @@
 
 \title{\textbf{Mortgage-Backed Securities}\\[0.3em]\large Payoff, Prepayment and Pricing --- a Self-Contained Introduction with Proofs}
 \author{Prepared for Fran}
-\date{17 December 2026, calibration walkthrough added 26 December 2026}
+\date{Updated 27 December 2026}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-This document explains, from first principles, what a mortgage-backed security (MBS) is, how its cash flows are generated, why those cash flows are uncertain, and how the security is priced. Every abbreviation is written out the first time it appears, and Section~\ref{sec:glossary} collects all terms in a glossary. Statements that are not obvious are proved. Section~\ref{sec:calibration} shows in detail how the prepayment model (SMM/CPR as a function of incentive, age, season and burnout) is calibrated to the agencies' loan-level history: measurement, likelihood, estimation, uncertainty and validation. Section~\ref{sec:cal-walkthrough} follows the same calibration end to end with SQLite queries, worked numbers and an optimizer step. The mathematics needed is: geometric series, derivatives, Taylor expansion, expected value and variance, a little statistics (likelihood, central limit theorem), and (for Sections~\ref{sec:rates} and~\ref{sec:g2}) a little stochastic calculus, all introduced where they are used.
+This document explains, from first principles, what a mortgage-backed security (MBS) is, how its cash flows are generated, why those cash flows are uncertain, and how the security is priced. Every abbreviation is written out the first time it appears, and Section~\ref{sec:glossary} collects all terms in a glossary. Statements that are not obvious are proved. Section~\ref{sec:calibration} shows in detail how the prepayment model (SMM/CPR as a function of incentive, age, season and burnout) is calibrated to the agencies' loan-level history: measurement, likelihood, estimation, uncertainty and validation. Section~\ref{sec:cal-walkthrough} follows the same calibration end to end with SQLite queries, worked numbers and an optimizer step. Section~\ref{sec:bachelier-detail} develops the option integrals. Section~\ref{sec:full-flow} connects both calibrations to a complete valuation. The mathematical prerequisites include geometric series, derivatives, Taylor expansion, expected value and variance, a little statistics (likelihood, central limit theorem), and (for Sections~\ref{sec:rates} and~\ref{sec:g2}) a little stochastic calculus, all introduced where they are used.
 \end{abstract}
 
 \input{learning_path}
@@ -800,7 +800,7 @@ for t in range(1, n + 1):
     B -= sched + prepay
 \end{lstlisting}
 
-\input{calibration}\input{gaussian_factors}\input{agency_data}\input{calibration_walkthrough}
+\input{calibration}\input{gaussian_factors}\input{g2_calibration_detail}\input{agency_data}\input{calibration_walkthrough}
 
 %=====================================================================
 \section{Summary}
@@ -885,6 +885,6 @@ for t in range(1, n + 1):
 \item[Z-spread (zero-volatility spread)] Constant spread over the zero curve that reprices the security along the forward-rate path.
 \end{description}
 
-\input{dynamic_wac}
+\input{dynamic_wac}\input{calibration_to_risk}\input{fred_swaption}
 \end{document}
 

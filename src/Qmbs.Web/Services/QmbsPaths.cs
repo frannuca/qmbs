@@ -18,7 +18,7 @@ public sealed record QmbsPaths(string Examples, string Database)
         return new QmbsPaths(Path.GetFullPath(examples), Path.GetFullPath(database));
     }
 
-    private static string? FindRoot(string start)
+    internal static string? FindRoot(string start)
     {
         for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent)
             if (File.Exists(Path.Combine(dir.FullName, "Qmbs.slnx"))) return dir.FullName;

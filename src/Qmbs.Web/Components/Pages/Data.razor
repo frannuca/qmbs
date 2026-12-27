@@ -145,11 +145,11 @@
         }
         else
         {
-            <div class="note">Treasury constant-maturity yields (<code>@string.Join(" ", FredCollector.TreasuryCurve.Select(t => t.Id))</code>) for the discount curve and Freddie Mac PMMS (<code>MORTGAGE30US</code>, <code>MORTGAGE15US</code>) for the mortgage spread and the refinancing incentive, from FRED. No key is needed; an API key (free at fred.stlouisfed.org, or <code>FRED_API_KEY</code>) uses the JSON API instead.</div>
+            <div class="note">Treasury constant-maturity yields (<code>@string.Join(" ", FredCollector.TreasuryCurve.Select(t => t.Id))</code>) for the discount curve and Freddie Mac PMMS (<code>MORTGAGE30US</code>, <code>MORTGAGE15US</code>) for the mortgage spread and the refinancing incentive, from FRED. @(ServerFredKey is null ? "Using public CSV. Enter a key for the FRED JSON API." : "FRED API key configured on the server. Leave the field blank to use it.")</div>
             <div class="controls">
                 <label class="field"><span>From</span><input type="date" value="@_fredFrom.ToString("yyyy-MM-dd")" @onchange="SetFredFrom" style="width:auto" /></label>
                 <label class="field"><span>Series <em>(blank = all)</em></span><input @bind="_fredSeries" placeholder="DGS10,MORTGAGE30US" /></label>
-                <label class="field"><span>API key <em>(optional)</em></span><input type="password" @bind="_fredKey" /></label>
+                <label class="field"><span>API key <em>@(ServerFredKey is null ? "(optional)" : "(override)")</em></span><input type="password" autocomplete="off" @bind="_fredKey" /></label>
                 <button class="btn primary" @onclick="FetchMarket" disabled="@Jobs.Running">Fetch from FRED</button>
             </div>
         }
@@ -363,7 +363,8 @@
     private string _ginnieDir = "";
     private bool _ginnieImport = true;
     private DateOnly _fredFrom = new(2018, 1, 1);
-    private string? _fredSeries, _fredKey = Environment.GetEnvironmentVariable("FRED_API_KEY");
+    private string? _fredSeries, _fredKey;
+    private string? ServerFredKey => Config["FRED_API_KEY"]?.Trim() is { Length: > 0 } key ? key : null;
     private int _jobsSeen;
 
     protected override void OnInitialized()
@@ -623,7 +624,7 @@
         _error = null;
         string dbPath = Ws.DatabasePath;
         var from = _fredFrom;
-        string? key = string.IsNullOrWhiteSpace(_fredKey) ? null : _fredKey.Trim();
+        string? key = string.IsNullOrWhiteSpace(_fredKey) ? ServerFredKey : _fredKey.Trim();
         var series = string.IsNullOrWhiteSpace(_fredSeries)
             ? FredCollector.DefaultSeries.Select(s => s.Id).ToList()
             : _fredSeries.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => x.ToUpperInvariant()).ToList();

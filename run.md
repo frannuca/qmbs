@@ -109,8 +109,12 @@ If you are using that 2026 file, change the example vintage, observation window 
 A few months of data can support a pool snapshot while leaving the refinancing curve poorly identified.
 
 FRED supports public CSV without a key. For JSON, [request a FRED key](https://fredaccount.stlouisfed.org/apikeys)
-and set `FRED_API_KEY` privately in the environment of the CLI or web server. The desk also has an optional
-masked API key input. Never include the key in a saved request or commit.
+and set `FRED_API_KEY` privately in the environment of the CLI or web server. For a local web checkout, save just the key on one line in `data/fred.key` at the repository root.
+This file is Git-ignored. Restrict it to your account (`chmod 600 data/fred.key` on macOS/Linux)
+and restart the web server after changing it. Under **Market data (FRED)**, leave **API key** blank
+when the server reports a configured key. A typed override takes priority over `FRED_API_KEY`,
+then the local file. Without any key the desk uses public CSV. The CLI still uses its environment
+or explicit option. Never include a key in a saved request or commit.
 
 Import skips files already logged by name and SHA-256; check rejected rows and incomplete imports.
 The Ginnie example has only four months of the supported layout, generally insufficient for a multi-parameter S-curve fit.
