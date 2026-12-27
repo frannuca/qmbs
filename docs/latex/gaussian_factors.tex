@@ -180,3 +180,189 @@ curve and annual fixed payments. It uses published normal vols with model
 ATM strikes. It does not reconstruct the original multicurve market. The
 one-factor mean reversion reaches its lower bound. The two-factor RMSE is
 an in-sample result and gives no evidence by itself about hedge performance.
+
+\clearpage
+\subsection{DTCC trade reports and the ATM assumption}\label{sec:dtcc}
+The \href{https://pddata.dtcc.com/ppd/index.html}{DTCC public dissemination dashboard}
+reports transaction terms. A premium in dollars cannot enter the volatility
+objective directly. QMBS first screens for pairs of European USD overnight
+index swap (OIS) options. It estimates an at-the-money (ATM) normal
+volatility from each surviving pair. The resulting observations are
+research estimates at trade times. The data do not establish a closing
+mid-market surface.
+
+\paragraph{What makes two trades comparable?}
+Consider payer and receiver options with the same exercise date $T$,
+underlying payment schedule, strike $K$, notional $N$ and settlement
+convention. Let $A_t$ be the value at $t$ of the underlying fixed-leg
+annuity per unit notional, $S_T$ the par swap rate at expiry and $F_0$
+the corresponding forward par rate today. Suppose the premiums $C$ and
+$R$ are comparable present values in the same currency, with physical
+exercise or equivalent payoffs.
+
+\begin{proposition}[Swaption parity]
+For $N A_0>0$ the difference between payer and receiver prices satisfies
+\[
+ C-R=N A_0(F_0-K).
+\]
+Consequently equal theoretical prices imply $F_0=K$.
+\end{proposition}
+\begin{proof}
+At exercise, subtract the receiver payoff from the payer payoff. Using
+$x^+-(-x)^+=x$, the difference is $N A_T(S_T-K)$. This is precisely
+the value at $T$ of entering the underlying pay-fixed swap. Replication
+therefore gives its time-zero value, $N A_0(F_0-K)$. Division by
+the positive dollar annuity gives the second claim.
+\end{proof}
+
+\paragraph{What can go wrong in a report?}
+The importer looks for precisely one call and one put with equal premium
+amounts, execution timestamps, platforms, strikes, notionals, expiry
+and maturity dates. These conditions are observable. Independent fair
+valuation of each leg is an assumption. For instance, a reporter could
+split a combined premium equally between two legs even when the strike
+differs from the forward. If reporting adjustments are $e_C$ and $e_R$,
+equal recorded amounts imply
+\[
+ F_0-K=(e_R-e_C)/(N A_0).
+\]
+A zero reported difference therefore cannot verify moneyness. Retain
+the original reports and compare the strike with an independent swap
+curve when assessing a candidate observation.
+
+\clearpage
+\subsection{From one premium to an estimated normal volatility}
+Under the annuity measure, assume $S_T=F_0+\nu\sqrt T Z$ with $Z$ standard
+normal. At $F_0=K$, the premium on \emph{one} leg is
+\[
+ C=N A_0\nu\sqrt T\int_0^\infty z\varphi(z)\,dz
+   =N A_0\nu\sqrt{T/(2\pi)} .
+\]
+The integral equals $\varphi(0)$ since $\varphi'(z)=-z\varphi(z)$.
+Adding both equal premiums before inversion would double the result.
+
+\paragraph{Annuity used by the importer.}
+The trade report supplies no contemporaneous discount curve. QMBS takes
+$T$ as calendar days to expiry divided by 365 and approximates the swap
+by $n$ annual periods. With a flat annual effective rate $K>0$, set
+$\widehat P(0,u)=(1+K)^{-u}$. Summing a geometric series gives
+\[
+ \widehat A=\sum_{j=1}^n(1+K)^{-T-j}
+   =(1+K)^{-T}\frac{1-(1+K)^{-n}}{K},
+ \qquad
+ \widehat\nu_{\rm bp}=10^4\frac{C}{N\widehat A}\sqrt{\frac{2\pi}{T}}.
+\]
+Indeed $[\widehat P(0,T)-\widehat P(0,T+n)]/\widehat A=K$ by construction.
+This is internally consistent with the ATM assumption. It provides no
+independent check that the actual market forward equalled $K$.
+
+\begin{example}[24 December 2026, 32 days into ten years]
+The \href{https://pddata.dtcc.com/ppd/api/report/cumulative/cftc/CFTC_CUMULATIVE_RATES_2026_12_24.zip}{DTCC daily rates file}
+contains a matched pair executed at 14:18:38 UTC. The options expire on
+25 January 2027. The underlying matures on 27 January 2037. The two-day
+difference from the ten-year anniversary passes the tenor tolerance.
+\begin{center}
+\begin{tabular}{@{}lr@{}}
+\toprule
+Input or calculation & Value\\\midrule
+Notional $N$ per leg & \$20,000,000\\
+Premium $C$ per leg & \$151,500\\
+Strike $K$ & 0.04668\\
+Time to expiry $T$ & $32/365$ years\\
+Estimated annuity $\widehat A$ & 7.81643437\\
+Premium per unit notional $C/N$ & 0.007575\\
+Estimated normal volatility & 82.04183 bp per $\sqrt{\rm year}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{example}
+Holding other inputs fixed, a 1\% increase in the assumed annuity divides
+the estimated volatility by 1.01, moving this observation to about 81.23 bp.
+For short expiries, using whole calendar days also introduces timing error.
+
+\clearpage
+\subsubsection{Step by step from a market volatility to a swaption price}
+\paragraph{Step 1. Establish the contract and its annuity.}
+Use the 2Y into 10Y node in the earlier CME exercise. The option expires
+in two years. Annual payments occur at years 3 through 12. For the
+illustrative flat continuously compounded 2.8\% curve and unit accruals,
+\[
+ A_0=\sum_{j=3}^{12}e^{-0.028j}=8.13208186,\qquad
+ K=F_0=\frac{e^{-0.028(2)}-e^{-0.028(12)}}{A_0}=2.83957\%.
+\]
+A one-basis-point move in the swap rate is worth $N A_0/10^4$ to first
+order at par. For \$1 million notional that is about \$813.21.
+
+\paragraph{Step 2. Convert market normal volatility into a swaption price.}
+The quote is 69.24294 bp per square-root year. Divide by 10,000 before
+pricing. The two-year standard deviation is $\nu\sqrt{2}$, about 97.92 bp.
+The payer exercises only when $S_T>K$. The positive part of the centered
+normal has mean $\nu\sqrt{2}/\sqrt{2\pi}$, about 39.07 bp. This expectation
+already includes the chance of no exercise. Multiplying by the discounted
+annuity and notional gives the present value of one leg.
+\[
+ C_{\rm market}=1{,}000{,}000(8.13208186)(0.006924294)
+                  \sqrt{2/(2\pi)}\simeq \$31{,}768.91 .
+\]
+There is no additional expiry discount factor because $A_0$ already
+uses today's bond prices. Away from ATM the positive-part integral also
+depends on $F_0-K$ and the shortcut above no longer applies.
+
+\paragraph{Step 3. Price the same contract under G2++.}
+At the fitted parameters, the conditional Gaussian calculation gives
+about \$30,113.30 per million for this node. Divide by
+$N A_0\sqrt{T/(2\pi)}$ and multiply by 10,000 to get 65.63440 bp.
+The signed residual is $65.63440-69.24294=-3.60854$ bp. The negative
+sign means the model underprices this option.
+
+\paragraph{Step 4. Fit across nodes.}
+This node contributes about $13.0216$ bp$^2$ to the squared-error sum.
+The optimizer trades off all 35 errors. QMBS can use the quoted volatility
+directly as its target, so Step 2 is a price reconciliation. For DTCC,
+the known quantity is instead the premium. Reverse Step 2 with the
+estimated annuity to obtain the volatility target. The subsequent model
+pricing and residual calculations are the same.
+
+\clearpage
+\subsection{What the estimated nodes can identify}
+\paragraph{From pairs to a panel.}
+When $m_i$ matched pairs share expiry and rounded tenor $i$, QMBS
+computes each implied volatility first and then takes their arithmetic
+mean $q_i=m_i^{-1}\sum_k\widehat\nu_{ik,\rm bp}$. Thus two trades with
+different notionals receive equal weight. A heavily traded node and a
+node supported by one pair each contribute one residual. Missing nodes
+stay absent. Restricting the sample to matched pairs can select particular
+trading strategies and leave large parts of the surface unobserved.
+
+\paragraph{Which curve enters the fit?}
+The flat strike curve ends at the premium inversion. For each observed
+expiry and tenor the pricer builds a fresh ATM strike and annuity from
+the \emph{pricing request's curve}. For trial parameters $\theta$ let
+$V_i(\theta)$ be the unit-notional payer price computed by the conditional
+Gaussian integral above. The model solves
+\[
+ \widehat\theta=\arg\min_\theta\sum_i
+ \left[10^4\frac{V_i(\theta)}{A_i^{\rm request}}
+             \sqrt{\frac{2\pi}{T_i}}-q_i\right]^2 .
+\]
+The original trade strike and premium are no longer inputs to this fit.
+An OIS-derived estimate used with a Treasury pricing curve therefore
+carries a basis assumption. The model does not recover a historical OIS
+curve from the reported premiums.
+
+\paragraph{Why the one-node example fixes four G2++ parameters.}
+Let $J$ be the Jacobian of the modeled normal volatilities in bp with
+respect to the free parameters. For $m$ observations and $p$ parameters
+$J$ has size $m$ by $p$. The linearized change in the panel is
+$J\,\Delta\theta$. Since $\operatorname{rank}(J)\le m$, a single node
+leaves at least four first-order directions undetermined in a five-parameter
+fit. Even many nodes may give an ill-conditioned Jacobian.
+
+The automatic one-node fit varies $\sigma$ while holding $a$ and, for
+G2++, $b,\eta,\rho$ fixed. The observed 82.042 bp describes a swap rate
+over an option horizon. The fitted $\sigma$ describes the first state
+shock. These quantities have different loadings and need not coincide.
+A near-zero one-node residual tests numerical reproduction only. To assess
+the MBS impact, repeat pricing at fixed OAS, pool and prepayment parameters
+while varying the annuity assumption and fixed factor parameters. Check
+independent quotes before interpreting changes in duration or option cost.

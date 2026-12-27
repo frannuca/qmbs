@@ -27,8 +27,8 @@ SELECT sqlite_version();
 SELECT POWER(2.0, 3), EXP(0.0), LN(1.0), FLOOR(-0.5);
 .read docs/sql/scurve_walkthrough.sql
 \end{lstlisting}
-The last command runs all the SQL listings in this section in order; alternatively,
-execute one listing at a time in the same session. The math-function check must
+The last command shows the latest reporting month across all joined loans.
+Next, execute the listings below in order in the same session. The math-function check must
 return 8, 1, 0 and $-1$; SQLite must be built with math functions enabled.
 All new views are temporary (session-local); no original table or imported
 loan record is changed. Change the cohort in Step 1 to match your imports.
@@ -1071,6 +1071,6 @@ unmodeled prepayment risk premia. Validate prices and hedges separately.
  \item \path{PrepaymentCalibrator.cs} (Qmbs.Desk): unit weights,
        structural CPR, quasi-deviance, damped Fisher scoring, uncertainty,
        time hold-out and diagnostic buckets.
- \item \path{scurve_walkthrough.sql} (docs/sql): companion executable
-       SQL listings; these are teaching views, not production tables.
+ \item \path{scurve_walkthrough.sql} (docs/sql): query for the latest
+       loan performance month available in the database.
 \end{itemize}

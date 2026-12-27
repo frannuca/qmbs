@@ -10,6 +10,35 @@
         <button class="btn primary" disabled="@(_busy || string.IsNullOrWhiteSpace(Feed))" @onclick="Latest">Update from feed</button>
         <label class="field"><span>Import dated JSON</span><InputFile accept=".json" OnChange="Upload" disabled="@_busy" /></label>
     </div>
+    <details>
+        <summary>Free historical USD trades · DTCC</summary>
+        <p class="note">Select a UTC business date from the <a href="https://pddata.dtcc.com/ppd/index.html" target="_blank" rel="noopener">public DTCC rates archive</a>.
+            Availability and trade coverage vary by day. The file contains transaction premiums, not closing volatility quotes.</p>
+        <div class="controls">
+            <label class="field"><span>DTCC report date (UTC)</span>
+                <input type="date" @bind="_reportDate" @bind:after="ResetPreview" max="@Today" disabled="@_busy" />
+            </label>
+            <button class="btn" disabled="@_busy" @onclick="PreviewTrades">Download and preview estimates</button>
+            <a href="@DtccSwaptions.Archive(_reportDate)">Daily rates ZIP</a>
+        </div>
+        <p class="note">Research only. We match equal-premium European USD OIS calls and puts, assume the strike is ATM
+            and estimate the annuity from a flat annual rate equal to the strike. Reported allocations can invalidate this assumption.
+            Multiple pairs at one expiry and tenor are averaged. No missing nodes are filled.</p>
+        @if (_preview is { } preview)
+        {
+            <p>Matched pairs: @preview.Pairs.Count · Estimated nodes: @preview.Surface.Quotes.Count · @preview.Surface.Date.ToString("yyyy-MM-dd")</p>
+            <div style="overflow:auto;max-height:18rem">
+                <table class="data"><thead><tr><th>Expiry</th><th>Tenor</th><th>Strike</th><th>Notional USD</th><th>Premium per leg USD</th><th>Est. bp</th><th>Call / put IDs</th></tr></thead>
+                <tbody>@foreach (var pair in preview.Pairs)
+                {
+                    <tr><td>@pair.Expiry.ToString("yyyy-MM-dd")</td><td>@(pair.Years)Y</td><td>@pair.Strike.ToString("P3")</td>
+                        <td>@pair.Notional.ToString("N0")</td><td>@pair.Premium.ToString("N2")</td><td>@pair.VolBp.ToString("F3")</td>
+                        <td>@pair.CallId / @pair.PutId</td></tr>
+                }</tbody></table>
+            </div>
+            <button class="btn primary" disabled="@_busy" @onclick="() => Store(() => Task.FromResult(preview.Surface))">Save estimated snapshot</button>
+        }
+    </details>
     @if (string.IsNullOrWhiteSpace(Feed))
     {
         <p class="note">The CME archive is historical. Configure Qmbs__SwaptionFeed with an HTTPS JSON endpoint for newer quotes, or upload a snapshot.</p>
@@ -25,7 +54,7 @@
                     @for (int i = 0; i < _surfaces.Count; i++)
                     {
                         var item = _surfaces[i];
-                        <option value="@i">@item.Date.ToString("yyyy-MM-dd") · @item.Source · @item.Quotes.Count nodes</option>
+                        <option value="@i">@item.Date.ToString("yyyy-MM-dd") · @item.Source · @item.Quotes.Count @(item.Quotes.Count == 1 ? "node" : "nodes")</option>
                     }
                 </select>
             </label>
@@ -34,6 +63,10 @@
         @if (Current.Date != Ws.Dto.ValuationDate)
         {
             <p class="note">Quote date differs from valuation (@Ws.Dto.ValuationDate.ToString("yyyy-MM-dd")). Align the curve and date for historical tests. Future quotes are disabled.</p>
+        }
+        @if (Current.Source == DtccSwaptions.Source)
+        {
+            <p class="note">Indicative trade estimates only. Check calibration mode and align the valuation date and curve before pricing.</p>
         }
         <details><summary>Inspect quotes</summary>
             <table class="data"><thead><tr><th>Expiry</th><th>Tenor</th><th>Normal vol bp</th></tr></thead>
@@ -47,6 +80,25 @@
 @code {
     [Parameter, EditorRequired] public string Database { get; set; } = "";
     private readonly CancellationTokenSource _stop = new();
+    private static string Today => DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    private DateOnly _reportDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
+    private DtccSwaptions.Preview? _preview;
+
+    private void ResetPreview()
+    {
+        _preview = null;
+        _status = _error = null;
+    }
+
+    private async Task PreviewTrades()
+    {
+        ResetPreview();
+        _busy = true;
+        try { _preview = await DtccSwaptions.DownloadAsync(_reportDate, _stop.Token); }
+        catch (Exception e) when (e is not OutOfMemoryException) { _error = e.Message; }
+        finally { _busy = false; }
+    }
+
     private string? Feed => Config["Qmbs:SwaptionFeed"];
     private List<SwaptionSurface> _surfaces = [];
     private SwaptionSurface Current => _surfaces[_index];
@@ -82,7 +134,7 @@
             surface.Save(db);
             _surfaces = SwaptionSurface.History(db);
             _index = Math.Max(0, _surfaces.FindIndex(s => s.Date == surface.Date && s.Source == surface.Source));
-            _status = $"Stored {surface.Quotes.Count} nodes from {surface.Source} dated {surface.Date:yyyy-MM-dd}.";
+            _status = $"Stored {surface.Quotes.Count} {(surface.Quotes.Count == 1 ? "node" : "nodes")} from {surface.Source} dated {surface.Date:yyyy-MM-dd}.";
         }
         catch (Exception e) when (e is not OutOfMemoryException) { _error = e.Message; }
         finally { _busy = false; }
@@ -94,7 +146,7 @@
         if (model.Type.Equals("vasicekToy", StringComparison.OrdinalIgnoreCase)) model.Type = "hullWhite";
         model.Calibrate = CalibrationPanels.FromSurface(Current, model.Type.Equals("g2pp", StringComparison.OrdinalIgnoreCase));
         Ws.MarkEdited();
-        _status = $"Applied {Current.Date:yyyy-MM-dd}. Re-price on the Pricer page.";
+        _status = $"Applied {Current.Date:yyyy-MM-dd} · {model.Calibrate.Mode}. Re-price on the Pricer page.";
     }
 
     public void Dispose() { _stop.Cancel(); _stop.Dispose(); }

@@ -8,10 +8,20 @@ public static class CalibrationPanels
 {
     public static CalibrationDto FromSurface(SwaptionSurface surface, bool twoFactor) => new()
     {
-        QuoteDate = surface.Date, Source = surface.Source, Mode = twoFactor ? "all" : "kappaSigma",
+        QuoteDate = surface.Date, Source = surface.Source, Mode = FitMode(surface, twoFactor),
         Swaptions = surface.Quotes.Select(q => new SwaptionDto
             { Expiry = q.Expiry, Tenor = q.Tenor, NormalVolBp = q.NormalVolBp }).ToList()
     };
+
+    private static string FitMode(SwaptionSurface surface, bool twoFactor)
+    {
+        var quotes = surface.Quotes;
+        if (quotes.Count == 1) return "sigma";
+        if (twoFactor && quotes.Count >= 5 &&
+            quotes.Select(q => Qmbs.Core.Time.Tenor.ToYears(q.Expiry)).Distinct().Count() >= 2 &&
+            quotes.Select(q => Qmbs.Core.Time.Tenor.ToYears(q.Tenor)).Distinct().Count() >= 2) return "all";
+        return "kappaSigma";
+    }
 
     public static CalibrationDto Synthetic(IDiscountCurve curve, bool twoFactor)
     {

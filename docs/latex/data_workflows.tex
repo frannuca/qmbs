@@ -34,20 +34,19 @@ expiries 1M, 3M, 6M, 1Y, 2Y and tenors 1Y, 2Y, 5Y, 10Y, 15Y, 20Y, 30Y.
 the web server environment variable \code{Qmbs\_\_SwaptionFeed} to a
 direct HTTPS endpoint returning the same JSON. Restart the server and
 press \textbf{Update from feed}. Redirects are disabled. This is an
-on-demand refresh. No current quote provider is bundled.
+on-demand refresh. For public DTCC trade estimates see Section~\ref{sec:dtccdesk}.
 \item Under \textbf{Saved snapshots} select by source and date. The list
 shows the newest 100. Saving the same date and source replaces that
 snapshot, so supply the complete panel. Use \textbf{Inspect quotes} to
 check dates, tenors and scales before changing the active deal.
 \item Choose a Gaussian model and press \textbf{Use in Pricer} on the
-data page. This copies quotes, date and source, selecting joint HW1F or
-full G2++ calibration. A toy model switches to HW1F. Later quotes than
+data page. This copies quotes, date and source, choosing the fit mode by panel coverage (Section~\ref{sec:dtccdesk}). A toy model switches to HW1F. Later quotes than
 valuation are blocked. An older snapshot can still be stale. Set valuation
 date and curve separately, return to Pricer and press \textbf{Price}.
 \end{enumerate}
 \paragraph{Payload for testing the importer.}
 The following illustrative single node supports a \code{sigma} fit only.
-Select that mode after applying it. The limit is 2,000,000 bytes and
+The desk selects this mode automatically. The limit is 2,000,000 bytes and
 1--500 unique nodes. A value of 91 means 0.0091 annual absolute volatility.
 \begin{lstlisting}[language=json,numbers=none]
 {"date":"2020-01-01","source":"Illustration","currency":"USD",
@@ -120,4 +119,108 @@ RMSE / bias & CPR RMSE measures error magnitude. Positive bias means predicted C
 \end{deskfields}
 Record the last history month separately from the snapshot month.
 A historical valuation needs a data cutoff for the fit as well as the pool.
+\clearpage
+
+\subsection{Free historical USD trades from DTCC}\label{sec:dtccdesk}
+The desk can estimate normal volatility from paired transactions in the
+\href{https://pddata.dtcc.com/ppd/index.html}{DTCC public rates archive}.
+Use Theory Sections 14.8--14.10 for the parity argument, annuity approximation
+and limits of a sparse fit. Use Section~\ref{sec:feeds} for directly supplied
+ATM quotes. These routes share the same saved snapshot selector.
+
+\paragraph{Reproduce the 24 December 2026 example.}
+In Pricer select Hull--White 2F (G2++) and set the valuation date to
+24 December 2026. Supply a compatible dated curve. For testing, a template
+curve will exercise the solver but cannot reproduce the historical market.
+In \textbf{Loan data \& speeds} open the desired database. Expand
+\textbf{Free historical USD trades} under \textbf{USD swaption calibration}.
+\begin{deskfields}
+DTCC report date (UTC) & Enter \code{2026-12-24}. This filters by execution day and selects the daily ZIP. Changing the date clears the pending preview. Future report dates are blocked.\\
+Daily rates ZIP & Opens the original public report. Archive it separately if you need the input rows. Availability depends on the date and the provider. The FRED key has no role here.\\
+Download and preview estimates & The server downloads and parses the ZIP. Inspect the matched pairs before writing to SQLite. Check the premium on each leg and whether the strike is plausible for the forward swap.\\
+Save estimated snapshot & Persists only the dated estimate panel. Repeating a save for the same date and source replaces that panel. A different source on the same date has its own row.\\
+Saved snapshots / Inspect quotes & Choose the DTCC entry labelled \emph{ATM estimate, flat strike}. Expect one node, \code{32D} by \code{10Y}, around 82.042 bp for the report used here.\\
+Use in Pricer / Price & Apply the snapshot, verify \textbf{Calibrate to swaptions} shows $\sigma$ only, then press \textbf{Price}. Compare input, model and error in \textbf{Vol calibration}. A later quote than valuation is blocked. Earlier dates can still be stale.\\
+\end{deskfields}
+
+\paragraph{Check the original pair.}
+In the \href{https://pddata.dtcc.com/ppd/api/report/cumulative/cftc/CFTC_CUMULATIVE_RATES_2026_12_24.zip}{example ZIP},
+find IDs \code{7080364485000000201} (call) and
+\code{7080364484000000101} (put). Preserve them as text to avoid rounding.
+Both show \$20 million notional, \$151,500 premium and strike 4.668\%.
+The expiry is 25 January 2027. Dividing the per-leg premium by notional
+gives 0.007575. With $T=32/365$ and $\widehat A=7.81643437$, verify
+\[
+ 10^4(0.007575)\sqrt{2\pi/T}/\widehat A=82.04183\ \mathrm{bp}.
+\]
+
+\clearpage
+\subsection{Tracing a DTCC row through the importer and solver}
+Trace the parser in \code{DtccSwaptions.cs}.
+For the preview, open \code{SwaptionData.razor}. Use
+\code{DtccSwaptionsTests} for an offline fixture with synthetic amounts.
+The filters below explain why a large daily report can produce few nodes.
+
+\begin{deskfields}
+\code{DownloadAsync} & The server requests the CFTC cumulative rates ZIP over HTTPS with redirects disabled. It allows 60 seconds and 24 million compressed bytes. The expected dated CSV may expand to at most 128 million bytes.\\
+\code{Read} / product & Accept \code{NA/O Call Epn OIS USD} or \code{NA/O P Epn OIS USD} in UPI FISN. Require \code{NEWT} and \code{TRAD}, same-day execution, no package and no nonstandard terms. Discard IDs referenced as originals elsewhere in this report. Later amendments are outside the file.\\
+Amounts and dates & Require USD premium and leg-one notional, positive uncapped amounts, strike notation 3 and $0<K<1$. A trailing plus means a capped disclosure. First exercise equals expiry after the report date. Check annual fixed frequency on call leg 1 or put leg 2.\\
+Pair matching & Match timestamp, platform, expiry, underlying maturity, strike, notional and premium exactly. Require two rows with one call and one put. Exclude ambiguous groups. Equal premium allocation can mimic an ATM pair.\\
+Tenor and expiry & Round days from expiry to maturity divided by 365.25 to whole years. Accept 1--50 years with maturity within seven days of that anniversary. Store days to exercise as \code{D}, interpreted as actual days divided by 365.\\
+Aggregate & Compute normal bp for each pair. Keep estimates in $(0,10000]$ and take the unweighted mean for each expiry and rounded tenor. No interpolation. If no pair qualifies, choose another date or supply dated quotes.\\
+\end{deskfields}
+
+\paragraph{Data lineage.}
+\code{PreviewTrades} holds the pairs in the browser's server-side session.
+\code{Store} calls \code{SwaptionSurface.Save}. The primary key in
+\code{swaption\_surface} is \code{(as\_of, source)}. The UTF-8 JSON blob
+contains date, source, currency, convention and estimated nodes. It omits
+pair IDs, raw premiums, curve and fitted parameters. Keep the ZIP, pricing
+request and solver output together to reproduce the run. The interface
+lists the newest 100 snapshots. Query SQLite directly for older entries.
+
+\clearpage
+\subsection{Verify the panel in SQLite and reconcile the fit}
+Run this read-only query against the database path shown in Loan data.
+Each returned row represents a calibration node. Remove the date predicate
+to compare dates. The \code{source} field distinguishes research estimates
+from the CME workbook even though both use \code{ATM\_NORMAL\_BP}.
+
+\begin{lstlisting}[language=SQL,numbers=none]
+SELECT s.as_of, s.source,
+       json_extract(q.value, '$.expiry') AS expiry,
+       json_extract(q.value, '$.tenor') AS tenor,
+       ROUND(json_extract(q.value, '$.normalVolBp'), 5) AS vol_bp
+FROM swaption_surface AS s,
+     json_each(CAST(s.payload AS TEXT), '$.quotes') AS q
+WHERE s.as_of = '2026-12-24' AND s.source LIKE 'DTCC %'
+ORDER BY s.as_of DESC, expiry, tenor;
+\end{lstlisting}
+
+\paragraph{Selecting free parameters.}
+\code{CalibrationPanels.FromSurface} calls \code{FitMode} for stored panels
+from all sources. It sets the initial mode on application. Check it again
+if you subsequently edit the nodes or change models.
+
+\begin{deskfields}
+One node & \code{sigma} varies $\sigma$ only. In G2++ keep $a,b,\eta,\rho$ fixed. For HW1F only $a$ is fixed.\\
+At least two nodes & \code{kappaSigma} varies $a$ and $\sigma$ unless the full G2++ rule below applies. In G2++ the second factor and correlation retain the request values.\\
+G2++ with sufficient coverage & \code{all} requires at least five distinct nodes, two distinct expiry lengths and two distinct swap lengths. Equivalent lengths such as 12M and 1Y count once. Check $b>a$, positive starting volatilities and $|\rho|<0.99$.\\
+\end{deskfields}
+
+\paragraph{Reconcile two different volatilities.}
+\code{RequestMapper.BuildRateModel} scales 82.04183 bp to about 0.00820418.
+\code{G2Calibration.Fit} compares each target with the normal volatility
+inverted from \code{ModelAtmVol}'s payer calculation on the request curve.
+For the illustrative \code{umbs30\_g2\_synthetic} curve with $a=0.03$,
+$b=0.35$, $\eta=0.007$ and $\rho=-0.5$, the example gave a first-factor
+$\sigma$ near 101 bp per square-root year while reproducing the 82.0 bp
+swaption node to display precision. The latter is a swap-rate volatility.
+
+Under \textbf{Request JSON} choose \textbf{Revert to current} to refresh
+the editor after saving any pending changes, then \textbf{Download}.
+Run \code{qmbs calibrate request.json --json} to inspect unrounded
+residuals. A one-node fit supplies no independent validation. Compare the
+same deal at fixed OAS using another curve or fixed-factor set to measure
+how much the modelling assumptions affect price and risk.
 \clearpage

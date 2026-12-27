@@ -18,6 +18,8 @@ Open **Pricer**, choose `umbs30_g2_synthetic` and press **Price**. Check **Vol c
 
 Under **Loan data → USD swaption calibration**, download the [historical CME example](https://blog.deriscope.com/index.php/excel-quantlib-swaption-bachelier) or import a dated JSON snapshot. For newer quotes set `Qmbs__SwaptionFeed` to your direct HTTPS JSON endpoint before starting the server. **Update from feed** saves a snapshot. **Use in Pricer** applies it to the current request. Align the curve and valuation date and reprice.
 
+For free historical trade reports, open **Free historical USD trades · DTCC**, choose a UTC date and preview the matched pairs. **Save estimated snapshot** stores a research estimate based on equal premiums and a flat annuity assumption. Some dates yield no eligible pairs. See [theory §§14.8–14.10](docs/MBS_Theory.pdf) and [code guide §16.13](docs/qmbs_code_guide.pdf) for the worked example and limitations.
+
 See [theory §§14–15](docs/MBS_Theory.pdf) for the two-factor proofs and agency data definitions, and [code guide §§16.9–16.12](docs/qmbs_code_guide.pdf) for the feed format, calibration checks and cohort filters.
 
 ## Quick start

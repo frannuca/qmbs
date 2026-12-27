@@ -1175,7 +1175,7 @@ so OAS from such a request is a spread to Treasuries, the usual agency MBS conve
 \item \textbf{Mortgage-rate spread.} \code{MortgageSpread} (line 57) is $s = \text{PMMS}_{30} - y_{10}(0)$, where
 $y_{10}(0)$ is the curve's 10-year zero yield. With $x_0=0$ this is exactly the model's 10-year yield in
 \code{MortgageRateModel} (§\ref{sec:fit}), so today's simulated mortgage rate equals the observed PMMS rate.
-\item \textbf{Volatility.} Loan data offers a dated historical CME example. For current USD normal quotes configure a feed or import JSON. See Section~\ref{sec:feeds}.
+\item \textbf{Volatility.} Loan data offers the CME archive, JSON quotes and DTCC trade estimates. See Sections~\ref{sec:feeds} and~\ref{sec:dtccdesk}.
 \end{itemize}
 
 \subsection{Performance and operations}
@@ -1439,7 +1439,7 @@ implemented (see recipes).
 \item \textbf{Variance reduction.} Antithetics only; Sobol sequences with Brownian bridge (compatible with the
 inverse-CDF design) and control variates (e.g.\ the no-option bond) are natural next steps.
 \item \textbf{Credit.} Agency only; defaults are treated as prepayments \theory{Remark 3.1}.
-\item \textbf{Data coverage.} Agency parsers cover Freddie Mac, Fannie Mae and Ginnie Mae v2.0 monthly files. FRED supplies rates. Swaption volatility quotes must be supplied separately.
+\item \textbf{Data coverage.} Agency parsers cover Freddie Mac, Fannie Mae and Ginnie Mae v2.0 monthly files. FRED supplies rates. DTCC transactions allow sparse volatility estimates. A complete dated ATM surface requires a separate quote source.
 \end{itemize}
 
 %=====================================================================================================
