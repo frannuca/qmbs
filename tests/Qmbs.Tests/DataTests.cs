@@ -144,6 +144,23 @@ public sealed class DataTests : IDisposable
         Assert.Null(loan.CreditScore); // 9999 = not available
         Assert.Equal("941", loan.Zip3);
         Assert.Equal("N", loan.Purpose);
+        Assert.Equal("BIG SERVICER", loan.Servicer);
+        Assert.Equal("N", loan.InterestOnly);
+    }
+
+    [Theory]
+    [InlineData("N|||N|2|N|9999", null, "N")]
+    [InlineData("Y|||N|1|Y|762", null, "Y")]
+    [InlineData("OTHER SERVICERS|Y||||2|N", "OTHER SERVICERS", "N")]
+    [InlineData("BANK|N||||1|Y", "BANK", "Y")]
+    public void FreddieOriginationDistinguishesSameLengthLayouts(string tail, string? servicer, string interestOnly)
+    {
+        const string common = "624|202606|N|205605|16860|0|1|P|35|49|150000|35|6|R|N|FRM|TN|SF|374|F26Q20000001|C|360|2|OTHER|";
+        var loan = FreddieMacLoanLevel.ParseOrigination(common + tail);
+        Assert.Equal(624, loan.CreditScore);
+        Assert.Equal("OTHER", loan.Seller);
+        Assert.Equal(servicer, loan.Servicer);
+        Assert.Equal(interestOnly, loan.InterestOnly);
     }
 
     [Fact]
