@@ -1,0 +1,298 @@
+\clearpage
+\subsection{Bachelier pricing for any strike}\label{sec:bachelier-detail}
+The calibration starts with a normal volatility and ends with a normal
+volatility. In between, the G2++ solver computes an option price. This
+section derives the conversion in both directions. The next sections
+open up the two-dimensional integral and reproduce one fitted node.
+
+Let $A_t=\sum_j\tau_jP(t,T_j)$ be the fixed-leg annuity, $F$ today's
+forward swap rate, $K$ the strike and $T$ the exercise time in years.
+A payer has the right to pay fixed. A receiver has the right to receive
+fixed. Let $N$ denote notional, $\nu$ annual absolute volatility,
+$m=F-K$, $s=\nu\sqrt T$ and $d=m/s$ for $s>0$. The standard normal
+density and distribution function are $\varphi$ and $\Phi$.
+
+\begin{proposition}[Normal payer and receiver premiums]
+Under the annuity measure assume $S_T=F+sZ$ for a standard normal $Z$.
+For $\omega=+1$ (payer) or $-1$ (receiver), the time-zero premium is
+\[
+ C_\omega=NA_0\big[\omega m\Phi(\omega d)+s\varphi(d)\big].
+\]
+\end{proposition}
+\begin{proof}
+Divide the expiry payoff by $A_T$ and take the annuity-measure expectation.
+For a payer, exercise occurs when $Z>-d$. Thus
+\[
+ \frac{C_+}{NA_0}
+ =\int_{-d}^{\infty}(m+sz)\varphi(z)\,dz
+ =m\Phi(d)+s\varphi(d).
+\]
+The first integral uses normal symmetry. The second uses
+$\varphi'(z)=-z\varphi(z)$ and $\varphi(\infty)=0$.
+For the receiver replace $m,Z$ by $-m,-Z$. Symmetry preserves the density.
+\end{proof}
+When $s=0$ take $NA_0(\omega m)^+$. Subtraction gives
+$C_+-C_-=NA_0m$. At $m=0$ the two legs have the same premium and
+$\nu=C_\omega\sqrt{2\pi/T}/(NA_0)$. In \texttt{Bachelier.cs},
+\texttt{SwaptionPrice} and \texttt{AtmImpliedVol} use unit notional.
+Divide a cash premium by $N$ before invoking the latter.
+
+\paragraph{What a basis point of volatility buys.}
+Differentiating the payer formula, the terms containing $d'(\nu)$
+cancel since $m=sd$. Both legs have vega
+$\partial_\nu C_\omega=NA_0\sqrt T\,\varphi(d)>0$ for $T,\nu>0$.
+One volatility bp is $10^{-4}$ times this derivative. At ATM the premium
+is linear in $\nu$, so the bp conversion is exact. At another strike
+one would solve the monotone price equation numerically. The QMBS
+calibration panel accepts ATM nodes only.
+
+\clearpage
+\subsection{Why two pricing measures give one premium}
+\label{sec:g2-measures}
+The Bachelier quotation uses the swap annuity as numeraire. G2++ instead
+computes a bond portfolio at exercise under the expiry-forward measure.
+One can change numeraire without changing the value of the claim.
+
+\paragraph{From floating payments to a bond portfolio.}
+Assume a European physically settled swaption with a single projection
+and discount curve. At exercise the swap starts immediately. With
+$P_j=P(T,T_j)$, its floating leg is worth $1-P_n$ per unit principal.
+Indeed each simple forward times its accrual and discount factor contributes
+$P_{j-1}-P_j$ with $P_0=1$. Summing telescopes. Thus
+\[
+ S_T=\frac{1-P_n}{A_T},\qquad
+ H_T=A_T(S_T-K)^+
+     =\left(1-\sum_{j=1}^n c_jP_j\right)^+,\quad
+ c_j=K\tau_j+\mathbf1_{\{j=n\}}.
+\]
+For a tenor $L$ the implementation takes $n=\operatorname{round}(L)$
+and equal accruals $L/n$. Its standard grid has annual payments.
+There is no calendar adjustment or separate floating projection curve.
+
+\paragraph{Proof of measure consistency.}
+For any integrable payoff $H_T$, let $D_T$ denote stochastic discounting
+from the money-market account. For a positive traded numeraire $M$,
+the density at $T$ is $D_T M_T/M_0$. Multiplying by $H_T/M_T$
+and taking expectations cancels $M_T$. With $M=A$ and then the
+zero-coupon bond maturing at $T$, whose final value is one, this gives
+\[
+ A_0\E^A[(S_T-K)^+]=\E^\Q[D_T H_T]
+ =P(0,T)\E^T[H_T].
+\]
+Only the quotation convention assumes a normal swap rate. In G2++ the
+Gaussian quantities are the two factors. The swap rate is a ratio of
+functions of the factors and need not have a normal distribution.
+
+\paragraph{Center the factors at expiry.}
+Write $X_T=(x_T,y_T)^\top$, $Q=\operatorname{Cov}(X_T)$ and
+$I=\int_0^T(x_t+y_t)\,dt$. Under the forward measure the Gaussian
+density is tilted by $e^{-I}/\E[e^{-I}]$. For a vector $u$, joint
+normality gives
+\[
+ \frac{\E[e^{u^\top X_T-I}]}{\E[e^{-I}]}
+ =\exp\!\left(-u^\top\operatorname{Cov}(X_T,I)+\tfrac12 u^\top Q u\right).
+\]
+The mean shifts and the covariance stays fixed. Centering at this new
+mean produces a zero-mean vector $\widetilde X$. A bond with loading
+$h_j=(H_a(T_j-T),H_b(T_j-T))^\top$ must have mean
+$p_j=P(0,T_j)/P(0,T)$. Its value is therefore
+$p_j\exp(-h_j^\top\widetilde X-h_j^\top Qh_j/2)$.
+
+\clearpage
+\subsection{Reducing the two-dimensional exercise integral}
+Let $s_x,s_y$ be expiry standard deviations and $c=Q_{12}/(s_xs_y)$.
+The factors' terminal correlation $c$ generally differs from the Brownian
+correlation $\rho$. Define $\lambda_\pm=\sqrt{(1\pm c)/2}$. For independent
+standard normals $Z_0,W_0$ choose
+\[
+ \widetilde x=s_x(\lambda_+Z_0+\lambda_-W_0),\qquad
+ \widetilde y=s_y(\lambda_+Z_0-\lambda_-W_0).
+\]
+The variances follow from $\lambda_+^2+\lambda_-^2=1$ and the covariance
+from $\lambda_+^2-\lambda_-^2=c$. Write $X_j=s_x H_a(T_j-T)$,
+$Y_j=s_y H_b(T_j-T)$ and set
+\[
+ u_j=\lambda_+(X_j+Y_j),\quad v_j=\lambda_-(X_j-Y_j),\quad
+ \gamma=\tfrac12[\operatorname{atan2}(v_1,u_1)+\operatorname{atan2}(v_n,u_n)].
+\]
+The rotation used in \texttt{G2Calibration.ModelAtmVol} gives
+$U_j=u_j\cos\gamma+v_j\sin\gamma$ and $V_j=v_j\cos\gamma-u_j\sin\gamma$.
+It preserves lengths, inner products and the standard bivariate normal
+law. Section 14.5 explains why every $U_j$ is positive.
+
+\paragraph{Locate the exercise boundary.}
+For the rotated normals $Z,W$, condition on $W=w$ and define
+\[
+ D_j=c_jp_j e^{-(U_j^2+V_j^2)/2},\quad d_j(w)=D_j e^{-V_jw},\quad
+ B(z,w)=\sum_jd_j(w)e^{-U_jz}.
+\]
+The full price per unit notional is
+\[
+ P(0,T)\int_{\mathbb R}\varphi(w)
+ \int_{\mathbb R}(1-B(z,w))^+\varphi(z)\,dz\,dw .
+\]
+For $K\ge0$ the portfolio decreases strictly in $z$, giving a unique
+boundary $B(z_*,w)=1$. The two-factor code rejects negative par strikes.
+If either factor volatility is zero, it delegates to the one-factor pricer.
+
+\paragraph{Derive the update implemented by the solver.}
+Let $M=\sum_jU_jd_j(w)e^{-U_jz}$. Since $\partial_z\log B=-M/B$,
+Newton's method applied to $\log B=0$ gives
+\[
+ z_{\rm next}=z+\frac{B\log B}{M}.
+\]
+The code starts at zero for each $w$, accepts $|B-1|<10^{-13}$ and
+allows 64 boundary evaluations. When $B>1$ the positive step moves
+toward smaller bond values. Treat failure to locate the boundary as a
+pricing error before interpreting the calibration residuals.
+
+\clearpage
+\subsection{Analytic Gaussian tails and numerical quadrature}
+\paragraph{Integrate the first normal exactly.}
+With $z_*=z_*(w)$, exercise occurs above the boundary. Conditional value
+per unit principal before the time-zero discount is
+\[
+ f(w)=\int_{z_*}^{\infty}\varphi(z)\,dz
+ -\sum_jd_j(w)\int_{z_*}^{\infty}e^{-U_jz}\varphi(z)\,dz .
+\]
+Complete the square in each bond term.
+\[
+ -\tfrac12 z^2-U_jz=-\tfrac12(z+U_j)^2+\tfrac12U_j^2 .
+\]
+With $v=z+U_j$ the lower limit becomes $z_*+U_j$. Hence
+\[
+ \boxed{f(w)=\Phi(-z_*)-\sum_jd_j(w)e^{U_j^2/2}\Phi(-z_*-U_j).}
+\]
+The first term is the conditional exercise probability. The second is
+the conditional expectation of the bond portfolio times the exercise
+indicator. Replacing it with the unconditional bond mean times the
+exercise probability would ignore their dependence.
+
+\paragraph{Integrate the second normal numerically.}
+The remaining integral contains $z_*(w)$, which must be recomputed at
+each node. QMBS uses 16-point Gauss--Hermite quadrature. For the positive
+nodes $w_k$ and weights $\omega_k$ stored in the code,
+\[
+ \frac{C_{\rm G2}}{N}=P(0,T)\int f(w)\varphi(w)\,dw
+ \ \simeq\ P(0,T)\sum_{k=1}^8\omega_k[f(w_k)+f(-w_k)] .
+\]
+The two sides need separate evaluations. Symmetry of the density does
+not imply $f(w)=f(-w)$. The weights sum to $1/2$ on the positive half.
+The constants already integrate against the standard normal density.
+If starting instead with weights for $e^{-x^2}dx$, substitute
+$w=\sqrt2 x$ and divide those weights by $\sqrt\pi$ exactly once.
+
+\paragraph{Why a 16-point check is meaningful.}
+For the standard normal measure, divide a polynomial $p$ of degree at
+most 31 by the monic orthogonal polynomial $H_{16}$ of degree 16.
+Write $p=qH_{16}+r$, with $q,r$ of degree at most 15. Orthogonality
+makes the first term integrate to zero. It also vanishes at all roots of
+$H_{16}$. Interpolation at those roots integrates $r$ exactly using the
+Gaussian weights. This proves exactness for $p$. The actual conditional
+payoff is not a polynomial. Compare different orders to assess numerical
+error separately from market fit.
+
+\clearpage
+\subsection{Numerical audit of the 2Y into 10Y integral}
+Revisit Section 14.9.1 with the flat 2.8\% continuous curve. To reproduce
+the intermediate values, use the unrounded parameters from the 35-node
+fit. Rounded to ten decimals they are
+\[
+\begin{aligned}
+ a&=0.0167959571,& \sigma&=0.0071778196,& b&=3.0984617972,\\
+ \eta&=0.0268289338,& \rho&=-0.8993511914 .
+\end{aligned}
+\]
+At $T=2$, $s_x=0.00998284$, $s_y=0.01077741$, $c=-0.515712$ and
+$\gamma=0.872520$ radians. Compare $c$ with $\rho$ above. The fast factor
+forgets older shocks much sooner. Three rows of the ten-bond array are
+
+\begin{center}
+\begin{tabular}{rrrr}
+\toprule
+Years after exercise & $U_j$ & $V_j$ & $D_j$\\\midrule
+1  &0.00856879&$-0.00130148$&0.02761060\\
+5  &0.04585043&0.00549223&0.02465972\\
+10 &0.08912836&0.01353739&0.77409276\\\bottomrule
+\end{tabular}
+\end{center}
+The last bond includes redemption. At the first positive quadrature node,
+$w=0.3867606045$, the boundary iterations using all ten bonds are
+\begin{center}
+\begin{tabular}{rrr}
+\toprule
+Iteration & $z$ & $B(z,w)-1$\\\midrule
+0 & 0 & $-7.90988\times10^{-3}$\\
+1 & $-0.10060004345$ & $2.43258\times10^{-6}$\\
+2 & $-0.10056924670$ & $2.27\times10^{-13}$\\
+3 & $-0.10056924670$ & below $10^{-15}$\\\bottomrule
+\end{tabular}
+\end{center}
+The formula for the tails yields $f(w)=0.03376600$ and
+$f(-w)=0.02941251$. With weight 0.28656852 this pair contributes
+0.01810497. Summing all eight pairs gives 0.03184775345.
+Multiply by $P(0,2)=0.94553914$ and \$1 million to get \$30,113.30.
+
+\begin{center}
+\begin{tabular}{rrr}
+\toprule
+Quadrature order & Premium per \$1 million & Implied normal bp\\\midrule
+2 & \$30,114.4408 & 65.63689042\\
+4 & \$30,113.2973 & 65.63439814\\
+8 & \$30,113.2973 & 65.63439802\\
+16 (QMBS) & \$30,113.2973 & 65.63439802\\
+64 & \$30,113.2973 & 65.63439802\\\bottomrule
+\end{tabular}
+\end{center}
+Other orders are independent numerical checks at fixed parameters.
+For this contract the 3.61 bp gap to the market survives refinement.
+Increasing MBS simulation paths cannot change this deterministic fit.
+
+\clearpage
+\subsection{How the optimizer moves the five parameters}
+\paragraph{Quote space and price space.}
+For node $i$ write $q_i$ for market normal bp and $v_i$ for the G2++
+premium per unit notional. Define
+$g_i=10^{-4} A_i\sqrt{T_i/(2\pi)}$, the ATM price of one volatility bp.
+Using the same forward strike and annuity on both sides gives
+\[
+ e_i=\frac{v_i}{g_i}-q_i
+     =\frac{v_i-v_i^{\rm market}}{g_i},\qquad
+ L=\sum_i e_i^2,\qquad {\rm RMSE}=\sqrt{L/m}.
+\]
+Thus equal bp weights correspond to inverse squared vega weights on
+price differences. The implementation fits the volatility quotes directly.
+For $m=35$, $L=227.665875$ bp$^2$ gives RMSE 2.550439 bp.
+The signed model-minus-market error matters when inspecting tenor bias.
+
+\paragraph{Feasible trial points.}
+\texttt{G2Calibration.Fit} transforms the starting point to
+\[
+ u=(\log\sigma,\log a,\log(b-a),\log\eta,\operatorname{atanh}(\rho/0.99)).
+\]
+Use the first one, two or five entries for \texttt{sigma},
+\texttt{kappaSigma} or \texttt{all}. In the first two modes $b,\eta,\rho$
+remain fixed. In a full fit the inverse is $\sigma=e^{u_1}$,
+$a=e^{u_2}$, $b=a+e^{u_3}$, $\eta=e^{u_4}$, $\rho=0.99\tanh u_5$.
+This removes factor exchange symmetry. Trial coordinates beyond 16 in
+absolute value, $a<10^{-5}$, either reversion above 5 or either volatility
+above 0.2 receive a loss of $10^{15}$. Loss below $10^{-16}$ is set to zero.
+
+\paragraph{One Nelder--Mead iteration.}
+For $p$ free coordinates the solver creates $p+1$ vertices, the start and
+one perturbation per coordinate. The steps are the first $p$ of
+$(0.15,0.35,0.30,0.20,0.25)$. Sort by increasing loss. Let $c$ be the
+centroid excluding the worst vertex $u_w$ and define $u(t)=c+t(u_w-c)$.
+\begin{enumerate}[nosep]
+\item Reflect at $t=-1$. If it beats the best, try expansion at $-2$
+and retain the better candidate.
+\item Otherwise accept reflection if it beats the second worst. If it
+does not, try outside or inside contraction at $-1/2$ or $1/2$ according
+to whether reflection improves on the worst.
+\item If contraction fails, move every other vertex halfway to the best.
+Reprice the panel at each new candidate.
+\end{enumerate}
+The loop allows 2,500 iterations. It stops when
+$L_{\max}-L_{\min}\le10^{-9}(|L_{\min}|+10^{-20})$.
+This measures loss dispersion. Refit from several starts, check held-out
+nodes and compare MBS risk before interpreting a parameter set as stable.

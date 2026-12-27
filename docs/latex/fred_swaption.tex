@@ -1,0 +1,155 @@
+\clearpage
+\section{From FRED yields to a USD swaption premium}\label{sec:fred-swaption}
+\subsection{Rebuild the market on 10 April 2018}
+How much would a payer swaption cost if it expires in two years and
+gives the right to pay fixed for the following ten? We need two downloads
+for the same day. Treasury yields determine today's discount factors and
+the forward strike. The CME workbook supplies the normal volatility.
+We will price one leg on \$1 million and compare it with two model fits.
+
+\begin{enumerate}[leftmargin=*,itemsep=3pt]
+\item In \textbf{Loan data $\to$ Market data (FRED)}, set \textbf{From}
+to 2018-04-10 or earlier. Leave \textbf{Series} empty. Click
+\textbf{Fetch from FRED}. The start date controls history. The valuation
+date below selects the observations used in the calculation.
+\item In \textbf{Treasury curve and mortgage spread}, set 2018-04-10,
+click \textbf{Load}, then \textbf{Use this market in the pricer}.
+This sets the date and \texttt{market.curve.fromDatabase} to
+\texttt{treasury}. The two mortgage surveys are unnecessary for this option.
+\item In \textbf{Pricer} select G2++. Under \textbf{Loan data $\to$ USD
+swaption calibration}, choose \textbf{Download CME}. Inspect the 2018-04-10
+snapshot and click \textbf{Use in Pricer}. This step preserves the curve.
+\end{enumerate}
+
+\begin{center}
+\small
+\begin{tabular}{@{}lrrrl@{}}
+\toprule
+FRED series & Yield (\%) & Zero (\% cc) & Discount $P(0,t)$ & Instrument proxy\\\midrule
+DGS1MO &1.63&1.628894&0.99864351&Deposit\\
+DGS3MO &1.74&1.736226&0.99566884&Deposit\\
+DGS6MO &1.93&1.920747&0.99044223&Deposit\\
+DGS1 &2.09&2.068459&0.97952787&Deposit\\
+DGS2 &2.32&2.309865&0.95485355&Semiannual par\\
+DGS3 &2.45&2.440583&0.92939866&Semiannual par\\
+DGS5 &2.62&2.613320&0.87751083&Semiannual par\\
+DGS7 &2.74&2.737708&0.82560439&Semiannual par\\
+DGS10 &2.80&2.798561&0.75589247&Semiannual par\\
+DGS20 &2.89&2.893554&0.56062070&Semiannual par\\
+DGS30 &3.02&3.065835&0.39861850&Semiannual par\\\bottomrule
+\end{tabular}
+\end{center}
+\textbf{Read across one row.} The
+\href{https://fred.stlouisfed.org/series/DGS10}{DGS10 observation}
+of 2.80 enters as 0.028. One dollar due in ten years is worth
+75.59 cents today. The cc zero rate is
+$-\log(0.75589247)/10$. Treating every maturity as a flat 2.8\%
+would discard the other ten observations.
+
+\textbf{Date check.} Run \texttt{qmbs data curve --date 2018-04-10 --json}.
+Verify all eleven observation dates. \texttt{DatabaseMarket} looks back
+up to ten days per series and accepts four or more tenors. Missing inputs
+can therefore change the curve even when a run succeeds.
+
+\clearpage
+\subsection{Calibrate one discount factor at a time}
+Write $P_t=P(0,t)$ and $r$ for a decimal quote. At or below one year,
+a deposit costs one and repays $1+rt$. Discounting that repayment gives
+\[
+ P_t(1+rt)=1,\qquad P_1=1/1.0209=0.97952787.
+\]
+Above one year, treat the Treasury yield as the fixed coupon of a par
+instrument. Its semiannual payments are $k/2$ on unit principal. The
+principal comes back at maturity $T$. Equating present value to one gives
+\[
+ 1=P_T+\tfrac{k}{2}\sum_{j=1}^{2T}P_{j/2},\qquad
+ k=\frac{1-P_T}{\tfrac12\sum_{j=1}^{2T}P_{j/2}}.
+\]
+This is also the single-curve swap formula. Each floating coupon has
+present value $P_{t_{j-1}}-P_{t_j}$ because its forward is
+$(P_{t_{j-1}}/P_{t_j}-1)/\Delta_j$. The sum telescopes to $1-P_T$.
+
+\paragraph{Why solve a root?}
+The two-year instrument pays at 1.5 years, where FRED supplies no pillar.
+For adjacent times $u<t<v$, define $w=(t-u)/(v-u)$. The default
+interpolator makes $\log P_t$ linear, hence
+\[
+ P_t=P_u^{1-w}P_v^w,\qquad
+ f_{u,v}=\frac{\log P_u-\log P_v}{v-u}.
+\]
+The forward is constant between these pillars. Here $P_{1.5}=\sqrt{P_1P_2}$,
+so the earlier coupon depends on the unknown $P_2$. With $x=P_2$,
+\[
+ g(x)=x+0.0116(P_{0.5}+P_1+\sqrt{P_1x}+x)-1=0.
+\]
+Since $g'(x)=1+0.0116(1+\tfrac12\sqrt{P_1/x})>0$ for $x>0$,
+and $g(0)<0<g(1)$, this example has exactly one positive root.
+It gives $P_2=0.95485355$, $P_{1.5}=0.96711202$ and
+$f_{1,2}=2.551271\%$. Substitution recovers the 2.32\% par yield.
+
+\paragraph{Implementation and independent check.}
+\texttt{CurveBootstrapper.Bootstrap} sorts maturities, freezes previous
+pillars and tries $P_T=e^{-zT}$. Brent's method searches
+$z\in[-0.2,0.5]$ for zero deposit discount error or zero par rate error.
+It recomputes intermediate coupons at each trial. Inserting the full
+precision output back into all seven par equations gave a maximum absolute
+yield error below $10^{-8}$ bp. This checks the instrument proxies.
+Treasury constant-maturity yields do not replicate a collateralised
+swap discount curve. Beyond 30 years the last forward is held flat,
+which affects the longest options in the panel.
+
+\clearpage
+\subsection{Price the downloaded 2Y into 10Y quote and compare the fits}
+The \href{https://blog.deriscope.com/images/easyblog_articles/54/CMESwaptionData.xlsx}{CME archive via Deriscope}
+contains 35 USD ATM normal volatilities. For expiry $T=2$ and swap length
+$L=10$, the workbook gives $\nu=0.00692429431167$, displayed as
+69.24294312 bp per square root year. The swap ends in year 12.
+QMBS uses annual swap payments here, despite semiannual payments in
+the preceding Treasury bootstrap.
+\[
+\begin{aligned}
+ P_{12}&=P_{10}^{0.8}P_{20}^{0.2}=0.71203582,\\
+ A&=P_3+P_4+\cdots+P_{12}=8.16845333,\\
+ K=F&=(P_2-P_{12})/A=0.02972628.
+\end{aligned}
+\]
+The payer can pay 2.972628\% fixed and receive floating. At exercise its
+value is positive if the prevailing swap rate exceeds the strike.
+Under the annuity measure, Bachelier sets $S_T=F+\nu\sqrt{T}Z$ with
+$Z$ standard normal. At this strike the expected positive part is
+$\nu\sqrt{T}\int_0^\infty z\phi(z)\,dz=\nu\sqrt{T/(2\pi)}$.
+Multiplying by today's annuity and notional gives
+\[
+ V=N A\nu\sqrt{T/(2\pi)}
+ =10^6(8.16845333)(0.00692429431167)\sqrt{2/(2\pi)}
+ =\boxed{\$31{,}911.00}.
+\]
+The annuity already discounts the payments. Discounting once more to
+expiry would understate the price. The ATM receiver has the same value.
+Each extra normal bp adds $NA\sqrt{T/(2\pi)}10^{-4}=\$460.86$.
+
+\begin{center}
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Source & Node (bp) & Premium & Model minus quote & Grid RMSE (bp)\\\midrule
+CME on FRED curve &69.242943&\$31,911.00&---&---\\
+Hull--White 1F &58.195222&\$26,819.60&$-\$5,091.40$&8.5512\\
+G2++ &65.842741&\$30,344.00&$-\$1,567.00$&2.4853\\\bottomrule
+\end{tabular}
+\end{center}
+In \textbf{Pricer}, enable \textbf{Calibrate to swaptions}. Fit all
+parameters to the same 35 quotes. Start with $a=0.03$, $\sigma=0.009$
+and, for G2++, $b=0.35$, $\eta=0.007$, $\rho=-0.5$.
+Click \textbf{Price} and inspect \textbf{Vol calibration}.
+For a standalone fit use \texttt{qmbs calibrate request.json --json}.
+Multiply each node's \texttt{marketBp} or \texttt{modelBp} by its own
+unrounded dollar value per bp. The main Pricer price refers to the MBS.
+
+The quoted premium is a reconstruction under the QMBS curve and schedule.
+The model fits compromise across the grid. The earlier flat-curve G2++
+example gives \$30,113.30 because both the annuity and fitted dynamics
+change. For a DTCC snapshot use the saved estimated volatility in the same
+formula with that day's curve. The resulting ATM value can differ from
+the reported trade premium because the importer used a proxy annuity
+and inferred ATM status.

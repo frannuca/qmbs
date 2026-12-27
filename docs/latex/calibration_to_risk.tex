@@ -1,0 +1,353 @@
+\clearpage
+\section{Complete workflow from calibration to MBS risk}\label{sec:full-flow}
+This section follows a pass-through from raw observations to a price,
+an option-adjusted spread (OAS) and a risk report. Run the numerical
+exercise with the synthetic files generated in demo mode by notebook
+\texttt{09\_data\_calibration\_pricing.ipynb}. The dates and rates below
+belong to that exercise. Keep the 2018 CME and 2026 DTCC examples in
+Section~\ref{sec:g2} separate from this valuation.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{4.5cm}p{5.1cm}p{5cm}@{}}
+\toprule
+Historical behaviour & Market dynamics & Security terms\\\midrule
+Loan-months and historical mortgage rates & Dated Treasury curve, current mortgage survey and swaption panel & Surviving principal, coupon, term, age and payment delay\\[3pt]
+$\downarrow$ Fit borrower speeds & $\downarrow$ Fit Gaussian factors & $\downarrow$ Build collateral\\
+$\psi$ determines CPR & $\theta$ generates rates & Pool sets opening state\\\midrule
+\multicolumn{3}{c}{Combine on each path, allocate cash flows and discount at the chosen OAS}\\
+\multicolumn{3}{c}{$\downarrow$ Match a quote if supplied, then reprice with the base spread fixed}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Step 1. Read the 13 FRED series and construct the curve}
+In \textbf{Loan data \& speeds}, choose \textbf{Market data (FRED)}.
+Set \textbf{From} early enough to cover the first payment history.
+Leave \textbf{Series} blank for all 13 defaults, or enter a list such as
+\texttt{DGS10,MORTGAGE30US} for a two-series check. If the server has a key, leave
+\textbf{API key} blank. Click \textbf{Fetch from FRED}.
+A configured or typed key selects JSON. Without either, QMBS uses CSV. A successful
+two-series check alone supplies too few tenors to bootstrap a curve.
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Series in \texttt{market\_series} & Observation & Use in QMBS\\\midrule
+\texttt{DGS1MO, DGS3MO, DGS6MO} & 1, 3, 6 months & Short end, deposit proxy\\
+\texttt{DGS1} & 1 year & Last deposit proxy\\
+\texttt{DGS2, DGS3, DGS5, DGS7} & 2, 3, 5, 7 years & Semiannual par inputs\\
+\texttt{DGS10} & 10 years & Curve near mortgage proxy\\
+\texttt{DGS20, DGS30} & 20, 30 years & Long end of discount curve\\
+\texttt{MORTGAGE30US} & 30-year fixed & Default US mortgage survey\\
+\texttt{MORTGAGE15US} & 15-year fixed & Alternative mortgage series\\
+\bottomrule
+\end{tabular}
+\end{center}
+The \href{https://fred.stlouisfed.org/series/DGS10}{daily Treasury series}
+track yields at constant remaining maturities. A 10-year point continues
+to refer to ten years as the observation date moves. The
+\href{https://fred.stlouisfed.org/series/MORTGAGE30US}{30-year} and
+\href{https://fred.stlouisfed.org/series/MORTGAGE15US}{15-year}
+weekly series describe rates available to mortgage borrowers.
+All are stored in percent. A database observation of 5.02 means
+$5.02\%=0.0502=502$ bp. The Treasury series supply yields, not option
+volatilities. The mortgage surveys do not specify an MBS investor coupon.
+
+\clearpage
+\subsection{Steps 2--4. Translate market data into calibration targets}
+\paragraph{Complete the bootstrap.}
+For a semiannual par instrument with annual rate $k$, tenors $t_j$,
+and accruals $\tau_j$, the par condition gives
+\[
+ 1=k\sum_{j=1}^n\tau_jP(0,t_j)+P(0,t_n),\qquad
+ P(0,t_n)=\frac{1-k\sum_{j<n}\tau_jP(0,t_j)}{1+k\tau_n}.
+\]
+The second identity isolates the last discount when earlier discounts
+are known. Intermediate payment dates can depend on interpolation.
+QMBS builds the curve in maturity order with log-linear discount
+interpolation by default. Its deposit and par instrument treatment is
+a pricing approximation to constant-maturity yields.
+\texttt{DatabaseMarket} needs at least four Treasury tenors and looks back
+at most ten days per series. Check the individual observation dates.
+
+\paragraph{Separate the three spreads.}
+The ten-year zero yield $y_{10}(0)=-\log P(0,10)/10$ depends on the
+curve. Subtracting the raw \texttt{DGS10} field from a mortgage rate
+would bypass the bootstrap. In the synthetic exercise,
+\[
+ \underbrace{5.788384\%}_{\text{30-year survey}}
+ -\underbrace{3.289899\%}_{\text{10-year zero}}
+ =\underbrace{2.498484\%}_{\text{mortgage spread }s_m}
+ \quad\text{(rounded)}.
+\]
+The model sets $R_t=-\log P(t,t+10)/10+s_m$ on every path.
+The fee strip reduces borrower WAC to the investor coupon. The OAS
+enters discounting. Changing OAS alone leaves the refinancing incentive
+unchanged.
+
+\paragraph{Step 2. Select the volatility observations.}
+Select \textbf{Hull--White 1F} or \textbf{Hull--White 2F (G2++)} in
+Pricer. For observed quotes, use a date-matched USD normal-volatility
+panel. For the DTCC route, review paired trades before saving the
+estimated nodes. For the offline exercise select \textbf{Replace with
+synthetic grid} after choosing G2++ and loading the curve. This generates
+20 nodes from known parameters. Do not regenerate when comparing two
+models on a common panel.
+
+\paragraph{Steps 3 and 4. Establish the swap and convert the units.}
+For each expiry $T$ and underlying length $L$, create its schedule,
+compute annuity $A_0$ and set the strike to the forward par rate.
+If the input is a normal quote $q$ in bp, the equivalent ATM unit premium
+is $A_0(q/10^4)\sqrt{T/(2\pi)}$. For a paired DTCC trade invert this
+relationship with the estimated annuity and premium per unit notional.
+The request stores \texttt{normalVolBp}. The mapper converts to decimal
+once. See Sections~\ref{sec:dtcc} and~\ref{sec:bachelier-detail} for the
+conditions behind this conversion.
+
+\clearpage
+\subsection{Steps 5--9. Fit the interest-rate model}
+\begin{enumerate}[start=5,leftmargin=*,itemsep=4pt]
+\item \textbf{Choose the stochastic specification.} The one-factor
+baseline uses $\theta=(a,\sigma)$. G2++ adds a second reversion,
+volatility and Brownian correlation, giving
+$\theta=(a,\sigma,b,\eta,\rho)$. The curve shift is recomputed for
+each model. In \textbf{Calibrate to swaptions}, choose the free
+parameters according to panel coverage.
+\item \textbf{Reprice every option.} For each trial vector, calculate
+the expiry covariance and bond loadings. HW1F uses the one-factor
+bond option decomposition. G2++ solves a boundary and integrates one
+normal analytically and the other by quadrature. This calculation
+requires no mortgage paths.
+\item \textbf{Return to quote units.} Divide each unit premium by
+$A_0\sqrt{T/(2\pi)}$ and multiply by $10^4$. A swaption node and a
+factor volatility have different economic meanings.
+\item \textbf{Inspect errors.} Subtract each observed volatility from
+its model value. Plot signed errors by expiry and tenor. A systematic
+pattern can survive a small overall RMSE.
+\item \textbf{Optimize and recheck.} HW1F uses Brent minimization for
+$\sigma$ alone and Nelder--Mead for the joint fit. G2++ uses
+Nelder--Mead in all modes. Keep the calibrated parameters, starting
+values, quote source, date and the curve used in the fit.
+\end{enumerate}
+
+\paragraph{Known-answer check for the synthetic panel.}
+Take expiries 1, 2, 5 and 10 years crossed with swap lengths 1, 2, 5,
+10 and 20 years. Use the synthetic February 2023 curve from the exercise.
+The following full fit recovered its generating parameters.
+\begin{center}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Parameter & Start & Generator & Recovered\\\midrule
+$a$ per year & 0.030 & 0.045 & 0.045\\
+$\sigma$ in bp per square-root year & 90 & 120 & 120\\
+$b$ per year & 0.35 & 0.40 & 0.40\\
+$\eta$ in bp per square-root year & 70 & 80 & 80\\
+$\rho$ & $-0.50$ & $-0.55$ & $-0.55$\\\bottomrule
+\end{tabular}
+\end{center}
+The RMSE was below $10^{-7}$ bp. Recovery checks units, schedules,
+constraints and numerical implementation. The same model created the
+observations, so real-market validation still requires independent data.
+The fitted pair of factors determines the joint evolution of the short
+rate used for discounting and the longer yield seen by borrowers.
+
+\clearpage
+\subsection{Step 10. Fit borrower behaviour and select today's collateral}
+This step is independent of the swaption fit. For the offline example,
+import the synthetic loan files and FRED-format CSV from notebook 09.
+Use Freddie Mac format, first-payment year 2020, original term 360 months,
+training from April 2020 and collateral as of February 2023. The synthetic
+files contain 1,440 originations and 44,450 performance rows.
+\texttt{data prepare} applies the same origination filter to history and
+collateral, with different eligibility rules for each.
+
+\paragraph{Historical transitions.}
+For consecutive observations let $E=B-SP$ denote balance available
+to prepay. A qualifying payoff contributes $U=E$ and a reported
+curtailment contributes $U=(E-B_{\rm close})^+$ for a continuing loan.
+Exclude involuntary exits and avoid inferring curtailments from masked
+balances. Group by month, note rate (12.5 bp) and age (three months).
+Each cell $c$ has observed SMM $y_c=\sum U/\sum E$. Use the monthly
+average of the mortgage survey for historical incentive. For pricing,
+use the latest eligible survey observation to initialize the spread.
+
+\paragraph{Estimate the response.}
+The borrower model gives annual speed $C_c(\psi)$ and monthly probability
+$p_c=1-(1-C_c)^{1/12}$. With exposure expressed in average loan-month
+units $w_c$, the fitting objective is
+\[
+ 2\sum_c w_c\left[y_c\log\frac{y_c}{p_c}
+ +(1-y_c)\log\frac{1-y_c}{1-p_c}\right]+\mathrm{Penalty}(\psi).
+\]
+Use the continuous limit for zero numerators. Section~\ref{sec:cal-walkthrough}
+derives the scoring step. Hold out the last six months and fit turnover
+and the S-curve with the CLI defaults. This gives 261 estimation cells
+and 54 holdout cells. The fitted parameters are
+\[
+ T_{\rm turn}=6.55894\%,\quad M=40.86857\%,\quad
+ I^*=67.4342\ {\rm bp},\quad k=207.8501 .
+\]
+Seasoning stays at 30 months, seasonal multipliers at one and burnout
+coefficient at zero. The holdout bias is about $-3.65$ CPR percentage
+points. This underprediction merits investigation even though the
+optimizer converged and the synthetic rate panel fitted almost perfectly.
+
+\paragraph{Snapshot and version.}
+At month end 821 loans remain eligible. They supply \$156,541,209.97
+current face, 5.106451\% WAC, 4.356451\% net coupon, 36 months of age
+and 324 months remaining. Save the version ID and apply it to a
+pass-through dated 28 February 2023. Applying it clears the old quote.
+A saved pool does not automatically advance to a later valuation date.
+For an issued security reconcile to its current disclosures before using
+a cohort as a proxy.
+
+\clearpage
+\subsection{Step 11. Generate one path and check its first payment}
+The monthly kernel uses the opening factor values to compute the short
+rate and mortgage proxy. The conditional factor step is exact on the
+grid. For $h=1/12$, write $X_{j+1}=\operatorname{diag}(e^{-ah},e^{-bh})X_j+
+\epsilon_j$ with covariance $Q(h)$ from Section~\ref{sec:g2}.
+Generate $\epsilon_j$ from two independent normals and reverse both
+signs for the antithetic path. The coupon, contractual term and
+prepayment parameters are fixed across paths.
+
+\paragraph{Compute borrower incentive and survival.}
+Let $g$ denote the annual borrower rate, $R_j$ the available mortgage
+rate, $u_j$ the loan age for payment $j$, $S_j$ the calendar multiplier
+and $H_j$ accumulated burnout entering the month. The structural model is
+\[
+\begin{aligned}
+ I_j&=g-R_j, & H_{j+1}&=H_j+h\max(I_j,0),\\
+ C_j&=\min(u_j/30,1)\left[T_{\rm turn}S_j+
+ \frac{M e^{-\beta H_j}}{1+e^{-k(I_j-I^*)}}\right],
+ & s_j&=1-(1-C_j)^{1/12}.
+\end{aligned}
+\]
+Here the example uses a 30-month ramp. The kernel caps annual CPR at
+0.9999 before converting. Starting from the February valuation, March
+is the first payment month, age 37. Initial incentive is
+$5.106451\%-5.788384\%=-68.1933$ bp. Substitution gives annual
+CPR 8.86005\% and monthly SMM 0.770135\%. Negative incentive reduces
+refinancing but leaves turnover and the lower tail of the response.
+
+\paragraph{Reconcile one monthly cash flow.}
+For opening principal $B$, remaining months $n$, monthly note rate
+$i=g/12$ and annual investor coupon $c$, use the following calculations.
+Amounts use full precision before rounding.
+\begin{center}
+\begin{tabular}{@{}llr@{}}
+\toprule
+Quantity & Calculation & Dollars\\\midrule
+Scheduled principal & $SP=B[i/(1-(1+i)^{-n})-i]$ & 225,176.63\\
+Unscheduled principal & $U=s_j(B-SP)$ & 1,203,844.51\\
+Investor interest & $J=Bc/12$ & 568,303.40\\
+Total cash flow & $J+SP+U$ & 1,997,324.54\\
+Closing balance & $B-SP-U$ & 155,112,188.83\\\bottomrule
+\end{tabular}
+\end{center}
+The first month agrees across paths because both states start at zero.
+Loans on later paths face different mortgage rates. Iterate to maturity,
+feeding each closing balance and updated burnout into the next period.
+Summing scheduled and unscheduled principal over all months must
+recover the opening face. For separate coupon groups use the recursion
+in Section~\ref{sec:dynamic-wac} before aggregating.
+
+\clearpage
+\subsection{Step 12. Price, invert the spread and measure risk}
+For path $p$ let $r_{p,j}$ be the short rate used for month $j$ and
+$CF_{p,j}$ its investor cash flow. With continuous discounting, spread
+$s$, delay $\delta=24/365$ and $h=1/12$, the implemented estimator is
+\[
+ \widehat P(s)=\frac{100}{B_0 N_{\rm paths}}
+ \sum_p\sum_{j=1}^{324} CF_{p,j}
+ \exp\!\left[-h\sum_{k=1}^j(r_{p,k}+s)-(r_{p,j}+s)\delta\right].
+\]
+The delay uses the current monthly rate for the extra days. Cash flows
+depend on the same path as discounting. Multiplying separately averaged
+discounts and cash flows would omit their covariance.
+
+\paragraph{Price first, then invert.}
+With 4,096 paths, antithetic sampling, seed 20240628 and OAS 50 bp,
+the price is 99.997306 per 100 and present value is \$156,536,992.94.
+The estimated standard error is 0.04177 price points from 2,048 pair
+averages. It measures sampling uncertainty only. Supply the unrounded
+price as the security quote and solve
+$\widehat P(s)-P_{\rm quote}=0$ with Brent's method on the same paths.
+For nonnegative pass-through payments, differentiating each term
+multiplies it by $-(jh+\delta)$, so the price strictly falls with spread
+if any payment is positive. The round trip recovered 50.0000 bp.
+
+\paragraph{Separate the embedded option from rate sensitivity.}
+The zero-volatility forward path fits the same price at a Z-spread of
+92.8394 bp. The model option cost is therefore $92.8394-50=42.8394$ bp.
+Principal-weighted average life is 7.1076 years. To test risk, hold OAS,
+mortgage spread, factor parameters and borrower parameters fixed.
+Shift the curve and regenerate cash flows with the same random draws.
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Parallel shift & $-25$ bp & 0 bp & $+25$ bp\\\midrule
+Model price & 101.066643 & 99.997306 & 98.835504\\\bottomrule
+\end{tabular}
+\end{center}
+With $b_y=0.0025$ the central differences give
+\[
+ D=\frac{P_--P_+}{2b_yP_0}=4.4624,\qquad
+ C=\frac{P_-+P_+-2P_0}{b_y^2P_0}=-147.9491 .
+\]
+The gain when rates fall is smaller than the loss when they rise.
+Faster refinancing in lower-rate states returns principal earlier and
+can limit price appreciation. Shift individual curve maturities to
+calculate key-rate durations. Never solve a fresh OAS to the same
+quote at each shock when measuring this price response.
+
+\clearpage
+\subsection{Reproduce the complete example in the desk and CLI}
+\paragraph{Prepare the data once.}
+Use the demo database from notebook 09. Keep the simulated mortgage
+rates in that database separate from any live FRED download. For
+the numeric results in this section, the CLI starts the borrower
+calibration from the defaults of \texttt{RefinanceModel}. The equivalent
+web panel starts from the active refinance settings. For a like-for-like
+comparison, load the same saved version in both clients.
+
+In the following commands, \texttt{qmbs} means the built CLI as in
+\texttt{run.md}. Select the demo database with \texttt{QMBS\_DB}.
+Make a copy of \texttt{examples/db\_cohort.json} called
+\texttt{demo.json}. Set the valuation date to \texttt{2023-02-28},
+replace the rate model with the block below, set top-level \texttt{oas}
+to 0.005 and set \texttt{simulation.paths} to 4096. Keep the template
+seed, risk settings and database market sources.
+\begin{lstlisting}[language={},numbers=none]
+"rateModel": {
+  "type": "g2pp", "kappa": 0.03, "sigma": 0.009,
+  "b": 0.35, "eta": 0.007, "rho": -0.5
+}
+\end{lstlisting}
+\begin{lstlisting}[language=bash,numbers=none]
+qmbs data prepare --agency FRE --vintage 2020 --term 360 \
+  --from 2020-04 --as-of 2023-02 --fit turnover,scurve \
+  --holdout 6 --json > version.json
+VERSION=$(python3 -c 'import json; print(json.load(open("version.json"))["id"])')
+qmbs data apply-version "$VERSION" demo.json --json > pool.json
+qmbs synthetic pool.json > fitted-request.json
+qmbs calibrate fitted-request.json --json
+qmbs price fitted-request.json --cashflows --json > value.json
+qmbs profile fitted-request.json --shifts -25:25:25 --json
+\end{lstlisting}
+\texttt{synthetic} writes the quotes into the request. The subsequent
+\texttt{calibrate} command reports the fit. The \texttt{price} command
+performs its own fit from the same request. Confirm the version ID, model,
+first principal, price and standard error before examining sensitivities.
+
+\paragraph{Check the desk.}
+In \textbf{Request JSON}, paste the contents of \texttt{fitted-request.json}
+and click \textbf{Apply}. Under \textbf{Pricer}, verify the model, all five
+parameters, path count and 50 bp unquoted OAS. Press \textbf{Price}.
+To test the inverse problem, add the pass-through quote and enter the
+unrounded price from \texttt{value.json}. Reprice and check OAS.
+Under \textbf{Risk \& scenarios}, compare parallel and key-rate responses.
+Save the request and database version together for later review.
