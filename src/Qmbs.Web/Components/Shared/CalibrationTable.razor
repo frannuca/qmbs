@@ -1,0 +1,177 @@
+@using Qmbs.Data.Sources
+@using Qmbs.Data.Storage
+<Card Title="@(Scope is { } kind ? $"Saved {CalibrationPicker.Title(kind)}" : "Calibration library")" Subtitle="@Database">
+    <fieldset class="ticket" disabled="@(Review != null)">
+        <div class="controls">
+            @if (Scope is null or CalibrationKind.Swaptions or CalibrationKind.Speeds)
+            {
+                <label class="field"><span>Collection</span>
+                    <select @bind="Collection" @bind:after="ChangeCollection">
+                        @if (Scope == null) { <option value="named">All named calibrations</option> }
+                        @foreach (var category in Enum.GetValues<CalibrationKind>().Where(k => Scope == null || k == Scope))
+                        {
+                            <option value="@category">Named @CalibrationPicker.Title(category)</option>
+                        }
+                        @if (Scope is null or CalibrationKind.Swaptions) { <option value="surfaces">Swaption source snapshots</option> }
+                        @if (Scope is null or CalibrationKind.Speeds) { <option value="pipeline">Combined collateral and prepayment versions</option> }
+                    </select>
+                </label>
+            }
+            <label class="field"><span>Filter by name, date or ID</span>
+                <input type="search" @bind="Search" @bind:event="oninput" @bind:after="ResetSelection" />
+            </label>
+            <button class="btn" @onclick="Reload">Refresh from database</button>
+            <button class="btn" disabled="@(Selected.Count == 0)" @onclick="Confirm">Delete selected (@Selected.Count)</button>
+        </div>
+        @if (Scope != null)
+        {
+            <p class="note">Load one row into this draft. Checkboxes select records for deletion only. Select all applies to the filtered list.</p>
+        }
+        @if (Collection == "surfaces")
+        {
+            <p class="alert warn">Removing daily trade snapshots can change future rolling estimates.</p>
+        }
+        @if (Visible.Count == 0) { <p>No entries match this selection.</p> }
+        else
+        {
+            <div style="overflow:auto;max-height:54vh">
+            <table class="mini"><thead><tr>
+                <th><label><input type="checkbox" checked="@(Selected.Count == Visible.Count)" @onchange="All" /> Select all (@Visible.Count)</label></th>
+                <th>Name</th><th>Date</th><th>Input</th><th>Details</th>@if (Scope != null) { <th>Action</th> }
+            </tr></thead>
+            <tbody>
+                @foreach (var row in Visible)
+                {
+                    <tr @key="row">
+                        <td><input type="checkbox" aria-label="@($"Select {row.Name} {row.Date} {row.Id}")" checked="@Selected.Contains(row)" @onchange="e => Toggle(row, e)" /></td>
+                        <td>@row.Name</td><td>@row.Date</td><td>@row.Type</td><td>@row.Info</td>
+                        @if (Scope != null)
+                        {
+                            <td><button class="btn small" aria-label="@($"Load {row.Name} {row.Date} {row.Id}")" @onclick="() => Load(row)">Load</button></td>
+                        }
+                    </tr>
+                }
+            </tbody></table>
+            </div>
+        }
+    </fieldset>
+    @if (Review != null)
+    {
+        <div class="alert warn">
+            <strong>Permanently delete @Review.Count selected entries?</strong>
+            <ul style="max-height:12rem;overflow:auto">
+            @foreach (var row in Review) { <li>@row.Name · @row.Date · @row.Type · @row.Info</li> }
+            </ul>
+            <p>Open drafts and previously saved pricing configurations keep their copied inputs.</p>
+            <button class="btn" @onclick="() => Review = null">Cancel</button>
+            <button class="btn" @onclick="Delete">Confirm deletion</button>
+        </div>
+    }
+    @if (Error != null) { <p class="error">@Error</p> }
+    @if (Status != null) { <p role="status">@Status</p> }
+</Card>
+@code {
+    [CascadingParameter] public Workspace Ws { get; set; } = default!;
+    [Parameter] public CalibrationKind? Scope { get; set; }
+    [Parameter] public EventCallback Loaded { get; set; }
+    [Parameter] public EventCallback<bool> Deleted { get; set; }
+    private sealed record Row(string Name, string Date, string Type, string Info, long Id = 0, CalibrationArchive? Archive = null, CalibrationEntry? Entry = null);
+    private string Collection = "named", Database = "", Search = "";
+    private string? Error, Status;
+    private List<Row> Rows = [], Visible = [];
+    private List<Row>? Review;
+    private HashSet<Row> Selected = [];
+    protected override void OnInitialized()
+    {
+        Collection = Scope?.ToString() ?? "named";
+        Reload();
+    }
+    private void ChangeCollection()
+    {
+        Search = "";
+        Reload();
+    }
+    private async Task Load(Row row)
+    {
+        Error = Status = null;
+        try
+        {
+            if (Database != Ws.DatabasePath) throw new InvalidOperationException("Database changed. Refresh the list.");
+            var dto = Ws.Dto;
+            if (row.Entry is { } entry)
+                CalibrationInput.Load(Database, entry, dto.ValuationDate).Apply(dto);
+            else if (row.Archive?.Surface is { } bytes)
+            {
+                var surface = SwaptionSurface.Parse(bytes);
+                if (surface.Date > dto.ValuationDate || surface.Rolling != null && surface.Date != dto.ValuationDate)
+                    throw new ArgumentException("Use quotes on or before valuation. Rolling quotes require the exact valuation date.");
+                var model = dto.Market.RateModel;
+                var panel = CalibrationPanels.FromSurface(surface, model.Type.Equals("g2pp", StringComparison.OrdinalIgnoreCase));
+                if (model.Type.Equals("vasicekToy", StringComparison.OrdinalIgnoreCase)) model.Type = "hullWhite";
+                model.Calibrate = panel;
+            }
+            else
+            {
+                using var db = LoanDatabase.Open(Database, readOnly: true);
+                var version = CollateralPipeline.List(db).SingleOrDefault(v => v.Id == row.Archive!.Key)
+                    ?? throw new InvalidOperationException("This version was removed. Refresh the list.");
+                CollateralPipeline.Apply(dto, version, modelOnly: true);
+            }
+            if (Scope != CalibrationKind.Speeds)
+            {
+                Ws.RateFit = null;
+                Ws.SavedPanel = null;
+            }
+            Ws.MarkEdited();
+            await Loaded.InvokeAsync();
+            ResetSelection();
+            Status = $"Loaded {row.Name} · {row.Date} into the draft.";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+    }
+    private void ResetSelection()
+    {
+        Selected.Clear();
+        Review = null;
+        Status = null;
+        Visible = Rows.Where(r => $"{r.Name} {r.Date} {r.Type} {r.Info}".Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+    private void Reload()
+    {
+        Error = null;
+        Database = Ws.DatabasePath;
+        Rows = [];
+        try
+        {
+            if (Collection is "surfaces" or "pipeline")
+                Rows = CalibrationArchive.List(Database, Collection == "surfaces").Select(r => new Row(r.Name, r.Date,
+                    r.Surface == null ? "Combined" : "Swaption source", r.Surface == null ? r.Key : "Daily / rolling quotes", Archive: r)).ToList();
+            else
+                Rows = CalibrationInput.List(Database, Enum.TryParse<CalibrationKind>(Collection, out var k) ? k : null)
+                    .Select(r => new Row(r.Name, r.Date.ToString("O"), CalibrationPicker.Title(r.Kind), $"#{r.Id} · {r.Detail}", r.Id, Entry: r)).ToList();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+        ResetSelection();
+    }
+    private void All(ChangeEventArgs e) => Selected = e.Value is true ? Visible.ToHashSet() : [];
+    private void Toggle(Row row, ChangeEventArgs e)
+    {
+        if (e.Value is true) Selected.Add(row);
+        else Selected.Remove(row);
+    }
+    private void Confirm() => Review = Visible.Where(Selected.Contains).ToList();
+    private async Task Delete()
+    {
+        if (Review is not { Count: > 0 } rows) return;
+        try
+        {
+            if (Database != Ws.DatabasePath) throw new InvalidOperationException("Database changed. Refresh the list.");
+            if (rows[0].Archive != null) CalibrationArchive.Delete(Database, rows.Select(r => r.Archive!));
+            else CalibrationInput.Delete(Database, rows.Select(r => r.Id));
+            Reload();
+            await Deleted.InvokeAsync(rows[0].Archive != null);
+            Status = $"Deleted {rows.Count} entries.";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; Review = null; }
+    }
+}
