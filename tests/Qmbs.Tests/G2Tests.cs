@@ -15,6 +15,23 @@ public class G2Tests
     private static readonly G2Model Model = new(Fixtures.UpwardCurve, 0.045, 0.012, 0.4, 0.008, -0.55);
 
     [Fact]
+    public void Full_fit_checks_distinct_expiries_and_tenors_before_optimizing()
+    {
+        var panel = new CalibrationDto();
+        foreach (int t in new[] { 1, 2, 3, 5, 7, 10 })
+            panel.Swaptions.Add(new() { Expiry = $"{t}Y", Tenor = "10Y", NormalVolBp = 80 });
+        Assert.Equal(new SwaptionCoverage(6, 6, 1), CalibrationPanels.Coverage(panel));
+        var error = Assert.Throws<ArgumentException>(() => G2Calibration.Fit(Model, CalibrationPanels.Quotes(panel), "all"));
+        Assert.Contains("swap tenors: 1", error.Message);
+        Assert.Contains("κ and σ", error.Message);
+        panel.Swaptions.Add(new() { Expiry = "12M", Tenor = "120M", NormalVolBp = 80 });
+        Assert.Equal(new SwaptionCoverage(6, 6, 1), CalibrationPanels.Coverage(panel));
+        Assert.False(new SwaptionCoverage(4, 3, 3).SupportsFull);
+        Assert.False(new SwaptionCoverage(5, 1, 5).SupportsFull);
+        Assert.True(new SwaptionCoverage(5, 2, 3).SupportsFull);
+    }
+
+    [Fact]
     public void Equal_reversions_reduce_to_one_factor_for_bonds_and_swaptions()
     {
         var q = new SwaptionQuote(5, 10, 0);
@@ -83,6 +100,29 @@ public class G2Tests
     }
 
     [Fact]
+    public void Removing_a_snapshot_preserves_other_dates_sources_and_newer_versions()
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.db");
+        try
+        {
+            using var db = LoanDatabase.Open(file);
+            var s = new SwaptionSurface(new(2026, 1, 5), "test", "USD", "ATM_NORMAL_BP", [new("1Y", "5Y", 91)]);
+            s.Save(db);
+            (s with { Source = "other" }).Save(db);
+            (s with { Date = s.Date.AddDays(-1) }).Save(db);
+            (s with { Quotes = [new("1Y", "5Y", 92)] }).Save(db);
+            Assert.False(s.Remove(db));
+            var updated = SwaptionSurface.History(db).Single(x => x.Date == s.Date && x.Source == s.Source);
+            Assert.True(updated.Remove(db));
+            Assert.False(updated.Remove(db));
+            var remaining = SwaptionSurface.History(db);
+            Assert.Equal(2, remaining.Count);
+            Assert.DoesNotContain(remaining, x => x.Date == s.Date && x.Source == s.Source);
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
     public void Dated_surfaces_replace_whole_snapshots_and_reject_duplicate_nodes()
     {
         string file = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.db");
@@ -97,6 +137,9 @@ public class G2Tests
             (s with { Date = s.Date.AddDays(1) }).Save(db);
             s.Quotes[0] = new("1Y", "5Y", 92);
             s.Save(db);
+            (s with { Source = "CME via Deriscope" }).Save(db);
+            Assert.Empty(SwaptionSurface.History(db, s.Date.AddDays(-1)));
+            Assert.Equal("test", Assert.Single(SwaptionSurface.History(db, s.Date)).Source);
             var history = SwaptionSurface.History(db);
             Assert.Equal(2, history.Count);
             Assert.Equal(92, history[1].Quotes.Single().NormalVolBp);

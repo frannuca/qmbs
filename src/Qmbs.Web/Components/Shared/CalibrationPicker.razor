@@ -1,0 +1,68 @@
+<Card Title="@($"Saved {Title(Kind)}")">
+    @if (Rows.Count > 0)
+    {
+        <div class="controls">
+            <label class="field" style="flex:1;min-width:0"><span>@Title(Kind) · SQLite</span>
+                <select aria-label="@($"{Title(Kind)} · SQLite")" @bind="Id" @bind:after="Clear">
+                    <option value="0">Select by name…</option>
+                    @foreach (var item in Rows)
+                    {
+                        <option value="@item.Id">@item.Name · @item.Date.ToString("yyyy-MM-dd") · #@item.Id</option>
+                    }
+                </select>
+            </label>
+            <button class="btn" disabled="@(Id == 0)" @onclick="Apply">Load @Title(Kind)</button>
+        </div>
+        @if (Rows.FirstOrDefault(x => x.Id == Id) is { } entry)
+        {
+            <p class="note">@entry.Detail</p>
+            @if (entry.Date != Ws.Dto.ValuationDate) { <p class="alert warn">Input date differs from valuation @Ws.Dto.ValuationDate.ToString("yyyy-MM-dd").</p> }
+        }
+    }
+    else { <p class="note">No named entries yet.</p> }
+    @if (ShowLink) { <a href="@($"calibrate/{Kind.ToString().ToLowerInvariant()}")">Prepare @Title(Kind) →</a> }
+    @if (Status != null) { <p role="status">@Status</p> }
+    @if (Error != null) { <p class="error">@Error</p> }
+</Card>
+@code {
+    [CascadingParameter] public Workspace Ws { get; set; } = default!;
+    [Parameter] public CalibrationKind Kind { get; set; }
+    [Parameter] public EventCallback Loaded { get; set; }
+    [Parameter] public bool ShowLink { get; set; } = true;
+    public static string Title(CalibrationKind kind) => kind switch
+    {
+        CalibrationKind.Curve => "yield curve",
+        CalibrationKind.Swaptions => "swaption quotes",
+        CalibrationKind.Rates => "short-rate model",
+        CalibrationKind.Speeds => "prepayment S-curve",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+    private long Id;
+    private string? Error, Status;
+    private List<CalibrationEntry> Rows = [];
+    private void Clear() => Error = Status = null;
+    protected override void OnInitialized()
+    {
+        try { Rows = CalibrationInput.List(Ws.DatabasePath, Kind); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+    }
+    private async Task Apply()
+    {
+        Clear();
+        try
+        {
+            var entry = Rows.Single(row => row.Id == Id);
+            var input = CalibrationInput.Load(Ws.DatabasePath, entry, Ws.Dto.ValuationDate);
+            input.Apply(Ws.Dto);
+            if (Kind is CalibrationKind.Rates or CalibrationKind.Swaptions or CalibrationKind.Curve)
+            {
+                Ws.RateFit = null;
+                Ws.SavedPanel = null;
+            }
+            Ws.MarkEdited();
+            await Loaded.InvokeAsync();
+            Status = $"Copied {entry.Name} · #{entry.Id} into the draft.";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+    }
+}

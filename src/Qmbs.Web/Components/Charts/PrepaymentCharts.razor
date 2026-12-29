@@ -1,0 +1,49 @@
+@using Qmbs.Data
+@using Qmbs.Data.Analytics
+@using Qmbs.Prepayment
+@{
+    double lo = Math.Min(-150, Minimum), hi = Math.Max(250, Maximum);
+    var grid = Enumerable.Range(0, 101).Select(i => lo + (hi - lo) * i / 100).ToArray();
+    ChartSeries Curve(string label, RefinanceModel model, string color) =>
+        new(label, grid, grid.Select(x => 100 * model.CprAtIncentive(x / 10000)).ToArray(), color);
+    var curves = new List<ChartSeries> { Curve("Starting model", Start, "var(--s2)") with { Dashed = true } };
+    if (Fit != null) curves.Add(Curve("Fitted model", Fit.Model, "var(--s3)"));
+}
+<div class="prepay-charts">
+    <h3>Refinancing response</h3>
+    <Chart Series="curves" Markers="@(new[] { Minimum, Maximum })" IncludeZero="true"
+           XLabel="Borrower WAC − mortgage rate (bp)" YLabel="Annual CPR (%)" />
+    <p class="note">Vertical lines show the observed incentive range, @Fmt.Num(Minimum, 1) to @Fmt.Num(Maximum, 1) bp.
+        Outside this range the curve is extrapolated. This view assumes fully seasoned loans, neutral seasonality and no burnout.</p>
+    <h3>Monthly prepayments · @History.Count observations</h3>
+    <Chart Series="Monthly()" XFormat="PeriodLabel" XLabel="Performance month" YLabel="Annual CPR (%)" IncludeZero="true" />
+    <p class="note">Monthly predictions use actual age, incentive and seasonality. The historical fit excludes burnout. Hover over a point to inspect its CPR.</p>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public RefinanceModel Start { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<SpeedObservation> History { get; set; } = [];
+    [Parameter] public SCurveFit? Fit { get; set; }
+    private double Minimum => History.Min(o => o.Incentive!.Value) * 10000;
+    private double Maximum => History.Max(o => o.Incentive!.Value) * 10000;
+    private string PeriodLabel(double x) => x == Math.Round(x) && x >= 0
+        ? YearMonth.FirstDay(History[0].Period).AddMonths((int)x).ToString("MMM yy") : "";
+
+    private List<ChartSeries> Monthly()
+    {
+        var months = History.Select(o => (double)YearMonth.MonthsBetween(History[0].Period, o.Period)).ToArray();
+        ChartSeries Line(string label, string color, Func<SpeedObservation, double> value) =>
+            new(label, months, History.Select(o => value(o) * 100).ToArray(), color)
+            {
+                Markers = true,
+                PointTitles = History.Select(o => $"{YearMonth.Format(o.Period)} · {label} {Fmt.Pct(value(o), 2)} · incentive {Fmt.Bp(o.Incentive, 1)} bp").ToArray()
+            };
+        var lines = new List<ChartSeries>
+        {
+            Line("Observed", "var(--s1)", o => o.Cpr),
+            Line("Starting model", "var(--s2)", o => PrepaymentHistory.ModelCpr(Start, o)) with { Dashed = true }
+        };
+        if (Fit != null) lines.Add(Line("Fitted model", "var(--s3)", o => PrepaymentHistory.ModelCpr(Fit.Model, o)));
+        return lines;
+    }
+}

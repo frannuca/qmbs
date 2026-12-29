@@ -8,8 +8,7 @@
 else
 {
     <Card Title="No valuation yet">
-        <p>This page analyses the deal valued on the <a href="">Pricer</a> page. Load a template or set up a pool there and press <b>Price</b>.</p>
-        <button class="btn primary" @onclick="Ws.PriceAsync" disabled="@Ws.Busy">@(Ws.Busy ? "Pricing…" : "Price the current request")</button>
+        <a href="analysis">Select a configuration and run analysis</a>
         @if (Ws.Error is not null)
         {
             <p class="error">@Ws.Error</p>

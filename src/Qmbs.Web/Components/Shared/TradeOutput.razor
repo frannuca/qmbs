@@ -1,0 +1,95 @@
+@{
+    var deal = Result.Deal;
+    var s = deal.Quoted.Single();
+    var face = Result.Face;
+}
+<Card Title="@s.Name" Subtitle="@($"USD {Fmt.Money(face)} face · {deal.Dto.ValuationDate:yyyy-MM-dd}")">
+    <div class="tiles">
+        @if (Result.FairPrice is double fair)
+        {
+            <Tile Label="Fair price" Value="@Fmt.Num(fair, 4)" Sub="@($"At {Fmt.Bp(deal.Request.Oas, 1)} bp OAS")" />
+            <Tile Label="Fair value · USD" Value="@Fmt.Money(fair * face / 100)" />
+            @if (s.MarketPrice is double offer)
+            {
+                var edge = fair - offer;
+                <Tile Label="Offer" Value="@Fmt.Num(offer, 4)" Sub="@($"Implied OAS {Fmt.Bp(s.Oas, 1)} bp")" />
+                <Tile Label="Edge · USD" Value="@Fmt.Signed(edge * face / 100, 0)" Sub="@($"{Fmt.Signed((s.Oas - deal.Request.Oas) * 10000, 1)} bp vs benchmark")" />
+            }
+            else
+            {
+                <Tile Label="Standard error" Value="@Fmt.Num(s.StdError, 4)" Unit="per 100" />
+            }
+        }
+        else
+        {
+            <Tile Label="Base price" Value="@Fmt.Num(s.Price, 4)" />
+            <Tile Label="Base OAS" Value="@Fmt.Bp(s.Oas, 1)" Unit="bp" Sub="@(s.MarketPrice.HasValue ? "Solved" : "Assumed")" />
+        }
+        @if (Result.Hedge is { } h)
+        {
+            <Tile Label="DV01 · USD" Value="@Fmt.Money(h.Dv01)" />
+            <Tile Label="Market value · USD" Value="@Fmt.Money(h.MarketValue)" />
+        }
+        <Tile Label="WAL" Value="@Fmt.Num(s.WeightedAverageLife)" Unit="yr" />
+        @if (s.EffectiveDuration.HasValue)
+        {
+            <Tile Label="Base duration" Value="@Fmt.Num(s.EffectiveDuration)" />
+            <Tile Label="Base convexity" Value="@Fmt.Num(s.EffectiveConvexity)" />
+        }
+    </div>
+    @if (Question == TradeQuestion.RelativeValue)
+    {
+        <p>@(Result.FairPrice > s.MarketPrice ? "Offer below model value" : Result.FairPrice < s.MarketPrice ? "Offer above model value" : "Offer at model value") at your benchmark OAS. Base risk uses the implied OAS.</p>
+    }
+</Card>
+@if (Result.Scenarios is { } rows)
+{
+    bool rates = Question == TradeQuestion.Rates;
+    var prices = rows.Select(r => r.Prices[s.Name]).ToArray();
+    <Card Title="Scenario comparison" Subtitle="Change from the middle row at the base spread.">
+        <Chart Series="@([new ChartSeries("Price", rows.Select(r => r.Parameter).ToArray(), prices, "var(--s1)") { Markers = true }])" XLabel="@(rates ? "Parallel move (bp)" : "Speed multiplier")" YLabel="Price" />
+        <div class="table-wrap">
+            <table class="data">
+                <thead><tr><th>@(rates ? "Move (bp)" : "Speed ×")</th><th>1Y CPR</th><th>Price</th><th>P&amp;L (USD)</th></tr></thead>
+                <tbody>
+                    @for (int i = 0; i < rows.Count; i++)
+                    {
+                        <tr class="@(i == 1 ? "base" : "")"><td>@Fmt.Num(rows[i].Parameter, 3)</td><td>@Fmt.Pct(rows[i].Cpr1y)</td><td>@Fmt.Num(prices[i], 4)</td><td>@Fmt.Signed((prices[i] - prices[1]) * face / 100, 0)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <a href="risk">Explore additional scenarios</a>
+    </Card>
+}
+@if (Result.Hedge is { } hedge)
+{
+    <Card Title="Indicative hedge for a long position">
+        <div class="table-wrap">
+            <table class="data">
+                <thead><tr><th>Tenor</th><th>KR01 · USD</th><th>Fixed leg</th><th>Notional · USD</th></tr></thead>
+                <tbody>
+                    @foreach (var k in hedge.KeyRates)
+                    {
+                        <tr><td>@k.Key</td><td>@Fmt.Num(k.Kr01)</td><td>@(k.PayFixedNotional >= 0 ? "Pay" : "Receive")</td><td>@Fmt.Money(Math.Abs(k.PayFixedNotional))</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <a href="hedge">Explore hedging on the full pool</a>
+    </Card>
+}
+<Card Title="Inputs used">
+    <p>@deal.Report.RateModel · κ @Fmt.Num(deal.Market.Kappa, 5) · σ @Fmt.Bp(deal.Market.Sigma, 2) bp
+    @if (deal.Request.Market.RateModel is Qmbs.Models.G2Model g)
+    {
+        <span> · b @Fmt.Num(g.B, 5) · η @Fmt.Bp(g.Eta, 2) bp · ρ @Fmt.Num(g.Rho, 4)</span>
+    }</p>
+    <p>@(deal.Calibration is { } c ? $"Calibrated · {deal.Dto.Market.RateModel.Calibrate?.Source ?? "request quotes"} · RMSE {Fmt.Num(c.RmseBp, 3)} bp" : "Fixed rate parameters")</p>
+    <p>@deal.Report.PrepaymentModel · Mortgage rate @Fmt.Pct(deal.Market.MortgageRate) · Incentive @Fmt.Bp(deal.Market.Incentive) bp</p>
+    <p class="note">Export full JSON from Saved inputs &amp; results to include the position and scenario settings.</p>
+</Card>
+@code {
+    [Parameter, EditorRequired] public TradeResult Result { get; set; } = default!;
+    [Parameter] public TradeQuestion Question { get; set; }
+}

@@ -1,0 +1,114 @@
+@using Qmbs.Instruments
+@using Qmbs.Kernels
+
+@{
+    var groups = Pool.Cohorts!;
+    var selected = groups[_selected];
+    var values = groups.Select(YValue).ToArray();
+    double low = _axis == "share" ? 0 : values.Min(), high = values.Max();
+    double X(double rate) => Scale(rate, _left, _right, 82, 448);
+    double Y(double value) => Scale(value, low, high, 198, 28);
+    string yLabel = _axis switch { "age" => "Age (months)", "term" => "Term left (months)", _ => "Share of face (%)" };
+}
+<figure class="chart borrowers">
+    <div class="controls">
+        <figcaption>Borrower cohorts</figcaption>
+        <label class="field"><span>Vertical axis</span>
+            <select @bind="_axis">
+                <option value="share">Share of face</option>
+                <option value="term">Remaining term</option>
+                <option value="age">Loan age</option>
+            </select>
+        </label>
+    </div>
+    <div class="legend">
+        <span class="key"><i style="background:var(--s1)"></i>Below WAC</span>
+        <span class="key"><i style="background:var(--s2)"></i>At or above WAC</span>
+        <span>Dashed line · WAC @Fmt.Pct(Pool.Wac, 3)</span>
+    </div>
+    <svg viewBox="0 0 480 260" role="group" aria-label="Borrower groups by note rate and @yLabel">
+        @foreach (double tick in Ticks(low, high, _axis != "share"))
+        {
+            <g>
+                <line class="grid" x1="62" x2="468" y1="@Y(tick)" y2="@Y(tick)" />
+                <text class="tick" x="56" y="@(Y(tick)+4)" text-anchor="end">@tick.ToString("0.##")</text>
+            </g>
+        }
+        @foreach (double tick in Ticks(_left, _right, false))
+        {
+            <g>
+                <line class="grid" x1="@X(tick)" x2="@X(tick)" y1="10" y2="216" />
+                <text class="tick" x="@X(tick)" y="232" text-anchor="middle">@Fmt.Pct(tick, 2)</text>
+            </g>
+        }
+        <line class="marker" x1="@X(Pool.Wac)" x2="@X(Pool.Wac)" y1="9" y2="216" />
+        <text class="label" x="265" y="254" text-anchor="middle">Borrower note rate</text>
+        <text class="label" transform="translate(11 114) rotate(-90)" text-anchor="middle">@yLabel</text>
+        @foreach (int i in _order)
+        {
+            var c = groups[i];
+            var description = $"Group {i+1} · {Fmt.Pct(c.NoteRate, 3)} · {Fmt.Pct(c.Balance / Pool.Balance, 2)} of face · {c.RemainingTerm} months left · age {c.Age} months";
+            <circle cx="@X(c.NoteRate)" cy="@Y(values[i])" r="@Radius(c)"
+                    fill="@(c.NoteRate < Pool.Wac ? "var(--s1)" : "var(--s2)")"
+                    role="button" tabindex="0" aria-label="@description" aria-pressed="@(i == _selected ? "true" : "false")"
+                    @onclick="() => _selected = i" @onkeydown='e => { if (e.Key is "Enter" or " ") _selected = i; }'>
+                <title>@description</title>
+            </circle>
+        }
+        <circle class="ring" cx="@X(selected.NoteRate)" cy="@Y(values[_selected])" r="@(Radius(selected)+3)" />
+    </svg>
+    <div class="inspection">
+        <label class="field"><span>Inspect group</span>
+            <select @bind="_selected">
+                @for (int i = 0; i < groups.Count; i++)
+                {
+                    <option value="@i">#@(i + 1) · @Fmt.Pct(groups[i].NoteRate, 3)</option>
+                }
+            </select>
+        </label>
+        <div aria-live="polite">
+            <strong>USD @Fmt.Money(selected.Balance) · @Fmt.Pct(selected.Balance / Pool.Balance, 2) of face</strong>
+            <div>@selected.RemainingTerm months left · @selected.Age months old</div>
+            <div>Burnout @Fmt.Num(selected.InitialBurnout, 5) rate-years</div>
+        </div>
+    </div>
+    <small>Each bubble is one cohort. Larger bubbles carry more principal. Select a bubble or use the list when groups overlap.</small>
+</figure>
+
+@code {
+    [Parameter, EditorRequired] public MortgagePool Pool { get; set; } = default!;
+    private double _left, _right, _largest;
+    private int[] _order = [];
+    private int _selected;
+    private string _axis = "share";
+
+    protected override void OnInitialized()
+    {
+        var groups = Pool.Cohorts!;
+        _left = groups.Min(g => g.NoteRate);
+        _right = groups.Max(g => g.NoteRate);
+        _order = Enumerable.Range(0, groups.Count).OrderByDescending(i => groups[i].Balance).ToArray();
+        _selected = _order[0];
+        _largest = groups[_selected].Balance;
+        if (groups.Any(g => g.RemainingTerm != groups[0].RemainingTerm)) _axis = "term";
+        else if (groups.Any(g => g.Age != groups[0].Age)) _axis = "age";
+    }
+
+    private double Radius(LoanCohort c) => Math.Max(3, 16 * Math.Sqrt(c.Balance / _largest));
+    private double YValue(LoanCohort c) => _axis switch
+    {
+        "age" => c.Age, "term" => c.RemainingTerm, _ => 100 * c.Balance / Pool.Balance
+    };
+    private static double Scale(double v, double min, double max, double start, double end) =>
+        max - min < 1e-12 ? (start + end) / 2 : start + (v - min) / (max - min) * (end - start);
+    private static IEnumerable<double> Ticks(double min, double max, bool months)
+    {
+        if (max - min < 1e-12) return [min];
+        int steps = months ? Math.Min(4, (int)(max - min)) : 4;
+        return Enumerable.Range(0, steps + 1).Select(i =>
+        {
+            double tick = min + i * (max - min) / steps;
+            return months ? Math.Round(tick) : tick;
+        });
+    }
+}

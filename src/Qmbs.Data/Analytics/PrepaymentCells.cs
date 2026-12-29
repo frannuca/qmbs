@@ -60,7 +60,11 @@ public sealed record PrepaymentCell(
 public static class PrepaymentCells
 {
     public static IReadOnlyList<PrepaymentCell> Compute(LoanDatabase db, CohortFilter filter, int? from = null, int? to = null,
-        CellOptions? options = null, CancellationToken ct = default)
+        CellOptions? options = null, CancellationToken ct = default) => Compute(db, filter, from, to, options, progress: null, ct);
+
+    /// <param name="progress">Reported about once a second while the cohort streams (<see cref="LoanMonthStream"/>).</param>
+    public static IReadOnlyList<PrepaymentCell> Compute(LoanDatabase db, CohortFilter filter, int? from, int? to,
+        CellOptions? options, Action<StreamProgress>? progress, CancellationToken ct)
     {
         var o = options ?? new CellOptions();
         if (o.RateBucket <= 0 || o.AgeBucketMonths <= 0 || o.IncentiveLagMonths < 0)
@@ -70,78 +74,59 @@ public static class PrepaymentCells
             throw new InvalidDataException($"No {o.MortgageRateSeries} observations in the database: fetch market data from FRED first.");
         double? Market(int period) => pmms.TryGetValue(YearMonth.AddMonths(period, -o.IncentiveLagMonths), out var v) ? v / 100.0 : null;
 
-        var sql = new StringBuilder("""
-            SELECT m.loan_id, m.period, m.upb, m.upb_reported, m.zero_balance_code, m.loan_age, l.first_payment,
-                   LAG(m.period) OVER w, LAG(m.upb) OVER w, LAG(m.upb_reported) OVER w, LAG(m.rate) OVER w,
-                   LAG(m.remaining_months) OVER w, LAG(m.loan_age) OVER w
-            FROM loan_month m JOIN loan l ON l.loan_id = m.loan_id
-            WHERE 1 = 1
-            """);
-        var parameters = new List<(string, object?)>();
-        filter.AppendSql(sql, parameters);
-        sql.Append(" WINDOW w AS (PARTITION BY m.loan_id ORDER BY m.period) ORDER BY m.loan_id, m.period");
-
         var cells = new Dictionary<(int Period, long Rate, int Age), Accumulator>();
         string? loan = null;
         double burnout = 0;
         int burnoutThrough = 0; // last month included in the running burnout of the current loan
 
-        using (var r = db.Reader(sql.ToString(), [.. parameters]))
+        LoanMonthStream.Read(db, filter, row =>
         {
-            while (r.Read())
+            int period = row.Period;
+            if (row.LoanId != loan)
             {
-                ct.ThrowIfCancellationRequested();
-                string loanId = r.GetString(0);
-                int period = r.GetInt32(1);
-                if (loanId != loan)
-                {
-                    loan = loanId;
-                    burnout = 0;
-                    burnoutThrough = YearMonth.AddMonths(r.GetInt32(6), -1);
-                }
-                if (r.IsDBNull(7)) continue;
-                int previous = r.GetInt32(7);
-                if (YearMonth.AddMonths(previous, 1) != period) continue; // gap in the history
-                double rate = r.GetDouble(10);
-
-                // Burnout entering this month: positive incentive accumulated over every earlier month of the loan's life.
-                for (int s = YearMonth.AddMonths(burnoutThrough, 1); s < period; s = YearMonth.AddMonths(s, 1))
-                {
-                    if (Market(s) is double ms) burnout += Math.Max(rate - ms, 0) / 12.0;
-                    burnoutThrough = s;
-                }
-
-                if (from is int f && period < f || to is int t && period > t) continue;
-                if (Market(period) is not double market) continue;
-                string? zbc = r.IsDBNull(4) ? null : r.GetString(4);
-                if (zbc is not null && !ZeroBalanceCodes.IsVoluntary(zbc)) continue;
-                double startUpb = r.GetDouble(8);
-                if (startUpb <= 0) continue;
-
-                int remaining = r.IsDBNull(11) ? 1 : r.GetInt32(11);
-                double scheduled = Amortization.ScheduledPrincipal(startUpb, rate, remaining);
-                double exposure = startUpb - scheduled;
-                if (exposure <= 0) continue;
-                double unscheduled;
-                if (zbc is not null) unscheduled = exposure;
-                else if (r.GetInt64(3) == 1 && r.GetInt64(9) == 1) unscheduled = Math.Max(0, Math.Min(exposure, exposure - r.GetDouble(2)));
-                else unscheduled = 0;
-
-                int age = !r.IsDBNull(5) ? r.GetInt32(5)
-                    : !r.IsDBNull(12) ? r.GetInt32(12) + 1
-                    : YearMonth.MonthsBetween(r.GetInt32(6), period);
-                var key = (period, (long)Math.Round(rate / o.RateBucket), Math.Max(age - 1, 0) / o.AgeBucketMonths);
-                if (!cells.TryGetValue(key, out var a)) cells[key] = a = new Accumulator { Market = market };
-                a.Loans++;
-                if (zbc is not null) a.Payoffs++;
-                a.Start += startUpb;
-                a.Exposure += exposure;
-                a.Unscheduled += unscheduled;
-                a.Rate += exposure * rate;
-                a.Age += exposure * age;
-                a.Burnout += exposure * burnout;
+                loan = row.LoanId;
+                burnout = 0;
+                burnoutThrough = YearMonth.AddMonths(row.FirstPayment, -1);
             }
-        }
+            if (row.Previous is not { } prev) return;
+            if (YearMonth.AddMonths(prev.Period, 1) != period) return; // gap in the history
+            double rate = prev.Rate;
+
+            // Burnout entering this month: positive incentive accumulated over every earlier month of the loan's life.
+            for (int s = YearMonth.AddMonths(burnoutThrough, 1); s < period; s = YearMonth.AddMonths(s, 1))
+            {
+                if (Market(s) is double ms) burnout += Math.Max(rate - ms, 0) / 12.0;
+                burnoutThrough = s;
+            }
+
+            if (from is int f && period < f || to is int t && period > t) return;
+            if (Market(period) is not double market) return;
+            string? zbc = row.ZeroBalanceCode;
+            if (zbc is not null && !ZeroBalanceCodes.IsVoluntary(zbc)) return;
+            double startUpb = prev.Upb;
+            if (startUpb <= 0) return;
+
+            int remaining = prev.RemainingMonths ?? 1;
+            double scheduled = Amortization.ScheduledPrincipal(startUpb, rate, remaining);
+            double exposure = startUpb - scheduled;
+            if (exposure <= 0) return;
+            double unscheduled;
+            if (zbc is not null) unscheduled = exposure;
+            else if (row.UpbReported && prev.UpbReported) unscheduled = Math.Max(0, Math.Min(exposure, exposure - row.Upb));
+            else unscheduled = 0;
+
+            int age = row.LoanAge ?? (prev.LoanAge is int pa ? pa + 1 : YearMonth.MonthsBetween(row.FirstPayment, period));
+            var key = (period, (long)Math.Round(rate / o.RateBucket), Math.Max(age - 1, 0) / o.AgeBucketMonths);
+            if (!cells.TryGetValue(key, out var a)) cells[key] = a = new Accumulator { Market = market };
+            a.Loans++;
+            if (zbc is not null) a.Payoffs++;
+            a.Start += startUpb;
+            a.Exposure += exposure;
+            a.Unscheduled += unscheduled;
+            a.Rate += exposure * rate;
+            a.Age += exposure * age;
+            a.Burnout += exposure * burnout;
+        }, progress, ct);
 
         return cells.OrderBy(kv => kv.Key.Period).ThenBy(kv => kv.Key.Rate).ThenBy(kv => kv.Key.Age)
             .Select(kv =>

@@ -1,0 +1,122 @@
+@page "/analysis"
+@inject Workspace Ws
+@inject NavigationManager Nav
+<PageTitle>Run analysis · qmbs</PageTitle>
+<div class="guide">
+<div class="page-head"><h1>Run analysis</h1>
+<p>Choose a saved configuration. Each run saves a separate result and keeps your builder draft intact.</p></div>
+<fieldset class="ticket" disabled="@Ws.Busy">
+<Card Title="Saved configuration">
+<div class="controls">
+<label class="field" style="flex:1"><span>Configuration</span>
+<select value="@Id" @onchange="Select">
+<option value="">Select a configuration…</option>
+@foreach (var row in Rows)
+{
+    <option value="@row.Id">#@row.Id · @row.Name · @row.Pool · @row.AsOf</option>
+}
+</select></label>
+<a href="/">Build configuration</a>
+</div>
+@if (Rows.Count == 0) { <p>Finish step 5 in the builder to save your first configuration.</p> }
+@if (Selected?.Inputs.Request is { } dto)
+{
+    <p><b>@dto.Collateral.Id</b> · @dto.ValuationDate.ToString("yyyy-MM-dd") · @dto.Market.RateModel.Type · @dto.Simulation.Paths.ToString("N0") paths · OAS @Fmt.Bp(dto.Oas) bp · @(dto.MarketPrices?.TryGetValue(dto.Collateral.Id, out var price) == true ? $"Price {price}" : "No market quote")</p>
+    <p>@dto.Prepayment.Type · @if (dto.Prepayment.Type == "refinance") { <CurveTerms Model="dto.Prepayment" /> }</p>
+    <p>Position @(Defaults.Position?.ToString("N0") ?? "pool face") · Rates ±@Defaults.ShiftBp bp · Faster speed @Defaults.Speed×</p>
+    <button class="btn" @onclick="Edit">Edit a copy in builder</button>
+}
+</Card>
+@if (Error != null) { <p class="alert error">@Error</p> }
+@if (Selected != null)
+{
+    @if (!Selected.Inputs.Request.Structure.Type.Equals("passThrough", StringComparison.OrdinalIgnoreCase))
+    {
+        <button class="btn primary" @onclick="Full">Run full structure valuation</button>
+    }
+    else
+    {
+    <h2>Analysis mode</h2>
+    <div class="guide-options">
+    @foreach (var item in Modes)
+    {
+        <button class="guide-choice" aria-pressed="@(Mode == item.Key ? "true" : "false")" @onclick="() => Choose(item.Key)">
+            <span>@item.Title</span><strong>@item.Question</strong><small>@item.Output</small>
+        </button>
+    }
+    </div>
+    @if (Mode is { } question)
+    {
+        <GuideMethod Step="5" Question="question" />
+        @if (Blocked is { } reason) { <p class="alert warn">@reason</p> }
+        <button class="btn primary" disabled="@(Ws.Busy || Blocked != null)" @onclick="Run">@(Ws.Busy ? "Running…" : "Run " + Modes.Single(m => m.Key == question).Title)</button>
+        @if (Result is { } result)
+        {
+            <TradeOutput Result="result" Question="question" />
+            <div class="controls">
+                <a href="pricer">Valuation details</a><a href="runs">History</a><a href="risk">Risk &amp; scenarios</a><a href="paths">Simulation paths</a>
+                <a href="yield">Price / yield</a><a href="stack">Coupon stack</a><a href="hedge">Hedging</a>
+            </div>
+        }
+    }
+    }
+}
+</fieldset>
+</div>
+@code {
+    private static readonly (TradeQuestion Key, string Title, string Question, string Output)[] Modes =
+    [
+        (TradeQuestion.FairValue, "Fair value", "What is this MBS worth?", "Price per 100 and dollar value at your assumed OAS."),
+        (TradeQuestion.RelativeValue, "Relative value", "Is the dealer offer cheap or expensive?", "Compare implied OAS and price with your benchmark spread."),
+        (TradeQuestion.Rates, "Interest rate risk", "What if rates move?", "Reprice up and down the curve and compare dollar P&L."),
+        (TradeQuestion.Prepayments, "Prepayment risk", "What if borrowers refinance faster?", "Stress prepayment speeds and compare CPR and price."),
+        (TradeQuestion.Hedge, "Hedging", "How can I hedge this position?", "Estimate DV01 and size a swap hedge by tenor.")
+    ];
+    [SupplyParameterFromQuery] public long? Id { get; set; }
+    private List<RunSummary> Rows = [];
+    private PricingRun? Selected;
+    private TradeQuestion? Mode;
+    private TradeResult? Result;
+    private string? Error;
+    private TradeAnalysis Defaults => Selected!.Inputs.ScenarioDefaults ?? Selected.Inputs.Analysis ?? new(TradeQuestion.FairValue);
+    private string? Blocked => Mode switch
+    {
+        TradeQuestion.RelativeValue when Selected!.Inputs.Request.MarketPrices?.GetValueOrDefault(Selected.Inputs.Request.Collateral.Id) is not > 0 =>
+            "Edit a copy and add a market price in step 5 for implied OAS.",
+        TradeQuestion.Hedge when Selected!.Inputs.Request.Risk is not { Compute: true, KeyRateTenors.Count: > 0 } =>
+            "Edit a copy and enable effective risk with key rates in step 5.",
+        _ => null
+    };
+    protected override void OnParametersSet()
+    {
+        Selected = null;
+        Error = null;
+        Choose(null);
+        try
+        {
+            Rows = PricingRun.Search(Ws.DatabasePath, "", 0, -1, configurationsOnly: true);
+            if (Id == null) return;
+            if (!Rows.Any(r => r.Id == Id)) throw new InvalidOperationException("Select an available configuration.");
+            var saved = PricingRun.Load(Ws.DatabasePath, Id.Value);
+
+            Selected = saved;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { Error = e.Message; }
+    }
+    private void Select(ChangeEventArgs e) => Nav.NavigateTo(long.TryParse(e.Value?.ToString(), out long id) ? $"analysis?id={id}" : "analysis");
+    private void Edit() { Ws.LoadRun(Selected!); Nav.NavigateTo("/"); }
+    private void Choose(TradeQuestion? mode) { Mode = mode; Result = null; }
+    private async Task Full()
+    {
+        await Ws.AnalyzeSavedAsync(Selected!, Id!.Value, null);
+        if (Ws.Error == null) Nav.NavigateTo("pricer");
+    }
+    private async Task Run()
+    {
+        var saved = Selected;
+        var mode = Mode;
+        Result = null;
+        await Ws.AnalyzeSavedAsync(saved!, Id!.Value, Defaults with { Question = mode!.Value });
+        if (Ws.Error == null && Selected == saved && Mode == mode) Result = Ws.GuidedResult;
+    }
+}

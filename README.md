@@ -8,17 +8,21 @@ drive it from Python for research. The methodology follows `docs/MBS_Theory.pdf`
 [`docs/qmbs_code_guide.pdf`](docs/qmbs_code_guide.pdf) for the full code guide (LaTeX source in `docs/latex/`,
 rebuild with `scripts/docs.sh`).
 
+## Frontend guide
+
+[Follow the six-step pricing example](docs/QMBS_Frontend_Guide.pdf) from a 100-16 offer to implied OAS and dollar edge. Page 8 covers DTCC lookback and pages 9–10 compare static and dynamic WAC and show how to set up borrower groups in Pool manager. Open the PDF from the sidebar or use the link in each step’s Methodology panel. Rebuild with `scripts/frontend-guide.sh` after updating the screenshots in `docs/latex/frontend/`.
+
 ## Learn the methodology
 
 Follow the [eight-stage learning plan](docs/METHODOLOGY.md) from a single mortgage payment to a reconciled UMBS stress. It connects the theory PDF, tutorial tests and implementation. Read the [production review](docs/PRODUCTION_REVIEW.md) before using scenario prices for portfolio P&L.
 
 ## Compare the rate models
 
-Open **Pricer**, choose `umbs30_g2_synthetic` and press **Price**. Check **Vol calibration** for five-parameter recovery. Switch to Hull–White 1F and use **Replace with synthetic grid** for a separate one-factor recovery test. To compare models on the same observations, keep the grid fixed and apply the same curve and valuation date.
+Open **Pricer**, choose `umbs30_g2_synthetic` and press **Price**. Check **Vol calibration** for five-parameter recovery. Switch to Hull–White 1F and use **Swaption quote source → Synthetic · model test → Generate and use 20 test quotes** for a separate one-factor recovery test. To compare models on the same observations, keep the grid fixed and apply the same curve and valuation date.
 
-Under **Loan data → USD swaption calibration**, download the [historical CME example](https://blog.deriscope.com/index.php/excel-quantlib-swaption-bachelier) or import a dated JSON snapshot. For newer quotes set `Qmbs__SwaptionFeed` to your direct HTTPS JSON endpoint before starting the server. **Update from feed** saves a snapshot. **Use in Pricer** applies it to the current request. Align the curve and valuation date and reprice.
+Under **Loan data → USD swaption calibration**, select **CME Swap Data Repository · CSV or ZIP**. The report defaults to the valuation date capped at today (UTC). Click **Download rates report**, then **Choose CSV or ZIP to preview**. Save eligible paired-trade estimates or import a dated JSON snapshot. For newer quotes set `Qmbs__SwaptionFeed` to your direct HTTPS JSON endpoint before starting the server. **Update from feed** saves a snapshot. **Use in Pricer** applies it to the current request. Align the curve and valuation date and reprice.
 
-For free historical trade reports, open **Free historical USD trades · DTCC**, choose a UTC date and preview the matched pairs. **Save estimated snapshot** stores a research estimate based on equal premiums and a flat annuity assumption. Some dates yield no eligible pairs. See [theory §§14.8–14.10](docs/MBS_Theory.pdf) and [code guide §16.13](docs/qmbs_code_guide.pdf) for the worked example and limitations.
+For free historical trade reports, open **Swaption quote source → DTCC · historical trade estimates**, choose a UTC date and preview the matched pairs. **Save estimated snapshot** stores a research estimate based on equal premiums and a flat annuity assumption. Some dates yield no eligible pairs. See [theory §§14.8–14.10](docs/MBS_Theory.pdf) and [code guide §16.13](docs/qmbs_code_guide.pdf) for the worked example and limitations.
 
 See [theory §§14–15](docs/MBS_Theory.pdf) for the two-factor proofs and agency data definitions, and [code guide §§16.9–16.12](docs/qmbs_code_guide.pdf) for the feed format, calibration checks and cohort filters.
 
@@ -47,12 +51,16 @@ Requirements: .NET SDK 10; Python ≥ 3.12 for the notebooks.
 ## Web front end (Blazor)
 
 `scripts/web.sh` starts an ASP.NET Core Blazor Server app on http://localhost:5285. It runs the same pricing code as
-the CLI, in process, and keeps one working deal per browser session. Every page analyses the deal valued on the
-Pricer page:
+the CLI in process. Each session has one working ticket. Successful guided and Pricer valuations are archived in SQLite. See the [illustrated frontend guide](docs/QMBS_Frontend_Guide.pdf) for screenshots and [database test instructions](run.md#run-the-dynamic-wac-and-hullwhite-2f-pricing-test) for the integration fixture.
 
 | Page | What a trader gets |
 |---|---|
-| Pricer | Deal ticket (template, collateral, quote, curve quotes, Hull–White and calibration, mortgage-rate map, S-curve, simulation and risk settings); price and 32nds, OAS, Z-spread, option cost, effective duration and convexity, WAL, incentive; per-security table for CMOs and strips; key-rate durations; expected cash flows; the curve; the vol-calibration fit; desk notes that flag in/out of the money, negative convexity, option-cost share and Monte Carlo noise |
+| Build configuration | Select the pool, curve, rate model and prepayment assumptions. Apply the S-curve and save simulation, trade and risk inputs to SQLite. |
+| Run analysis | Select a saved configuration. Run fair value, relative value with implied OAS, rate risk, prepayment risk or hedging. Open detailed reports from the result. |
+| Calibrations | Prepare named yield curves, swaption quotes, short-rate models and prepayment curves independently. [Load them by step or remove selected versions](run.md#named-calibrations-and-configuration-flow). |
+| Pool manager | Inspect loan and PMMS coverage, build automatic or manual borrower groups, and save pool revisions. |
+| Valuation details | Last completed valuation including price and 32nds, OAS, Z-spread, option cost, effective duration and convexity, WAL, incentive; per-security table for CMOs and strips; key-rate durations; expected cash flows; the curve; the vol-calibration fit; desk notes that flag in/out of the money, negative convexity, option-cost share and Monte Carlo noise |
+| Saved inputs & results | Save configurations, replay archived valuations, compare results and export standalone requests or full JSON. See [run history](run.md#save-repeat-and-compare-pricing-runs). |
 | Risk & scenarios | Parallel shocks at constant OAS: price/rate profile against the duration-only line, P&L on a position, local duration and convexity, projected 1y CPR; volatility scan (price at constant OAS and OAS at the market price); prepayment-speed scan |
 | Simulation paths | 5–95% and 25–75% fans of the short rate, mortgage rate, CPR and pool factor; sample paths; distribution of per-path prices |
 | Price / yield table | Bond-equivalent yields by price (in 32nds) and PSA speed, with WAL, modified duration, I-spread and 1y CPR per speed, and the static cash-flow schedule |

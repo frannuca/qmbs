@@ -1,0 +1,118 @@
+@using Qmbs.Models
+@implements IDisposable
+@code { [CascadingParameter] public Workspace Ws { get; set; } = default!; }
+
+<div>
+    @if (Rate.Calibrate is { } panel)
+    {
+        var parameters = panel.Mode.ToLowerInvariant() switch { "all" => "all five parameters", "kappasigma" => "κ and σ", _ => "σ" };
+        var count = panel.Swaptions.Count;
+        var coverage = CalibrationPanels.Coverage(panel);
+        var ready = (panel.Rolling == null || panel.QuoteDate == Ws.Dto.ValuationDate) && !(panel.QuoteDate > Ws.Dto.ValuationDate) && coverage is { Nodes: > 0 } c && c.Nodes == count &&
+            (panel.Mode.ToLowerInvariant() switch { "all" => c.SupportsFull, "kappasigma" => c.Nodes >= 2, _ => true });
+        var modelName = Rate.Type == "g2pp" ? "G2++" : "Hull–White 1F";
+        <h3>3 · Fit the model</h3>
+        <button class="btn primary" @onclick="Preview" disabled="@(Busy || !ready)">@(Busy ? "Fitting…" : $"Fit {modelName} to {count} {(count == 1 ? "quote" : "quotes")}")</button>
+        <p class="note">Fit @parameters. @(OnFit.HasDelegate ? "A successful fit saves this step and unlocks Next." : "") Pricing refits unless you freeze the result.</p>
+        @if (CurrentFit is { } f)
+        {
+            <p role="status"><strong>Fit complete</strong> · κ @Fmt.Num(f.Kappa, 5) · σ @Fmt.Bp(f.Sigma, 2) bp
+            @if (f.B is { } b) { <span> · b @Fmt.Num(b, 5) · η @Fmt.Bp(f.Eta, 2) bp · ρ @Fmt.Num(f.Rho, 4)</span> }
+            · @(panel.Rolling == null ? "RMSE" : "Weighted RMSE") @Fmt.Num(f.RmseBp, 3) bp</p>
+            @if (count > 0 && f.ModelVols.Count == panel.Swaptions.Count)
+            {
+                <VolatilityFit @key="f" Panel="panel" Fit="f" ModelName="@modelName" />
+                <details>
+                <summary>Quote errors · @count nodes</summary>
+                <table class="mini">
+                    <thead><tr><th>Expiry</th><th>Tenor</th><th>Quoted bp</th><th>Model bp</th><th>Error bp</th></tr></thead>
+                    <tbody>
+                        @for (int i = 0; i < panel.Swaptions.Count; i++)
+                        {
+                            var q = panel.Swaptions[i];
+                            double model = f.ModelVols[i] * 1e4;
+                            <tr><td>@q.Expiry</td><td>@q.Tenor</td><td>@Fmt.Num(q.NormalVolBp, 1)</td><td>@Fmt.Num(model, 1)</td><td>@Fmt.Num(model - q.NormalVolBp, 1)</td></tr>
+                        }
+                    </tbody>
+                </table>
+                </details>
+            }
+            @if (panel.Mode == "all" && f.Rho is double rho && Math.Abs(rho) >= .989)
+            {
+                <p class="alert warn">Correlation is near the ±0.99 calibration limit. The two factors may offset each other. Inspect quote errors and compare a κ and σ fit before using these parameters.</p>
+            }
+            <p class="note">RMSE is the typical difference between model and quoted volatility in basis points.</p>
+            <button class="btn" @onclick="Freeze">Freeze fitted values and edit</button>
+        }
+    }
+    else
+    {
+        <p>Fixed parameters. Pricing uses the values above without refitting.</p>
+        @if (Ws.SavedPanel is { } saved && saved.Model == Rate && Rate.Type != "vasicekToy")
+        {
+            <button class="btn" @onclick="Restore">Restore @saved.Panel.Swaptions.Count quotes for fitting</button>
+        }
+    }
+    @if (Error is not null && Stamp == DealTemplates.ToJson(Ws.Dto)) { <p class="error">@Error</p> }
+</div>
+@code {
+    [Parameter, EditorRequired] public RateModelDto Rate { get; set; } = default!;
+    [Parameter] public EventCallback OnFit { get; set; }
+    private bool Busy;
+    private string? Error, Stamp;
+
+    /// <summary>The fit for the request as it stands now (the guided analysis's Save runs the same fit).</summary>
+    private HullWhiteCalibration? CurrentFit => Ws.RateFit is { } r && r.Stamp == DealTemplates.ToJson(Ws.Dto) ? r.Fit : null;
+    private HullWhiteCalibration? Fit => CurrentFit;
+
+    /// <summary>Fits the rate model to the request's swaption quotes; shared with the guided analysis's Save step.</summary>
+    public static async Task<HullWhiteCalibration?> FitAsync(Workspace ws)
+    {
+        var dto = DealTemplates.Clone(ws.Dto);
+        string stamp = DealTemplates.ToJson(dto);
+        var fit = await Task.Run(() => RequestMapper.BuildRateModel(dto, RequestMapper.BuildCurve(dto)).Calibration);
+        if (fit is not null)
+        {
+            ws.RateFit = (stamp, fit);
+            ws.NotifyChanged();
+        }
+        return fit;
+    }
+
+    protected override void OnInitialized() => Ws.Changed += Refresh;
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Ws.Changed -= Refresh;
+    private async Task Preview()
+    {
+        Busy = true;
+        Error = null;
+        try
+        {
+            Stamp = DealTemplates.ToJson(Ws.Dto);
+            if (OnFit.HasDelegate) await OnFit.InvokeAsync();
+            else await FitAsync(Ws);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+        finally { Busy = false; }
+    }
+
+    private void Freeze()
+    {
+        if (Fit is not { } f || Rate.Calibrate is null) return;
+        Ws.SavedPanel = (Rate, Rate.Calibrate);
+        Rate.Kappa = f.Kappa;
+        Rate.Sigma = f.Sigma;
+        Rate.B = f.B ?? Rate.B;
+        Rate.Eta = f.Eta ?? Rate.Eta;
+        Rate.Rho = f.Rho ?? Rate.Rho;
+        Rate.Calibrate = null;
+        Ws.MarkEdited();
+    }
+
+    private void Restore()
+    {
+        Rate.Calibrate = Ws.SavedPanel!.Value.Panel;
+        if (Rate.Type != "g2pp" && Rate.Calibrate.Mode == "all") Rate.Calibrate.Mode = "kappaSigma";
+        Ws.MarkEdited();
+    }
+}

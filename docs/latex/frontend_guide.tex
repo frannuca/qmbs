@@ -1,0 +1,257 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=20mm,top=21mm,bottom=22mm,headheight=15pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{helvet,amsmath,graphicx,xcolor,fancyhdr,booktabs,tabularx,microtype}
+\renewcommand{\familydefault}{\sfdefault}
+\definecolor{ink}{HTML}{172F42}
+\definecolor{sea}{HTML}{006F67}
+\definecolor{mist}{HTML}{EAF5F3}
+\definecolor{slate}{HTML}{465D6F}
+\usepackage[colorlinks=true,linkcolor=sea,urlcolor=sea,pdftitle={QMBS | Frontend guide},pdfauthor={QMBS}]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{sea}\bfseries QMBS \quad / \quad FRONTEND GUIDE}
+\fancyhead[R]{\small\color{slate}Agency MBS \quad \textbullet\quad Guided analysis}
+\fancyfoot[L]{\small\color{slate}Illustrative inputs \enspace / \enspace USD per 100 of current face}
+\fancyfoot[R]{\small\color{sea}\bfseries\thepage}
+\renewcommand{\headrulewidth}{0pt}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.25}
+\newcommand{\screen}[3]{\clearpage\phantomsection\pdfbookmark[1]{#2}{#1}\label{#1}
+{\small\bfseries\color{sea}#3\par}\vspace{1mm}{\fontsize{23}{27}\selectfont\bfseries #2\par}\vspace{1mm}}
+\newcommand{\sub}[1]{\par\vspace{2mm}{\large\color{sea}\bfseries #1\par}}
+\newcommand{\shot}[2][0.92]{\par\vspace{1mm}\centerline{\includegraphics[width=#1\linewidth]{frontend/#2.png}}\vspace{1mm}}
+\newcommand{\checkit}[1]{\par\vfill\begingroup\setlength{\fboxsep}{9pt}\colorbox{mist}{\parbox{\dimexpr\linewidth-18pt}{\color{ink}#1}}\endgroup}
+\newcommand{\ui}[1]{\textbf{#1}}
+\newcommand{\go}[2]{\hyperref[#1]{\textbf{#2} (p.~\pageref*{#1})}}
+\begin{document}
+\color{ink}\raggedright
+\screen{start}{Price a pass-through in six steps}{START HERE \quad / \quad CHOOSE A QUESTION}
+Open \ui{Guided analysis}. For a first run choose \ui{Relative value}. You will compare a dealer offer of 100-16 with the value of a \$10 million UMBS position at a comparable option-adjusted spread (OAS) of 120 basis points. The example runs without any downloads.
+\shot[1]{questions}
+\sub{Which question matches your decision?}
+\begin{tabularx}{\linewidth}{@{}p{3.7cm}X@{}}
+\toprule
+\ui{Mode}&\ui{What you supply and what QMBS computes}\\\midrule
+Fair value & Supply an assumed OAS. The run clears a dealer quote and values the projected payments at that spread.\\
+Relative value & Enter the offer and a comparable OAS. Solve the spread implied by the offer and compare the two prices.\\
+Interest rate risk & Choose a parallel move in bp. Reprice up and down, allowing borrowers to respond to the new rates.\\
+Prepayment risk & Set faster speed to $1.25$ to compare $0.80$, $1.00$ and $1.25$ times base speed at the same OAS.\\
+Hedging & Enter the face you own. Estimate dollar exposure to one basis point and size indicative swaps by tenor.\\\bottomrule
+\end{tabularx}
+\sub{Follow the numbered tabs}
+\go{security}{Security} \enspace / \enspace \go{curve}{Curve} \enspace / \enspace \go{rates}{Rate model}\\
+\go{prepay}{Prepayment} \enspace / \enspace \go{review}{Review} \enspace / \enspace \go{results}{Results}
+
+For historical inputs see \go{rolling}{DTCC lookback}. For borrower groups see \go{dynamic}{Dynamic WAC}. For the other screens see \go{desk}{Desk reference}.
+\checkit{\ui{Save before Next.} Steps 1--4 check the inputs and unlock the next tab. Editing a saved step clears downstream checks. A check mark records progress in the session. Use \ui{Save configuration} in Review to keep a copy.}
+
+\screen{security}{Identify the security and quote}{01 \quad / \quad SECURITY}
+In \ui{Example templates} choose \texttt{umbs30\_hullwhite}. Selecting a different template replaces the request. Keep \ui{Valuation date} at 18 December 2026 and \ui{Structure} at pass-through. The pool ID is a local example label. Entering a CUSIP does not retrieve a disclosure.
+\shot[.85]{terms}
+\sub{Enter the offer and the benchmark}
+Set \ui{Market price} to 100-16 or 100.50. Sixteen thirty-seconds equal half a price point. Set \ui{Comparable OAS} to 120 bp. Leave \ui{Position face} blank to use the pool's \$10 million balance. A position scales the dollars you own without changing the per-100 price.
+\sub{Read the collateral}
+Borrowers pay a weighted-average coupon (WAC) of 6.25\%. Investors receive 5.50\% after the fee strip. The first month's investor interest is
+\[
+  \$10{,}000{,}000\times0.055/12=\$45{,}833.33 .
+\]
+WAM is 352 months remaining. WALA is 8 months since origination on average. A 24-day delay moves receipts later. Leave \ui{Dynamic WAC} off for this aggregate template.
+\sub{To value a different pool}
+In \ui{Pool manager}, select \ui{Create pool} and choose a disclosure or a loan database proxy. For a disclosure, current face equals original face times factor. For a proxy, first-payment vintage selects borrowers and pool month selects surviving balances. Preview, save to the database and choose \ui{Price in guided analysis}. Recheck the quote and position.
+\checkit{\ui{Save security} then \ui{Next · Curve}. A vintage alone does not identify a security. Confirm the agency, coupon, pool month and outstanding balance.}
+
+\screen{curve}{Build the discount curve}{02 \quad / \quad CURVE}
+For the example, keep the twelve request quotes and click \ui{Preview zero rates}. Compare the four displayed rates with this screen. Switching to FRED changes the calculation and the later example results.
+\shot{curve}
+\sub{What a zero rate measures}
+The discount factor $P(0,T)$ is the present value of one dollar paid in $T$ years. A continuously compounded zero rate satisfies
+\[
+ z(T)=-\ln P(0,T)/T,\qquad P(0,T)=e^{-z(T)T}.
+\]
+The example's 10-year zero of 3.706\% implies about \$0.6903 today for a dollar in ten years. A coupon bond yield is a different quantity. Bootstrapping solves discount factors from short to long maturities so each input instrument reprices.
+\sub{Alternative run with FRED}
+Open \ui{Loan data \& speeds}, select a history start date before valuation and click \ui{Fetch from FRED}. Include earlier months if fitting refinancing or estimating prior burnout. Return to \ui{Curve} and choose \ui{Load FRED from database}. Inspect the observation dates.
+ 
+QMBS treats Treasury quotes through one year as deposits and longer maturities as semiannual par instruments. It interpolates log discount factors by default. The initial mortgage spread equals the Freddie Mac 30-year survey rate (PMMS) less the 10-year zero when available. A Treasury curve is a proxy for a swap discounting curve.
+\checkit{\ui{Save curve} then \ui{Next · Rate model}. Confirm whether the active curve uses example quotes or database observations. Copy FRED quotes for editing only if you want to disconnect the live database reference.}
+
+\screen{rates}{Fit interest-rate volatility}{03 \quad / \quad RATE MODEL}
+Keep \ui{Current · Request quotes}. Select \ui{Hull--White 1F} and $\kappa$ \ui{and} $\sigma$. Click \ui{Fit Hull--White 1F to 6 quotes}. A successful fit saves this step.
+\shot[.77]{fit}
+\sub{Read the fit}
+Blue dots show quoted normal volatility and orange dots show the fit at each expiry. For multiple swap tenors, select a column in \ui{Full surface} to plot it. Switch between quoted, fitted and signed errors in bp. Blank cells have no quote. Expand \ui{Quote errors} for the table.
+
+Mean reversion $\kappa$ controls how quickly shocks decay. Volatility $\sigma$ scales the shocks. The example recovers $\kappa=0.04570$ per year and $\sigma=125.38$ bp per square root year. Each error is model minus quoted normal volatility. Their root mean square is 0.395 bp.
+ 
+For an at-the-money swaption the Bachelier premium is $N A\nu\sqrt{T/(2\pi)}$, where $N$ is notional, $A$ the swap annuity, $T$ expiry and $\nu$ normal volatility. QMBS prices the option in the rate model, converts it to normal volatility and minimizes volatility errors.
+\sub{Select what is fitted}
+One node supports $\sigma$ only. Two distinct nodes permit a joint fit. G2++ adds mean reversion $b$, volatility $\eta$ and correlation $\rho$. Fitting all five needs at least five distinct pairs spanning multiple expiries and tenors. For a controlled test, use \ui{Synthetic · model test}. For historical estimates see page 8.
+\checkit{\ui{Next · Prepayment}. Leave calibration on to refit when pricing. \ui{Freeze fitted values and edit} switches to fixed inputs. After an edit, fit again or save fixed inputs.}
+
+\screen{prepay}{Project principal repayments}{04 \quad / \quad PREPAYMENT}
+Keep \ui{Refinance S-curve} for the example. The mortgage rate on each path is the model ten-year yield plus 180 bp. With today's illustrative zero of 3.706\%, the initial mortgage rate is about 5.506\%. A 6.25\% borrower has about 74.4 bp of refinancing incentive.
+\shot[.84]{prepayment}
+\sub{How the fields change cash flows}
+\ui{Turnover} is baseline annual prepayment from moving or other causes. \ui{Refi max} is the extra refinance component. At the 75 bp \ui{Midpoint} the logistic component is half its maximum before adjustments. \ui{Slope} controls sensitivity to incentive. The \ui{Ramp} phases in borrower activity over 30 months. Seasonality adjusts turnover. Burnout reduces refinancing after repeated opportunities.
+ 
+Annual conditional prepayment rate (CPR) becomes single monthly mortality (SMM). For a 6\% CPR, approximately 0.514\% of principal remaining after scheduled amortization prepays each month.
+\[
+ \mathrm{SMM}=1-(1-\mathrm{CPR})^{1/12}.
+\]
+\sub{Fit a historical cohort instead}
+In \ui{Loan data \& speeds}, filter comparable loans and click \ui{Analyze cohort}. A saved loan pool can also use \ui{Load pool history}. Click \ui{Fit S-curve to history}. Check the months, convergence and CPR error before \ui{Apply fit and edit}. See \go{historyfit}{the two fit charts}.
+\checkit{\ui{Save prepayment} then \ui{Next · Review}. Keep the example's zero initial burnout for reproduction. With seasoned collateral, estimate prior exposure or supply a supported value.}
+
+\screen{review}{Set simulation and risk controls}{05 \quad / \quad REVIEW}
+Confirm 100.50 for the offer, 120 bp for comparable OAS, the pool ID and the valuation date. The current-input summary should show Hull--White, six quotes, refinance and 8,192 paths.
+\shot[.9]{review}
+\sub{What QMBS simulates}
+For each monthly step, simulate rates, form a refinancing rate and project scheduled principal, prepayments and investor interest. For each path, discount cash flows at the path rate plus the option-adjusted spread $s$. Average present values and divide by current face to quote per 100.
+\[
+ P(s)=\frac{100}{B_0 M}\sum_{m=1}^{M}\sum_t
+ C_{m,t}\,D_{m,t}(s).
+\]
+$B_0$ is current pool face and $M$ is path count. $D$ includes payment delay. Continuous discounting compounds at $e^{-(r+s)\Delta t}$ each step. Simple discounting uses $1/[1+(r+s)\Delta t]$.
+\sub{Keep the comparison reproducible}
+Keep the seed at 20261219. Antithetic paths pair opposite shocks to reduce sampling noise. Increase paths to check price stability. A fourfold increase typically halves Monte Carlo standard error. It cannot correct a biased prepayment assumption.
+ 
+Enable \ui{effective risk}. The 25 bp risk shift controls local duration and convexity. The 2, 5, 10 and 30 year key rates isolate curve exposures. The parallel move in Trade terms is a separate scenario size.
+\checkit{\ui{Run analysis}. For a relative-value run, the solver searches for the OAS that makes the simulated price equal the offer. A second valuation uses your comparable spread.}
+
+\screen{results}{Reconcile model value and offer}{06 \quad / \quad RESULTS}
+With the example inputs, the model values the pass-through at 100.8714 per 100 against an offer of 100.5000. This is a controlled software example. Prices can change with the seed, build or inputs.
+\shot[.9]{results}
+\sub{Reconcile the two spreads}
+Look under \ui{Offer} for \ui{Implied OAS}. \ui{Fair price} uses 120 bp. The \ui{implied OAS} of 127.9 bp reproduces the offer. A wider implied spread is consistent with a lower offered price. The difference is 7.9 bp on this curve.
+\[
+ \mathrm{Edge}=(P_{\mathrm{fair}}-P_{\mathrm{offer}})\times
+ \mathrm{position\ face}/100 .
+\]
+The model value is \$10,087,139 versus \$10,050,000 at the offer. The difference is \$37,139 before financing and trading costs. Displayed prices are rounded. QMBS calculates dollar values at full precision.
+\sub{Read risk at the correct spread}
+The base risk uses the implied OAS. WAL of 6.30 years is the principal-weighted repayment time. Effective duration of 5.29 implies a local price decline of about 0.529\% for a 10 bp rise, before convexity. Negative convexity here reflects an asymmetric response to rates.
+ 
+Choose \ui{Full valuation} for detailed analytics. Open \go{history}{Pricing runs} to compare archived results or download the complete record with the guided analysis settings.
+\checkit{\ui{Check your result.} If prices differ, confirm the template, 120 bp comparable OAS, six request quotes, zero initial burnout and seed. A FRED or DTCC run uses different assumptions.}
+
+\screen{rolling}{Use historical swaption estimates}{DATA \quad / \quad ALTERNATIVE TO THE SIX EXAMPLE QUOTES}
+Set valuation first. On \ui{Rate model} choose \ui{DTCC · rolling lookback}. For 18 December 2026 the tested window found 35 distinct nodes from 14 contributing weekdays. Report availability varies.
+\shot[.73]{rolling}
+\sub{Build, inspect, then apply}
+Choose \ui{Download missing days and preview} to cache available daily estimates. Use \ui{Preview saved days only} for an offline run. Review daily gaps and quote ages, select \ui{Save rolling snapshot}, then \ui{Use 35 quotes for calibration} if your count matches. Choose the model and parameters, then click \ui{Fit}.
+ 
+The newest observation wins per expiry duration and swap tenor. At age $a$ weekdays and half-life $h$, weight is $2^{-a/h}$. A ten-weekday-old node gets 25\% weight for $h=5$. Missing weekdays count toward age. The weighted fit uses a historical proxy. Rebuild after changing valuation.
+\sub{For one report}
+Select DTCC or CME Swap Data Repository. Download the dated file, choose a CSV or ZIP, inspect matched pairs and save the estimated snapshot. Apply it explicitly. Equal-premium USD European OIS call and put pairs give indicative ATM estimates. The December 18 CME file had no USD legs. The DTCC file yielded four nodes.
+To delete a saved snapshot, choose \ui{Saved snapshots · database}, check the date and source, then \ui{Remove snapshot} and \ui{Confirm removal}. Requests keep their copied quotes.
+\checkit{\ui{Check fit quality.} A G2++ example with 35 nodes reached $\rho\approx-0.99$ and 31.025 bp weighted error. Compare a reduced fit and inspect residuals. More observations alone cannot guarantee stable parameters.}
+
+\screen{dynamic}{Static versus dynamic WAC}{COLLATERAL \quad / \quad A SECOND WORKED EXAMPLE}
+Choose \ui{Fair value}. In \ui{Security} open \ui{Example templates} and select \texttt{umbs30\_dynamic\_wac}. This replaces the request. Keep the 50 bp OAS, 4,096 paths and fixed Hull--White settings. Save each step and run the analysis.
+\sub{What changes in the input data?}
+\begin{tabularx}{\linewidth}{@{}Xrrrr@{}}
+\toprule
+\ui{Representation}&\ui{Balance}&\ui{Rate}&\ui{Term left}&\ui{Age}\\\midrule
+Static pool & \$1,000,000 & 6.50\% &330 months&30 months\\
+Dynamic group A & \$500,000 & 6.00\% &360 months&0 months\\
+Dynamic group B & \$500,000 & 7.00\% &300 months&60 months\\\bottomrule
+\end{tabularx}
+
+Static projects a single representative borrower. Dynamic projects each group separately using its own incentive, amortization, age and burnout. Opening balances $B_{j,t}$ determine the surviving pool rate
+$\mathrm{WAC}_t=\sum_j B_{j,t}c_j/\sum_j B_{j,t}$. If A owes \$500,000 and B owes \$250,000, the weighted rate is 6.33\%. This arithmetic example illustrates a change of mix. Investor interest still uses 5.50\%.
+\shot[.66]{survival}
+\sub{Verify on screen}
+Open \ui{Simulation paths} and click \ui{Simulate}. The chart averages opening WAC across paths with remaining principal. To compare, return to Security, turn off Dynamic WAC, save again and rerun. The template contains the matching aggregate inputs.
+ 
+At 50 bp OAS the static run priced at 102.2373 with 4.34 years WAL. Dynamic priced at 102.8940 with 5.34 years WAL. This difference includes dispersion in term and age. The direction can change for other pools.
+\checkit{\ui{Why groups?} A pool where every borrower pays 6.50\% has the same starting WAC as the mixed pool. Even if half those borrowers leave, their average remains 6.50\%. Build your own groups on \go{groups}{the next page}.}
+
+\screen{groups}{Set up a Dynamic WAC pool}{POOL MANAGER \quad / \quad CREATE AND REUSE BORROWER GROUPS}
+Open \ui{Pool manager} and select \ui{Dynamic WAC pool}. The default is \ui{Automatic · loan database}. Choose the agency, first-payment vintage and original term. Blank pool month finds the latest active month. Check that month against valuation.\par
+\begin{minipage}[t]{.37\linewidth}\vspace{0pt}
+\includegraphics[width=\linewidth]{frontend/automatic.png}
+\end{minipage}\hfill
+\begin{minipage}[t]{.59\linewidth}\vspace{0pt}
+\textbf{\color{sea}Generate borrower groups}\par
+The defaults group loans by 25 bp note-rate bands, 12-month age bands and exact remaining months. Clear an interval to disable that dimension. Clear all three for one group with no borrower selection effect. Use \ui{Reset intervals} to restore defaults.
+\par\medskip
+Each group retains its balance-weighted note rate. Age and remaining term are balance-weighted and rounded to months. Wider term intervals can change the final projected payment date.
+\par\medskip
+\ui{Data availability} checks matching loans and monthly PMMS coverage. After importing data, select \ui{Refresh data status}. Leave burnout blank to estimate prior exposure from PMMS. Zero deliberately resets it. Enter the investor coupon once or leave it blank to use WAC less the fee strip.
+\par\medskip
+\textbf{\color{sea}Preview and save}\par
+Select \ui{Generate borrower groups}. Check active loans, face, WAC, WAM, WALA and the rate distribution. See the \go{cohortchart}{cohort chart} and expand \ui{Dynamic WAC} for individual groups. The illustration uses test data. Select \ui{Save to database} to keep the settings and groups together.
+\par\medskip
+\textbf{\color{sea}Manual groups · advanced}\par
+For explicit borrower data, select this option under \ui{Grouping method}. Enter an investor coupon. Select \ui{Add group} or \ui{Load two-group example}, then \ui{Preview pool}. Enter each group's current balance, rate, remaining term, age and prior exposure.
+\end{minipage}
+\checkit{\ui{Price this snapshot.} Set valuation and select \ui{Price in guided analysis} or \ui{Open in Pricer}. The groups are frozen in the revision. Check the retained market, rate model and prepayment settings. The new pool clears the old market quote and position.}
+
+\screen{desk}{Where to go next}{REFERENCE \quad / \quad OTHER SCREENS AND CHECKS}
+\sub{Prepare and preserve the inputs}
+\ui{Loan data \& speeds.} Import agency origination and monthly performance data. Origination describes the original contract. Performance identifies surviving loans and current unpaid balances. Select agency, first-payment year, term and a note-rate range. Review active counts before aggregating. If the pool month has no survivors, check coverage, month and filters.
+ 
+\ui{Pool manager.} Use a saved revision to reproduce the collateral. Preview the balance, investor coupon, WAC, WAM and WALA before saving. Refresh from DB rebuilds the proxy. Verify the revision and quote when switching pools.
+ 
+\ui{Request JSON.} Use \ui{Apply} after editing and \ui{Download} to save. Use decimal rates in JSON unless the property indicates bp. The screen value 5.5\% corresponds to 0.055. A spread of 120 bp corresponds to 0.012. Protect local credentials and keep them outside request files.
+\sub{Investigate a completed valuation}
+\ui{Pricer.} Use the full ticket for pass-throughs, interest-only and principal-only strips, or collateralized mortgage obligations. Read model price, OAS, static Z-spread and the difference attributed to the option. Reprice after changes.
+ 
+\ui{Risk \& scenarios.} Compare shocked values at fixed base OAS. Rising rates can slow refinancing, extend principal life and increase exposure. Compare duration, convexity and dollar changes together.
+ 
+\ui{Simulation paths.} Inspect rate, mortgage, CPR and balance bands. Their width describes path dispersion. The standard error of the mean price answers a different question about numerical precision.
+ 
+\ui{Price / yield table.} Compare bond-equivalent yields across prices and fixed prepayment assumptions. Static yields use a specified cash-flow projection and omit stochastic option valuation.
+ 
+\ui{Coupon stack.} Compare synthetic representative pools at a common spread. Higher coupons change both income and the refinancing incentive. Switch to static WAC for this analysis.
+ 
+\ui{Hedging.} Check face and key-rate exposure. Approximate dollar sensitivity to a one bp decline is duration times market value times 0.0001. Divide each bucket's dollar sensitivity by swap annuity times 0.0001 for an indicative hedge. Positive sizes pay fixed. Review basis and convexity separately.
+\checkit{\ui{Further reading.} MBS Theory covers the equations. The Code Guide maps inputs to implementation. See \texttt{docs/sql/dtcc\_swaptions.sql} to inspect stored volatility observations and weights.}
+\screen{history}{Save and compare pricing runs}{REFERENCE \quad / \quad PRICING RUNS}
+In Review or Pricer, enter a name and click \ui{Save configuration} to store inputs before pricing. Successful valuations automatically add a result to the same SQLite database. The example below shows one configuration and one completed analysis.
+\shot[1]{runs}
+\sub{Reproduce a valuation}
+Select \ui{View}, then \ui{Run again}. QMBS creates a separate result using the stored curve quotes, mortgage spread, swaption panel, collateral and simulation seed. Active calibration runs again. Retain the original report to check for differences after model upgrades.
+\sub{Change one assumption}
+Choose \ui{Duplicate run}, then \ui{Load configuration}. Loading replaces the current ticket. Change the assumption and run the analysis again. To use more recent observations, explicitly load a new curve and swaption panel.
+\sub{Compare two results}
+Click \ui{View} on the first record and \ui{Compare} on the second. The difference is first minus second. In Relative value, compare fair prices at the same benchmark OAS. Base risk uses the offer-implied OAS. For multiple securities, verify the name shown in the comparison and inspect \ui{All securities}.
+\sub{Choose an export}
+\ui{Export request JSON} saves the standalone pricing request for the CLI or Request JSON. \ui{Export full JSON} includes the question, position, market observations, calibration and results when available. Use \ui{Inspect saved JSON} to review the complete record.
+\checkit{\ui{Delete run} requires confirmation. Removing a record leaves the source data, other runs and duplicate configurations intact.}
+\screen{cohortchart}{Read the borrower cohort chart}{REFERENCE \quad / \quad DYNAMIC WAC}
+Choose \ui{Generate borrower groups} in Pool manager, or open a saved dynamic pool. The chart shows the composition of the selected pool month. This illustration uses test data.
+\shot[.68]{cohorts}
+\sub{What does a bubble represent?}
+Each bubble represents a group. Its horizontal position is the group's balance-weighted note rate. Larger bubbles represent more principal. Blue groups are below the pool WAC of 5.106\%. Orange groups are at or above it.
+\sub{Compare groups}
+Choose \ui{Remaining term}, \ui{Loan age} or \ui{Share of face} for the vertical axis. In this example all groups have the same age and term, so the chart opens on share of face. Select a bubble to inspect balance and prior refinancing exposure.
+\checkit{\ui{Overlapping bubbles.} Use \ui{Inspect group} to select any group by number. Match the number to the borrower group table for that revision.}
+\screen{historyfit}{Check the historical S-curve}{REFERENCE \quad / \quad PREPAYMENT}
+In Prepayment choose \ui{Load pool history} for a saved database pool. Click \ui{Fit S-curve to history}. The example below uses a test cohort. The 34 observations here are monthly loan performance observations, independent of the swaption count in Rate model.
+\shot[.58]{scurve}
+\sub{Read the two charts together}
+The upper chart compares fully seasoned responses. Vertical lines mark the observed incentive range. The lower chart uses actual monthly ages and seasonal factors. Check the gap between observed and fitted CPR, especially where turnover or refinancing changes sharply. The historical approximation omits burnout. Pricing applies it by borrower group.
+\checkit{Choose \ui{Apply fit and edit} to use a converged fit. The label \ui{refinance} identifies the model family alone. Verify the four parameter values before saving.}
+
+\screen{scenarios}{Find implied OAS and run scenarios}{REFERENCE \quad / \quad TRADE TERMS AND RESULTS}
+\sub{Where is the implied spread?}
+In \ui{Relative value}, enter the market price under Trade terms. An offer of 100-16 is 100.50 per 100 of current principal. Supply a separate comparable OAS. Run analysis and read \ui{Results $\rightarrow$ Offer $\rightarrow$ Implied OAS}. In the illustrative example the offer implies 127.9 bp. At a comparable 120 bp the fair price is 100.8714.
+
+In \ui{Pricer $\rightarrow$ Quote}, add the security if needed and enter 100.50. Click \ui{Price}. Look for \ui{solved from price} in the OAS tile or read the OAS bp column. An unquoted security uses the input spread. A Fair value run clears the quote.
+\sub{What does Faster speed change?}
+Choose \ui{Prepayment risk} and set \ui{Faster speed} to $m=1.25$. The guided run compares $1/m$, 1 and $m$. With 6.5\% turnover and 40\% refi maximum the inputs become
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule Scenario & Speed & Turnover & Refi maximum\\\midrule
+Slower & $0.80\times$ & 5.20\% & 32\%\\
+Base & $1.00\times$ & 6.50\% & 40\%\\
+Faster & $1.25\times$ & 8.125\% & 50\%\\\bottomrule
+\end{tabular}
+\end{center}
+The midpoint and slope stay fixed. One-year CPR annualizes pooled monthly prepayments relative to exposed balances. It can change by a different proportion. For a wider scan enter \ui{0.5:2:0.25} under \ui{Risk \& scenarios $\rightarrow$ Speed multipliers} for 0.50 through 2.00 in steps of 0.25.
+\sub{Read the price and position change}
+Each scenario uses the base OAS. On position face $F$, the change in dollars is $F(P_{\rm scenario}-P_{\rm base})/100$. For example, a fall from 101.20 to 100.90 on \$10 million gives a loss of \$30,000.
+\checkit{For \ui{Interest rate risk}, a 50 bp parallel move runs $-50$, 0 and $+50$ bp. The separate Review risk shift sets the duration and convexity calculation.}
+\end{document}

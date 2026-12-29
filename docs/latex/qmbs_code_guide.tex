@@ -157,7 +157,7 @@ src/Qmbs.Requests & The JSON request schema (\code{RequestDto}) and \code{Reques
 src/Qmbs.Desk & Desk analytics on a valued deal: scenario scans, path statistics, coupon stack, price/yield table, hedging, deal notes, empirical S-curve and its fit (§\ref{sec:web}). \\
 src/Qmbs.Web & Blazor Server front end (§\ref{sec:web}). \\
 src/Qmbs.Cli & The \code{qmbs} executable and the \code{qmbs data} commands. \\
-tests/Qmbs.Tests & xUnit suite (213 tests): theorems as tests, numerics, models, kernel determinism, pricing invariants; \code{Tutorial/} holds the 18-concept learning path (103 tests, §\ref{sec:tutorial}). \\
+tests/Qmbs.Tests & xUnit suite: theorems as tests, numerics, models, kernel determinism, pricing invariants; \code{Tutorial/} holds the 18-concept learning path (103 tests, §\ref{sec:tutorial}). \\
 notebooks/ & Five research notebooks, \code{qmbs\_nb.py} (CLI driver and in-process kernel binding via pythonnet), requirements. \\
 examples/ & Request files; all market data in them is \textbf{illustrative} (\code{db\_cohort.json} reads real data from the loan database). \\
 data/ & Default location of the loan database \code{qmbs.db}; git-ignored (agency data may not be redistributed). \\
@@ -1175,7 +1175,7 @@ so OAS from such a request is a spread to Treasuries, the usual agency MBS conve
 \item \textbf{Mortgage-rate spread.} \code{MortgageSpread} (line 57) is $s = \text{PMMS}_{30} - y_{10}(0)$, where
 $y_{10}(0)$ is the curve's 10-year zero yield. With $x_0=0$ this is exactly the model's 10-year yield in
 \code{MortgageRateModel} (§\ref{sec:fit}), so today's simulated mortgage rate equals the observed PMMS rate.
-\item \textbf{Volatility.} Loan data offers the CME archive, JSON quotes and DTCC trade estimates. See Sections~\ref{sec:feeds} and~\ref{sec:dtccdesk}.
+\item \textbf{Volatility.} Loan data offers CME SDR and DTCC trade estimates and dated JSON quotes. See Sections~\ref{sec:feeds} and~\ref{sec:dtccdesk}.
 \end{itemize}
 
 \subsection{Performance and operations}
@@ -1259,7 +1259,7 @@ variance of $\sum r\Delta t$), not from Monte Carlo noise. Both effects are insi
 
 \subsection{Running tests}
 \begin{lstlisting}[language=bash,numbers=none]
-dotnet test Qmbs.slnx                                        # all 213 tests
+dotnet test Qmbs.slnx                                        # includes database integration
 dotnet test Qmbs.slnx --filter FullyQualifiedName~TheoryTests
 dotnet test Qmbs.slnx --filter FullyQualifiedName~Tutorial   # the learning path
 $Q bench examples/umbs30_hullwhite.json --paths 64000        # kernel throughput + determinism
@@ -1469,9 +1469,14 @@ or the existing database filter. \code{RequestMapper.BuildPool} constructs
 \code{MortgagePool.FromCohorts}; each cohort carries balance, note rate,
 remaining term, age and initial burnout. The pool WAC, WAM and WALA are
 derived, and \code{ProjectionMonths} is the maximum term. The database
-builder uses 25 bp coupon buckets, exact remaining term and annual age
-buckets, retaining actual balance-weighted note rates and historical
-burnout. The aggregate branch remains the default.
+builder uses \code{BorrowerGrouping} with defaults of 25 bp for rate,
+12 months for age and one month for remaining term. Set
+\code{collateral.fromDatabase.grouping} fields \code{rateBp},
+\code{ageMonths} and \code{termMonths} for live requests. Explicit JSON null disables one dimension. Omitted fields retain defaults. With all dimensions disabled there is one group. Pool Manager
+defaults new dynamic pools to automatic grouping. Each pool revision
+keeps its intervals and generated groups. Rate and burnout are weighted
+by current balance, as are age and term before whole-month rounding.
+The aggregate branch remains the default for static WAC.
 
 \code{ManagedKernel.SimulatePath} shares the same OU states across all
 cohorts, using independent balance and burnout vectors. It precomputes

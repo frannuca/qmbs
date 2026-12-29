@@ -2,9 +2,9 @@
 \section{From FRED yields to a USD swaption premium}\label{sec:fred-swaption}
 \subsection{Rebuild the market on 10 April 2018}
 How much would a payer swaption cost if it expires in two years and
-gives the right to pay fixed for the following ten? We need two downloads
+gives the right to pay fixed for the following ten? We need two inputs
 for the same day. Treasury yields determine today's discount factors and
-the forward strike. The CME workbook supplies the normal volatility.
+the forward strike. The historical example below supplies the normal volatility.
 We will price one leg on \$1 million and compare it with two model fits.
 
 \begin{enumerate}[leftmargin=*,itemsep=3pt]
@@ -16,9 +16,11 @@ date below selects the observations used in the calculation.
 click \textbf{Load}, then \textbf{Use this market in the pricer}.
 This sets the date and \texttt{market.curve.fromDatabase} to
 \texttt{treasury}. The two mortgage surveys are unnecessary for this option.
-\item In \textbf{Pricer} select G2++. Under \textbf{Loan data $\to$ USD
-swaption calibration}, choose \textbf{Download CME}. Inspect the 2018-04-10
-snapshot and click \textbf{Use in Pricer}. This step preserves the curve.
+\item For this historical calculation use the normal volatility printed below.
+For a different valuation, select \textbf{CME Swap Data Repository} or
+\textbf{DTCC}, download the dated rates report (CSV or ZIP) and upload it for preview.
+These reports supply transactions. Eligible pairs yield indicative
+volatilities under the equal-premium and flat-annuity assumptions.
 \end{enumerate}
 
 \begin{center}
@@ -99,9 +101,8 @@ swap discount curve. Beyond 30 years the last forward is held flat,
 which affects the longest options in the panel.
 
 \clearpage
-\subsection{Price the downloaded 2Y into 10Y quote and compare the fits}
-The \href{https://blog.deriscope.com/images/easyblog_articles/54/CMESwaptionData.xlsx}{CME archive via Deriscope}
-contains 35 USD ATM normal volatilities. For expiry $T=2$ and swap length
+\subsection{Price the historical 2Y into 10Y quote and compare the fits}
+The historical 2018 example contains 35 USD ATM normal volatilities. For expiry $T=2$ and swap length
 $L=10$, the workbook gives $\nu=0.00692429431167$, displayed as
 69.24294312 bp per square root year. The swap ends in year 12.
 QMBS uses annual swap payments here, despite semiannual payments in

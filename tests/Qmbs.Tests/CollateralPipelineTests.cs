@@ -45,6 +45,12 @@ public sealed class CollateralPipelineTests : IDisposable
             var dto = new RequestDto { ValuationDate = new DateOnly(2020, 10, 30) };
             Assert.Throws<InvalidOperationException>(() => CollateralPipeline.Apply(dto, saved));
             dto.ValuationDate = new DateOnly(2020, 10, 31);
+            var original = dto.Collateral;
+            dto.MarketPrices = new() { [original.Id] = 101 };
+            CollateralPipeline.Apply(dto, saved, modelOnly: true);
+            Assert.Same(original, dto.Collateral);
+            Assert.Equal(101, dto.MarketPrices[original.Id]);
+            Assert.Equal(saved.Calibration.Model.RefiSlope, dto.Prepayment.RefiSlope);
             CollateralPipeline.Apply(dto, saved);
             Assert.Equal(id, dto.SourceCollateralVersion);
             Assert.Equal(saved.Collateral.Pool.Wac, dto.Collateral.Wac);

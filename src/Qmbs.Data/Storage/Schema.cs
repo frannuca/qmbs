@@ -19,6 +19,29 @@ internal static class Schema
             PRIMARY KEY(as_of, source)
         );
 
+        CREATE TABLE IF NOT EXISTS pool_revision (
+            pool_id TEXT NOT NULL COLLATE NOCASE,
+            revision INTEGER NOT NULL,
+            payload TEXT NOT NULL,
+            PRIMARY KEY(pool_id, revision)
+        ) WITHOUT ROWID;
+
+        CREATE TABLE IF NOT EXISTS removed_pool_revision (
+            pool_id TEXT PRIMARY KEY COLLATE NOCASE, last_revision INTEGER NOT NULL
+        ) WITHOUT ROWID;
+
+        CREATE TABLE IF NOT EXISTS named_calibration (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL,
+            as_of TEXT NOT NULL, detail TEXT NOT NULL, payload TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS pricing_run (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, created_utc TEXT NOT NULL,
+            name TEXT NOT NULL, as_of TEXT NOT NULL, pool TEXT NOT NULL, model TEXT NOT NULL,
+            dynamic_wac INTEGER NOT NULL, mode TEXT NOT NULL, completed INTEGER NOT NULL,
+            price REAL, oas REAL, payload TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS pipeline_snapshot (
             id TEXT PRIMARY KEY, created_utc TEXT NOT NULL, payload TEXT NOT NULL
         );

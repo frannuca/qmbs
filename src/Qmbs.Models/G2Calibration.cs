@@ -88,10 +88,11 @@ public static class G2Calibration
             "sigma" => 1, "kappasigma" => 2, "all" => 5,
             _ => throw new ArgumentException("G2++ mode must be sigma, kappaSigma or all.")
         };
-        if (quotes.Select(q => (q.ExpiryYears, q.TenorYears)).Distinct().Count() < n ||
-            n == 5 && (quotes.Select(q => q.TenorYears).Distinct().Count() < 2 ||
-                       quotes.Select(q => q.ExpiryYears).Distinct().Count() < 2))
-            throw new ArgumentException("Supply distinct nodes for each fitted parameter and multiple expiries and tenors for all five.");
+        var coverage = SwaptionCoverage.Measure(quotes);
+        if (n == 5 && !coverage.SupportsFull)
+            throw new ArgumentException($"{coverage.Summary}. {coverage.FullFitHelp}");
+        if (coverage.Nodes < n)
+            throw new ArgumentException("Fitting κ and σ needs two distinct expiry/tenor pairs. Choose σ only for one quote.");
         foreach (var q in quotes) Guard.Positive(q.NormalVol);
         if (n == 5 && (start.B <= start.Kappa || start.Eta <= 0 || Math.Abs(start.Rho) >= 0.99))
             throw new ArgumentException("Full fit requires b > a, positive η and |ρ| < 0.99.");
@@ -104,12 +105,13 @@ public static class G2Calibration
             return new G2Model(start.Curve, a, Math.Exp(x[0]), n == 5 ? a + Math.Exp(x[2]) : start.B,
                 n == 5 ? Math.Exp(x[3]) : start.Eta, n == 5 ? 0.99 * Math.Tanh(x[4]) : start.Rho);
         }
+        double scale = quotes.Count / quotes.Sum(q => q.Weight);
         double Loss(double[] x)
         {
             if (x.Any(v => Math.Abs(v) > 16)) return 1e15;
             var m = Model(x);
             if (m.Kappa < 1e-5 || m.B > 5 || m.Kappa > 5 || m.Sigma > 0.2 || m.Eta > 0.2) return 1e15;
-            double loss = quotes.Sum(q => Math.Pow(1e4 * (ModelAtmVol(m, q) - q.NormalVol), 2));
+            double loss = scale * quotes.Sum(q => q.Weight * Math.Pow(1e4 * (ModelAtmVol(m, q) - q.NormalVol), 2));
             return loss < 1e-16 ? 0 : loss;
         }
         if (Loss(initial[..n]) >= 1e15) throw new ArgumentException("G2++ initial parameters outside calibration range.");
@@ -117,7 +119,7 @@ public static class G2Calibration
         if (!fit.Converged || !double.IsFinite(fit.Value) || fit.Value >= 1e15) throw new InvalidOperationException("G2++ fit did not converge. Try different initial parameters.");
         var model = Model(fit.Arguments);
         var vols = quotes.Select(q => ModelAtmVol(model, q)).ToArray();
-        double rmse = 1e4 * Math.Sqrt(vols.Zip(quotes, (v, q) => Math.Pow(v - q.NormalVol, 2)).Average());
+        double rmse = SwaptionQuote.WeightedRmseBp(quotes, vols);
         Guard.NonNegative(rmse);
         return new HullWhiteCalibration(model.Kappa, model.Sigma, rmse, vols) { B = model.B, Eta = model.Eta, Rho = model.Rho };
     }

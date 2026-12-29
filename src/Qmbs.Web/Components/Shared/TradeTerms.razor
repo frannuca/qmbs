@@ -1,0 +1,39 @@
+@inject Workspace Ws
+
+<Card Title="Trade terms" Subtitle="USD per 100 of current face. Enter decimal or 32nds.">
+    <div class="grid2">
+            <label class="field"><span>Market price <em>per 100</em></span>
+                <input type="text" placeholder="100-16 or 100.50" value="@(Quote?.ToString(CultureInfo.InvariantCulture))" @onchange="ReadPrice" />
+                @if (Quote.HasValue) { <small>@Fmt.Num(Quote, 6) · @Fmt.Ticks(Quote)</small> }
+            </label>
+
+            <ScaledInput Label="Assumed / comparable OAS" Unit="bp" Scale="10000" Value="Dto.Oas" ValueChanged="v => { Dto.Oas = v ?? 0; Ws.MarkEdited(); }" />
+        <ScaledInput Label="Position face" Unit="USD · blank uses pool" Nullable="true" Value="Ws.Guide.Position" ValueChanged="v => { Ws.Guide = Ws.Guide with { Position = v }; Ws.MarkEdited(); }" />
+        <ScaledInput Label="Rate risk move ±" Unit="bp" Value="Ws.Guide.ShiftBp" ValueChanged="v => { Ws.Guide = Ws.Guide with { ShiftBp = v ?? 50 }; Ws.MarkEdited(); }" />
+        <ScaledInput Label="Prepayment risk speed" Unit="× base" Value="Ws.Guide.Speed" ValueChanged="v => { Ws.Guide = Ws.Guide with { Speed = v ?? 1.25 }; Ws.MarkEdited(); }" />
+    </div>
+    <p class="note">Fair value uses the assumed OAS. Relative value requires a quote. Risk and hedge runs solve OAS when a quote is present. Leave price blank to use the assumed spread.</p>
+    @if (Invalid) { <p class="error">Enter a positive decimal or a price like 100-16. Ticks run from 00 to 31.</p> }
+    <details><summary>How do 32nds work?</summary>
+        <p>100-16 = 100 + 16/32 = 100.50. A trailing + adds half a tick. A final digit adds eighths of a tick. One tick on $10 million is $3,125.</p>
+    </details>
+</Card>
+
+@code {
+    private RequestDto Dto => Ws.Dto;
+
+    private bool Invalid { get => Ws.InvalidTradePrice; set => Ws.InvalidTradePrice = value; }
+    private void ReadPrice(ChangeEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(e.Value?.ToString())) { Invalid = false; SetQuote(null); return; }
+        Invalid = !AgencyQuote.TryParse(e.Value?.ToString() ?? "", out double value);
+        SetQuote(Invalid ? null : value);
+    }
+    private double? Quote => Dto.MarketPrices?.TryGetValue(Dto.Collateral.Id, out var v) == true ? v : null;
+    private void SetQuote(double? v)
+    {
+        if (v.HasValue) (Dto.MarketPrices ??= [])[Dto.Collateral.Id] = v.Value;
+        else Dto.MarketPrices?.Remove(Dto.Collateral.Id);
+        Ws.MarkEdited();
+    }
+}

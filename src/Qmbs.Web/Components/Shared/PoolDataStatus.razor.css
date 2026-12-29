@@ -1,0 +1,12 @@
+.availability { margin-top: 14px; border-top: 1px solid var(--line); }
+dl { display: grid; grid-template-columns: 1fr auto; margin: 8px 0; font-size: 13px; }
+dt, dd { padding: 6px 0; border-bottom: 1px solid var(--line); }
+dt { color: var(--ink-2); }
+dd { margin-left: 10px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ready { color: var(--good); font-weight: 600; }
+.controls { gap: 12px; }
+@media (max-width: 600px) {
+    dl { grid-template-columns: 1fr; }
+    dt { border: 0; padding-bottom: 0; }
+    dd { margin: 0; text-align: left; }
+}

@@ -7,6 +7,7 @@ namespace Qmbs.Data.Sources;
 /// <summary>Research proxy from same-day public CFTC reports. No dealer mid or official ATM flag is supplied.</summary>
 public static class DtccSwaptions
 {
+    public const int MaxCsvBytes = 128_000_000;
     public const string Source = "DTCC USD OIS paired trades (ATM estimate, flat strike)";
     public sealed record Pair(string CallId, string PutId, string Execution, DateOnly Expiry, int Years,
         double Strike, double Notional, double Premium, double VolBp);
@@ -35,12 +36,26 @@ public static class DtccSwaptions
     {
         using var zip = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
         var entry = zip.GetEntry(Path.GetFileNameWithoutExtension(Archive(date).AbsolutePath) + ".csv");
-        if (entry is null || entry.Length > 128_000_000)
+        if (entry is null || entry.Length > MaxCsvBytes)
             throw new InvalidDataException("Unexpected DTCC report date, file name or expanded size.");
-        using var csv = new TextFieldParser(entry.Open());
+        using var stream = entry.Open();
+        return ReadTrades(stream, date, Source, token);
+    }
+
+    public static Preview ReadCsv(Stream csv, DateOnly date, bool cme, CancellationToken token = default)
+    {
+        if (date == default || csv.Length is <= 0 or > MaxCsvBytes)
+            throw new InvalidDataException("Choose a dated rates CSV of up to 128 MB.");
+        return ReadTrades(csv, date, cme ? CmeSdrSwaptions.Source : Source, token);
+    }
+
+    internal static Preview ReadTrades(Stream stream, DateOnly date, string source, CancellationToken token)
+    {
+        bool cme = source == CmeSdrSwaptions.Source;
+        using var csv = new TextFieldParser(stream);
         csv.SetDelimiters(",");
-        var headers = csv.ReadFields() ?? throw new InvalidDataException("Empty DTCC report.");
-        var index = headers.Select((name, i) => (name, i)).ToDictionary(x => x.name, x => x.i, StringComparer.OrdinalIgnoreCase);
+        var headers = csv.ReadFields() ?? throw new InvalidDataException("Empty rates report.");
+        var index = cme ? CmeSdrSwaptions.MapHeaders(headers) : headers.Select((name, i) => (name, i)).ToDictionary(x => x.name, x => x.i, StringComparer.OrdinalIgnoreCase);
         var trades = new List<(Terms Terms, string Id, bool Call)>();
         var amended = new HashSet<string>();
         string day = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -48,17 +63,29 @@ public static class DtccSwaptions
             double.TryParse(text, NumberStyles.AllowDecimalPoint | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out n) && n > 0 && double.IsFinite(n);
         static bool Day(string text, out DateOnly d) =>
             DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d);
+        int rows = 0, usd = 0, premiums = 0, products = 0;
         while (!csv.EndOfData)
         {
             token.ThrowIfCancellationRequested();
             var row = csv.ReadFields();
             if (row is null) break;
-            string Get(string key) => index.TryGetValue(key, out int i) && i < row.Length
-                ? row[i] : throw new InvalidDataException($"Unsupported DTCC layout. Missing {key}.");
+            string Get(string key)
+            {
+                if (!index.TryGetValue(key, out int i) || i >= row.Length)
+                    throw new InvalidDataException($"Unsupported rates report layout. Missing {key}.");
+                string value = row[i];
+                if (cme && key is "Package indicator" or "Non-standardized term indicator")
+                    return value.ToUpperInvariant() is "FALSE" or "N" or "0" ? "FALSE" : value;
+                return value;
+            }
             if (Get("Original Dissemination Identifier") is { Length: > 0 } previous) amended.Add(previous);
             string product = Get("UPI FISN");
-            if (product is not ("NA/O Call Epn OIS USD" or "NA/O P Epn OIS USD") ||
-                Get("Action type") != "NEWT" || Get("Event type") != "TRAD" ||
+            rows++;
+            if (Get("Notional currency-Leg 1") == "USD") usd++;
+            if (Get("Option Premium Amount").Length > 0) premiums++;
+            if (product is not ("NA/O Call Epn OIS USD" or "NA/O P Epn OIS USD")) continue;
+            products++;
+            if (Get("Action type") != "NEWT" || Get("Event type") != "TRAD" ||
                 Get("Package indicator") != "FALSE" || Get("Non-standardized term indicator") != "FALSE" ||
                 Get("Execution Timestamp") is not { Length: > 10 } time || !time.StartsWith(day + "T", StringComparison.Ordinal) ||
                 Get("Option Premium Currency") != "USD" || Get("Notional currency-Leg 1") != "USD" ||
@@ -91,10 +118,16 @@ public static class DtccSwaptions
                     t.Expiry, years, t.Strike, t.Notional, t.Premium, vol));
         }
         if (pairs.Count == 0)
-            throw new InvalidDataException($"No eligible equal-premium USD pairs on {day}. Try another date or import dated ATM quotes.");
+        {
+            string reason = products == 0 ? "No supported European USD OIS swaptions."
+                : trades.Count == 0 ? "No swaption legs passed the execution date, contract and premium filters."
+                : "No eligible equal-premium call and put pairs remained after matching.";
+            throw new InvalidDataException($"{(cme ? "CME SDR" : "DTCC")} report for {day} · {rows} rows · " +
+                $"{usd} with USD leg 1 · {premiums} with option premiums. {reason} Try another report or a saved snapshot.");
+        }
         var nodes = pairs.GroupBy(x => (x.Expiry, x.Years)).OrderBy(x => x.Key.Expiry).ThenBy(x => x.Key.Years)
             .Select(g => new NormalNode($"{g.Key.Expiry.DayNumber - date.DayNumber}D", $"{g.Key.Years}Y",
                 g.Average(x => x.VolBp))).ToList();
-        return new(new SwaptionSurface(date, Source, "USD", "ATM_NORMAL_BP", nodes).Validate(), pairs);
+        return new(new SwaptionSurface(date, source, "USD", "ATM_NORMAL_BP", nodes).Validate(), pairs);
     }
 }

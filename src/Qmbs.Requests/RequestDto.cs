@@ -103,6 +103,7 @@ public sealed class CalibrationDto
     public string Mode { get; set; } = "sigma";
     public string? Source { get; set; }
     public DateOnly? QuoteDate { get; set; }
+    public Qmbs.Data.Sources.RollingDtcc? Rolling { get; set; }
     public List<SwaptionDto> Swaptions { get; set; } = [];
 }
 
@@ -111,6 +112,8 @@ public sealed class SwaptionDto
     public string Expiry { get; set; } = "";
     public string Tenor { get; set; } = "";
     public double NormalVolBp { get; set; }
+    public double Weight { get; set; } = 1;
+    public DateOnly? Observed { get; set; }
 }
 
 public sealed class MortgageRateDto
@@ -158,6 +161,8 @@ public sealed class LoanCohortDto
 
 public sealed class CohortDto
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Qmbs.Data.Analytics.BorrowerGrouping? Grouping { get; set; }
     public string? Agency { get; set; }
     public int? Vintage { get; set; }
     public int? VintageFrom { get; set; }

@@ -1,0 +1,280 @@
+@page "/runs"
+@inject Workspace Ws
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<PageTitle>Saved inputs &amp; results · qmbs</PageTitle>
+<div class="page-head">
+    <h1>Saved inputs &amp; results</h1>
+    <p>Review saved inputs, repeat a valuation or compare two runs. Running again uses the stored quotes and collateral and creates a new result.</p>
+</div>
+@if (Error != null) { <div role="alert" class="alert error">@Error</div> }
+@if (Status != null) { <p class="note" role="status">@Status</p> }
+<fieldset class="ticket" disabled="@(Working || Ws.Busy)">
+<Card Title="Run history" Subtitle="@Database">
+    <div class="controls">
+        <label class="field"><span>Find a run</span>
+            <input type="search" placeholder="Name, pool, date, model or #ID" @bind="Search" @bind:after="Find" />
+        </label>
+        <button class="btn" @onclick="Find">Search</button>
+        <button class="btn ghost" @onclick="Clear">Show all</button>
+        <a class="btn" href="/">Build configuration</a>
+    </div>
+    @if (Rows.Count == 0)
+    {
+        <p>No matching runs. Save a configuration in the builder, or complete a valuation.</p>
+    }
+    else
+    {
+        @if (Review is { } review)
+        {
+            <div class="alert warn" role="alert">
+                <strong>Permanently delete @review.Count selected records?</strong>
+                <ul>
+                    @foreach (var item in review)
+                    {
+                        <li>#@item.Id · @(item.Completed ? "Result" : "Configuration") · @item.Name · @item.AsOf</li>
+                    }
+                </ul>
+                <p>Unselected configurations and results, pools and calibrations stay in the database.</p>
+                <button class="btn" @onclick="() => Review = null">Cancel</button>
+                <button class="btn" @onclick="() => DeleteRecords(review.Select(r => r.Id).ToArray())">Confirm deletion</button>
+            </div>
+        }
+        else
+        {
+            <div class="controls">
+                <label><input type="checkbox" checked="@(Checked.Count == Visible.Count())" @onchange="ToggleAll" /> Select all on this page (@Visible.Count())</label>
+                <button class="btn" disabled="@(Checked.Count == 0)" @onclick="ReviewSelection">Delete selected (@Checked.Count)</button>
+            </div>
+        }
+        <div class="table-wrap">
+            <table class="data">
+                <thead><tr><th>Select</th><th>Run · UTC</th><th>Name</th><th>Valuation</th><th>Model</th><th>WAC</th><th>Price</th><th>OAS bp</th><th>Actions</th></tr></thead>
+                <tbody>
+                @foreach (var row in Visible)
+                {
+                    <tr @key="row.Id" class="@(Selected == row.Id ? "sel" : "")">
+                        <td><input type="checkbox" aria-label="@($"Select #{row.Id} {row.Name}")" checked="@Checked.Contains(row.Id)" disabled="@(Review != null)" @onchange="e => Toggle(row.Id, e)" /></td>
+                        <td>#@row.Id <small>@row.CreatedUtc</small></td>
+                        <td>@row.Name <small>@row.Pool · @row.Mode @(row.Completed ? "" : "· Configuration")</small></td>
+                        <td>@row.AsOf</td><td>@ModelName(row.Model)</td><td>@(row.Dynamic ? "Dynamic" : "Static")</td>
+                        <td>@Fmt.Num(row.Price, 4)</td><td>@Fmt.Bp(row.Oas, 2)</td>
+                        <td><button class="btn small" @onclick="() => Open(row.Id)">View</button>
+                            @if (Current != null && Selected != row.Id)
+                            {
+                                <button class="btn small" @onclick="() => Compare(row.Id)">Compare</button>
+                            }
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+        <div class="controls">
+            <button class="btn small" disabled="@(Offset == 0)" @onclick="() => Page(-1)">Previous</button>
+            <span>Page @(1 + Offset / PageSize)</span>
+            <button class="btn small" disabled="@(Rows.Count <= PageSize)" @onclick="() => Page(1)">Next</button>
+        </div>
+        <p class="note">Price shows fair value for Relative value and the base price otherwise. OAS is the base spread. Multi-security runs show the first quoted security. View one row and choose Compare on another.</p>
+    }
+</Card>
+@if (Current is { } run)
+{
+    var dto = run.Inputs.Request;
+
+    <Card Title="@($"#{Selected} · {run.Name}")" Subtitle="@($"{dto.Collateral.Id} · {dto.ValuationDate:yyyy-MM-dd} · {run.Inputs.Analysis?.Question.ToString() ?? "Pricer"}")">
+        <div class="controls">
+            @if (run.Output == null)
+            {
+                <a class="btn primary" href="@($"analysis?id={Selected}")">Choose analysis</a>
+            }
+            else
+            {
+            <button class="btn primary" @onclick="Execute">@(Working ? "Pricing…" : run.Output == null ? "Run configuration" : "Run again")</button>
+            }
+            <button class="btn" @onclick="Load">Edit a copy</button>
+            <button class="btn" @onclick="Duplicate">Duplicate run</button>
+            <button class="btn" @onclick="() => Export(false)">Export request JSON</button>
+            <button class="btn" @onclick="() => Export(true)">Export full JSON</button>
+            <button class="btn ghost" disabled="@(Review != null)" @onclick="() => Removing = true">Delete run</button>
+        </div>
+        @if (Removing)
+        {
+            <div class="alert warn">
+                Permanently delete #@Selected · @run.Name and its saved results? Other runs and source data stay in the database.
+                <button class="btn" @onclick="() => Removing = false">Cancel</button>
+                <button class="btn" @onclick="Delete">Confirm deletion</button>
+            </div>
+        }
+        <p>Editing replaces the current draft. Duplicate creates an editable configuration without results.</p>
+        @if (run.ParentId is long parent) { <p>Based on #@parent</p> }
+        @if (run.Inputs.Sources.Pool is { } pool) { <p>@pool.Definition.Program · @pool.Definition.Agency · pool revision @pool.Revision</p> }
+        @if (Other != null)
+        {
+            <h3>Comparison · #@Selected and #@OtherId</h3>
+            <button class="btn small" @onclick="() => Other = null">Close comparison</button>
+            @if (dto.Collateral.Id != Other.Inputs.Request.Collateral.Id || dto.ValuationDate != Other.Inputs.Request.ValuationDate || run.Inputs.Analysis?.Question != Other.Inputs.Analysis?.Question)
+            {
+                <p class="alert warn">Pool, date or analysis differs. Check these assumptions before interpreting differences.</p>
+            }
+        }
+        <RunComparison A="run" B="Other" FirstId="Selected" SecondId="OtherId" />
+        @if (run.Output is { } output)
+        {
+            <details>
+                <summary>All securities · @output.Report.Securities.Count</summary>
+                <div class="table-wrap"><table class="data">
+                    <thead><tr><th>Security</th><th>Face</th><th>Base price</th><th>OAS bp</th><th>WAL</th><th>Duration</th><th>Convexity</th></tr></thead>
+                    <tbody>@foreach (var s in output.Report.Securities)
+                    {
+                        <tr><td>@s.Name</td><td>@Fmt.Money(s.Face)</td><td>@Fmt.Num(s.Price, 4)</td><td>@Fmt.Bp(s.Oas, 2)</td><td>@Fmt.Num(s.WeightedAverageLife)</td><td>@Fmt.Num(s.EffectiveDuration)</td><td>@Fmt.Num(s.EffectiveConvexity)</td></tr>
+                    }</tbody>
+                </table></div>
+            </details>
+            @if (output.Calibration is { } fit && dto.Market.RateModel.Calibrate is { } panel)
+            {
+                <VolatilityFit @key="Selected" Panel="panel" Fit="fit" ModelName="@ModelName(dto.Market.RateModel.Type)" />
+            }
+        }
+        <button class="btn small" @onclick="() => ShowJson = !ShowJson">@(ShowJson ? "Hide JSON" : "Inspect saved JSON")</button>
+        @if (ShowJson) { <pre>@run.Json()</pre> }
+    </Card>
+}
+</fieldset>
+
+@code {
+    private const int PageSize = 10;
+    private string Database = "", Search = "";
+    private string? Error, Status;
+    private int Offset;
+    private long Selected, OtherId;
+    private PricingRun? Current, Other;
+    private List<RunSummary> Rows = [];
+    private bool Removing, Working, ShowJson;
+    private IEnumerable<RunSummary> Visible => Rows.Take(PageSize);
+    private HashSet<long> Checked = [];
+    private List<RunSummary>? Review;
+    private void ToggleAll(ChangeEventArgs e) => Checked = e.Value is true ? Visible.Select(r => r.Id).ToHashSet() : [];
+    private void Toggle(long id, ChangeEventArgs e)
+    {
+        if (e.Value is true) Checked.Add(id);
+        else Checked.Remove(id);
+    }
+    private void ReviewSelection()
+    {
+        Removing = false;
+        Review = Visible.Where(r => Checked.Contains(r.Id)).ToList();
+    }
+    private static string ModelName(string model) => model.ToLowerInvariant() switch
+        { "g2pp" => "G2++", "hullwhite" => "HW 1F", _ => model };
+
+    protected override void OnInitialized()
+    {
+        Database = Ws.DatabasePath;
+        Find();
+        if (Rows.Count > 0) Open(Rows[0].Id);
+    }
+
+    private void Try(Action action)
+    {
+        Error = Status = null;
+        Removing = false;
+        try { action(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+    }
+
+    private void Refresh()
+    {
+        Review = null;
+        Checked.Clear();
+        Rows = PricingRun.Search(Database, Search, Offset, PageSize + 1);
+    }
+    private void Find() => Try(() => { Offset = 0; Refresh(); });
+    private void Clear() { Search = ""; Find(); }
+    private void Page(int delta) => Try(() => { Offset += PageSize * delta; Refresh(); });
+    private void Open(long id) => Try(() => Select(id));
+    private void Select(long id)
+    {
+        Current = PricingRun.Load(Database, id);
+        Selected = id;
+        Other = null;
+        ShowJson = false;
+    }
+
+    private async Task Export(bool full)
+    {
+        try
+        {
+            Error = null;
+            var name = $"{(full ? "run" : "request")}-{Selected}.json";
+            var json = full ? Current!.Json() : DealTemplates.ToJson(Current!.Inputs.Request);
+            using var stream = new DotNetStreamReference(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)));
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./runExport.js");
+            await module.InvokeVoidAsync("download", name, stream);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+    }
+    private void Compare(long id) => Try(() => { Other = PricingRun.Load(Database, id); OtherId = id; });
+
+    private void Load()
+    {
+        Ws.LoadRun(Current!);
+        Nav.NavigateTo("/");
+    }
+
+    private void ShowNew(long id)
+    {
+        Search = "";
+        Offset = 0;
+        Refresh();
+        Select(id);
+    }
+    private void Duplicate() => Try(() =>
+    {
+        var copy = new PricingRun($"Copy of #{Selected} · {Current!.Inputs.Request.Collateral.Id}", Current.Inputs, ParentId: Selected);
+        ShowNew(copy.Save(Database));
+        Status = $"Saved configuration #{Selected}. Load it to edit the copy.";
+    });
+
+    private async Task Execute()
+    {
+        if (Working || Current is not { } run) return;
+        Working = true;
+        Error = Status = null;
+        Removing = false;
+        long original = Selected;
+        try
+        {
+            var id = await Task.Run(() =>
+            {
+                var (deal, result) = run.Inputs.Execute(Ws.Desk);
+                return new PricingRun(run.Name, run.Inputs with { Request = deal.Dto }, RunOutput.From(deal, result), original).Save(Database);
+            });
+            ShowNew(id);
+            Other = run;
+            OtherId = original;
+            Status = $"Saved result #{id} from #{original}.";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+        finally { Working = false; }
+    }
+
+    private void Delete() => DeleteRecords([Selected]);
+    private void DeleteRecords(long[] ids) => Try(() =>
+    {
+        Review = null;
+        if (ids.Length == 0) return;
+        if (Database != Ws.DatabasePath) throw new InvalidOperationException("Database changed. Reopen history.");
+        PricingRun.DeleteMany(Database, ids);
+        if (ids.Contains(Selected)) Current = Other = null;
+        else if (ids.Contains(OtherId)) Other = null;
+        Refresh();
+        if (Rows.Count == 0 && Offset > 0)
+        {
+            Offset -= PageSize;
+            Refresh();
+        }
+        Status = ids.Length == 1 ? $"Deleted #{ids[0]}." : $"Deleted {ids.Length} records.";
+    });
+}

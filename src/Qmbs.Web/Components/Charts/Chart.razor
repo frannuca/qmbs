@@ -60,8 +60,8 @@
                             for (int i = 0; i < s.X.Length; i++)
                             {
                                 if (!double.IsFinite(s.Y[i])) continue;
-                                <circle cx="@F(Px(s.X[i]))" cy="@F(Py(s.Y[i]))" r="3.2" fill="@s.Color">
-                                    <title>@s.Name @FormatX(s.X[i]): @FormatY(s.Y[i])</title>
+                                <circle cx="@F(Px(s.X[i]))" cy="@F(Py(s.Y[i]))" r="@F(s.MarkerRadius)" fill="@s.Color">
+                                    <title>@(s.PointTitles?[i] ?? $"{s.Name} {FormatX(s.X[i])}: {FormatY(s.Y[i])}")</title>
                                 </circle>
                             }
                         }

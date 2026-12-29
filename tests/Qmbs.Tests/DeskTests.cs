@@ -29,6 +29,47 @@ public class DeskTests
     private static readonly Lazy<PricedDeal> ToyDeal = new(() => Desk.Price(Toy()));
 
     [Fact]
+    public void Guided_fair_and_relative_values_share_the_curve_and_preserve_the_original_quote()
+    {
+        var dto = Toy(128);
+        dto.Oas = 0.012;
+        var fair = new TradeAnalysis(TradeQuestion.FairValue).Run(Desk, dto);
+        var relative = new TradeAnalysis(TradeQuestion.RelativeValue).Run(Desk, dto);
+        Assert.Null(fair.Deal.Dto.MarketPrices);
+        Assert.Equal(104, dto.MarketPrices!["TOY"]);
+        Assert.Equal(104, relative.Deal.Security("TOY").Price, 6);
+        Assert.Equal(fair.Deal.Security("TOY").Price, relative.FairPrice!.Value, 9);
+        Assert.Equal(dto.Oas, fair.Deal.Security("TOY").Oas);
+        dto.MarketPrices = null;
+        Assert.Throws<ArgumentException>(() => new TradeAnalysis(TradeQuestion.RelativeValue).Run(Desk, dto));
+    }
+
+    [Theory]
+    [InlineData(TradeQuestion.Rates)]
+    [InlineData(TradeQuestion.Prepayments)]
+    public void Guided_shocks_reproduce_the_base_and_use_the_requested_stress(TradeQuestion question)
+    {
+        var result = new TradeAnalysis(question, ShiftBp: 37, Speed: 1.5).Run(Desk, Toy(128));
+        var rows = result.Scenarios!;
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(question == TradeQuestion.Rates ? -37 : 1 / 1.5, rows[0].Parameter);
+        Assert.Equal(104, rows[1].Prices["TOY"], 6);
+        Assert.Equal(question == TradeQuestion.Rates ? 37 : 1.5, rows[2].Parameter);
+    }
+
+    [Fact]
+    public void Guided_hedge_requires_key_rates_and_uses_the_position_face()
+    {
+        var dto = Toy(128);
+        var trade = new TradeAnalysis(TradeQuestion.Hedge, 500_000);
+        Assert.Throws<ArgumentException>(() => trade.Run(Desk, dto));
+        dto.Risk.KeyRateTenors = [2, 10];
+        var result = trade.Run(Desk, dto);
+        Assert.Equal(2, result.Hedge!.KeyRates.Count);
+        Assert.Equal(520_000, result.Hedge.MarketValue, 3);
+    }
+
+    [Fact]
     public void Price_matches_the_valuation_service_and_summarizes_the_market()
     {
         var deal = ToyDeal.Value;

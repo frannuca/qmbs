@@ -31,5 +31,7 @@ if (!app.Environment.IsDevelopment())
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseAntiforgery();
 app.MapStaticAssets();
+app.MapGet("/frontend-guide.pdf", () => Results.File(
+    Path.Combine(AppContext.BaseDirectory, "frontend-guide.pdf"), "application/pdf", enableRangeProcessing: true));
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.Run();

@@ -60,16 +60,16 @@ public static class HullWhiteCalibrator
         foreach (var q in quotes)
         {
             double err = ModelAtmVol(model, q, freq) - q.NormalVol;
-            sse += err * err;
+            sse += q.Weight * err * err;
         }
-        return sse;
+        return sse * (quotes.Count / quotes.Sum(q => q.Weight));
     }
 
     private static HullWhiteCalibration Result(IDiscountCurve curve, double kappa, double sigma, IReadOnlyList<SwaptionQuote> quotes, int freq)
     {
         var model = new HullWhiteModel(curve, kappa, sigma);
         var vols = quotes.Select(q => ModelAtmVol(model, q, freq)).ToArray();
-        double rmse = Math.Sqrt(vols.Zip(quotes, (m, q) => (m - q.NormalVol) * (m - q.NormalVol)).Average()) * 1e4;
+        double rmse = SwaptionQuote.WeightedRmseBp(quotes, vols);
         Guard.NonNegative(rmse);
         return new HullWhiteCalibration(kappa, sigma, rmse, vols);
     }
@@ -91,6 +91,7 @@ public static class HullWhiteCalibrator
             Guard.Positive(q.ExpiryYears);
             Guard.Positive(q.TenorYears);
             Guard.Positive(q.NormalVol);
+            Guard.Positive(q.Weight);
         }
     }
 }

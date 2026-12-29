@@ -1,0 +1,21 @@
+.vol-fit { margin: 16px 0; min-width: 0; }
+.controls { justify-content: space-between; align-items: center; margin: 12px 0; }
+.surface {
+    display: grid;
+    grid-auto-columns: minmax(76px, 1fr);
+    grid-template-columns: max-content;
+    grid-auto-rows: max-content;
+    max-height: 300px;
+    overflow: auto;
+    gap: 1px;
+    background: var(--line);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font: 12px var(--mono);
+}
+.surface > * { padding: 8px; text-align: center; white-space: nowrap; }
+.surface strong { grid-column: 1; position: sticky; left: 0; background: var(--panel-2); }
+.surface button, .corner { grid-row: 1; position: sticky; top: 0; z-index: 1; }
+.surface .corner { z-index: 2; font: 12px var(--sans); }
+.surface button { background: var(--panel-2); color: var(--ink); cursor: pointer; border: none; font: inherit; }
+.surface button:hover, .surface button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }

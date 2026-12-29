@@ -1,0 +1,76 @@
+{
+  "valuationDate": "2026-06-30",
+  "market": {
+    "curve": {
+      "fromDatabase": "treasury"
+    },
+    "rateModel": {
+      "type": "g2pp",
+      "kappa": 0.03,
+      "sigma": 0.009,
+      "b": 0.35,
+      "eta": 0.007,
+      "rho": -0.5,
+      "calibrate": {
+        "mode": "kappaSigma",
+        "quoteDate": "2026-06-30",
+        "source": "DTCC USD OIS paired trades (ATM estimate, flat strike)"
+      }
+    },
+    "mortgageRate": {
+      "kind": "tenorYield",
+      "tenorYears": 10,
+      "spreadFromDatabase": "MORTGAGE30US"
+    }
+  },
+  "collateral": {
+    "id": "UMBS30-FRE-2025-DYNAMIC",
+    "dynamicWac": true,
+    "fromDatabase": {
+      "agency": "FRE",
+      "vintage": 2025,
+      "term": 360,
+      "rateMin": 0.05,
+      "rateMax": 0.07,
+      "asOf": "2026-06",
+      "feeStrip": 0.0075,
+      "paymentDelayDays": 24,
+      "grouping": {
+        "rateBp": 25,
+        "ageMonths": 12,
+        "termMonths": 1
+      }
+    }
+  },
+  "structure": {
+    "type": "passThrough"
+  },
+  "prepayment": {
+    "type": "refinance",
+    "turnoverCpr": 0.06,
+    "refiMaxCpr": 0.4,
+    "refiMidpoint": 0.0075,
+    "refiSlope": 300,
+    "rampMonths": 30,
+    "burnoutBeta": 15,
+    "seasonality": "typical"
+  },
+  "simulation": {
+    "paths": 1024,
+    "seed": 20261219,
+    "antithetic": true,
+    "discounting": "continuous"
+  },
+  "risk": {
+    "compute": true,
+    "shiftBp": 25,
+    "keyRateTenors": [
+      2,
+      5,
+      10,
+      30
+    ]
+  },
+  "oas": 0.005,
+  "database": "../../../../data/qmbs.db"
+}

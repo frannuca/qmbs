@@ -72,6 +72,7 @@ code, .ticks, .tile-value, table.data td, table.mini td { font-variant-numeric: 
 .shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
 
 .side {
+    overflow-y: auto;
     background: var(--side);
     color: var(--side-ink);
     padding: 16px 12px;
@@ -308,3 +309,80 @@ pre.code { background: var(--panel-2); border: 1px solid var(--line); border-rad
 table.data.files th, table.data.files td { text-align: left; font-family: var(--sans); }
 table.data.files th.num, table.data.files td.num { text-align: right; font-variant-numeric: tabular-nums; }
 table.data.files td:first-child { width: 28px; }
+
+/* Guided pass-through analysis */
+.guide { max-width: 1160px; width: 100%; margin: 0 auto; display: grid; gap: 18px; grid-template-columns: minmax(0,1fr); }
+.guide-kicker, .guide-choice span { display: block; color: var(--accent); font-weight: 650; font-size: 11px; text-transform: uppercase; letter-spacing: 1.1px; margin-bottom: 6px; }
+.guide-options { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 14px; }
+.guide-choice { font: inherit; grid-column: span 2; padding: 24px 22px; text-align: left; position: relative; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: var(--panel); cursor: pointer; }
+.guide-choice:nth-child(-n+2) { grid-column: span 3; }
+.guide-choice:hover, .guide-choice:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
+.guide-choice strong { display: block; font-size: 18px; font-weight: 600; margin: 16px 0 6px; }
+.guide-choice small { font-size: 14px; color: var(--ink-2); }
+.guide-choice svg { position: absolute; right: 20px; top: 21px; color: var(--accent); }
+.guide-top, .guide-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; justify-content: space-between; }
+.guide-steps { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); background: var(--panel); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.guide-steps button { padding: 12px 4px; font: inherit; font-size: 13px; border: none; color: var(--ink); cursor: pointer; background: transparent; }
+.guide-steps button[aria-current], .guide-steps button:enabled:hover { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.guide-steps button:disabled { color: var(--muted); cursor: default; }
+.guide-steps b { display: inline-block; width: 21px; line-height: 21px; border: 1px solid var(--line); border-radius: 50%; margin-right: 4px; }
+.guide-steps [aria-current] b { background: var(--accent); color: var(--accent-ink); }
+.guide-body { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(275px, 1fr); gap: 16px; }
+.guide fieldset { margin: 0; padding: 0; border: none; }
+.guide-method { font-size: 13px; color: var(--ink-2); line-height: 1.55; }
+.guide-method code { display: block; background: var(--accent-soft); color: var(--accent); padding: 10px; border-radius: 6px; overflow-wrap: anywhere; }
+.guide-method p:last-child { margin-bottom: 0; }
+.guide-summary { display: grid; grid-template-columns: auto 1fr; gap: 7px; margin: 0; font-size: 13px; }
+.guide-summary dt { color: var(--ink-2); }
+.guide-summary dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.guide-actions { position: sticky; bottom: 0; z-index: 3; background: var(--bg); padding: 12px 0; border-top: 1px solid var(--line); }
+.guide-actions .btn:first-child { margin-right: auto; }
+.guide .btn { text-decoration: none; }
+.guide summary { cursor: pointer; color: var(--accent); padding: 8px 0; }
+@media (max-width: 1030px) {
+    .guide-body { grid-template-columns: minmax(0,1fr); }
+    .guide-steps { grid-template-columns: repeat(3, 1fr); }
+    .guide-options .guide-choice { grid-column: span 6; padding: 18px; }
+}
+@media (max-width: 520px) {
+    .guide-steps button { font-size: 11px; }
+    .guide-steps b { display: block; margin: 0 auto 3px; }
+    .guide .grid2 { grid-template-columns: minmax(0,1fr); }
+    .guide .controls > *, .guide .field input, .guide .field select { max-width: 100%; }
+    .guide .card { overflow-wrap: anywhere; }
+}
+
+/* Pool manager */
+.pool-layout, .pool-editor { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; gap: 16px; }
+.pool-editor { grid-template-columns: repeat(2, minmax(0, 1fr)); border: 0; padding: 0; margin: 0; min-width: 0; }
+.pool-layout > *, .pool-editor > * { overflow-wrap: anywhere; }
+.pool-list { display: grid; gap: 8px; max-height: 57vh; overflow: auto; }
+.pool-option { display: grid; gap: 4px; cursor: pointer; padding: 14px; border: 1px solid var(--line); color: var(--ink); background: var(--panel-2); border-radius: 8px; text-align: left; font: inherit; }
+.pool-option span { color: var(--ink-2); font-size: 13px; }
+.pool-option b { display: flex; justify-content: space-between; gap: 8px; }
+.pool-option b span { color: var(--accent); font: 600 14px var(--mono); }
+.pool-option:hover, .pool-option[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
+.pool-layout summary, .ticket summary { cursor: pointer; color: var(--accent); }
+.pool-layout input, .pool-layout select { max-width: 100%; }
+.pool-layout .btn, .ticket a.btn { text-decoration: none; }
+@media (max-width: 1040px) { .pool-layout, .pool-editor { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 520px) { .pool-editor .grid2, .pool-layout .grid2 { grid-template-columns: minmax(0,1fr); } }
+
+/* ---------- progressive reads ---------- */
+
+.progress-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; margin-top: 8px; }
+.progress-block { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.progress-block progress { width: 100%; height: 6px; accent-color: var(--s1, #2a6fdb); }
+.spinner { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line, #ccc); border-top-color: var(--s1, #2a6fdb);
+           animation: qmbs-spin 0.8s linear infinite; flex: none; }
+@keyframes qmbs-spin { to { transform: rotate(360deg); } }
+
+/* ---------- guided steps: save, then next ---------- */
+
+.guide-steps button.saved b { background: var(--good, #1f8a4c); color: #fff; }
+.guide-actions .guide-saved { margin-left: auto; font-size: 13px; }
+.guide-actions .saved-mark { color: var(--good, #1f8a4c); font-weight: 600; }
+.guide-choice[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.config-help { margin: 12px 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.config-help li { padding: 5px; }
+.config-help [aria-current] { color: var(--accent); }

@@ -86,9 +86,25 @@ Set \texttt{collateral.dynamicWac} to true and provide explicit
 \texttt{cohorts} (balance, noteRate, remainingTerm, age, initialBurnout)
 or a database-backed collateral filter. The explicit list determines
 balance, WAC, WAM, and WALA. For database inputs, groups are built using
-25 bp coupon buckets, exact remaining term and 12-month age buckets;
-actual note rates and historical exposure are weighted by balance,
-not set to bucket midpoints. The common mortgage proxy and fixed net
+configurable intervals. Given decimal rate $r$, age $a$ and remaining
+months $n$, the grouping key is
+\[
+ \left(\left\lfloor 10^4r/h_r\right\rfloor,
+       \left\lfloor a/h_a\right\rfloor,
+       \left\lfloor (n-1)/h_n\right\rfloor\right).
+\]
+Defaults $(h_r,h_a,h_n)=(25,12,1)$ preserve exact maturities.
+For a disabled dimension replace its key by zero before grouping.
+An empty UI interval (explicit JSON null) disables a dimension. An
+omitted JSON field retains its default. With all three disabled every loan
+has key $(0,0,0)$. The resulting single group cannot exhibit WAC drift
+from differential prepayment. Zero is invalid as a numerical divisor. Group
+rates, historical exposure, ages and terms use outstanding principal weights.
+Ages and terms are rounded to whole months. The identity
+$\sum_g B_g r_g=\sum_i B_i r_i$ preserves the opening WAC for any
+partition. Nonlinear refinancing and amortization make future cash flows
+sensitive to the partition. Wider term bands can shorten the projection
+horizon. The common mortgage proxy and fixed net
 coupon are unchanged. The CLI price example
 \texttt{examples/umbs30\_dynamic\_wac.json} is synthetic and uses an
 intentional zero burnout reset. It can also be priced using the old
@@ -106,3 +122,77 @@ pools, since the burnout coefficient can overlap with explicit
 selection. Check one-cohort equivalence, total principal on every
 path, OAS round trips, deterministic projections, the longest
 maturity, and common-random-number risk calculations.
+
+\subsection{Historical calibration and speed stress}
+For a June 30 valuation the guided fit admits observations through May.
+It uses a monthly series for the selected origination cohort, including
+borrowers who prepaid before the snapshot. Fitting only current survivors
+would discard their historical exits. For observed incentive $I_t =
+\mathrm{WAC}_t-\mathrm{PMMS}_t$, the historical prediction before clipping is
+\[
+ \widehat c_t = R_t \left(T S_t+
+  \frac{M}{1+\exp[-k(I_t-I_0)]}\right).
+\]
+Here $R_t$ is the age ramp and $S_t$ is turnover seasonality. The
+response chart fixes both at one. The monthly chart uses the cohort age
+and calendar month. Both omit burnout in this historical approximation.
+The pricing engine applies burnout to the refinancing term for each group.
+The guided fit minimizes balance-weighted monthly squared CPR errors plus
+a quadratic penalty toward the starting parameters. A narrow incentive
+range weakly identifies the plateau even if optimization converges.
+
+A speed scenario with multiplier $m$ changes $T$ and $M$ to
+$\min(0.99,mT)$ and $\min(0.99,mM)$. The midpoint, slope, age ramp,
+seasonality and burnout coefficient stay fixed. At the same state and
+before caps the predicted CPR scales by $m$. Monthly mortality is nonlinear:
+\[
+ q(mc)=1-(1-mc)^{1/12}\ne m[1-(1-c)^{1/12}]
+\]
+in general. Different principal paths also change subsequent survivor
+weights. First-year pooled CPR therefore need not scale by exactly $m$.
+
+\subsection{Reconstruct the guided scenario table}
+For a faster-speed input $m>1$ evaluate $u\in\{1/m,1,m\}$ at base OAS
+$s_0$. Set $T_u=\min(uT,0.99)$ and $M_u=\min(uM,0.99)$.
+For group $g$, path $j$ and month $t$, write $I$ for its refinancing
+incentive, $H$ for cumulative prior positive incentive in rate-years
+and $\beta$ for the burnout coefficient. The annual CPR on this path is
+\[
+ c_{gjt}(u)=\operatorname{clip}_{[0,0.9999]}
+ \left[R_{gt}\left(T_u S_t+
+ \frac{M_u e^{-\beta H_{gjt}}}{1+\exp[-k(I_{gjt}-I_0)]}\right)\right].
+\]
+Let $E_{gjt}$ be opening principal less scheduled principal and
+$U_{gjt}=E_{gjt}[1-(1-c_{gjt})^{1/12}]$ the prepayment.
+The reported one-year CPR pools exposure over paths and groups and
+up to the first 12 steps,
+\[
+ \mathrm{CPR}_{1y}(u)=1-\left(1-\frac{\sum U_{gjt}(u)}
+ {\sum E_{gjt}(u)}\right)^{12}.
+\]
+For position face $F$, current security face $B$, $N$ paths and
+scenario cash flows $C$, the remaining columns are
+\[
+ P(u)=\frac{100}{BN}\sum_{j,t} C_{jt}(u)D_{jt}(s_0),\qquad
+ \mathrm{P\&L}(u)=\frac{F}{100}\,[P(u)-P(1)].
+\]
+For example, $m=1.25$ produces $0.8,1,1.25$. A move from 101.20 to
+100.90 on \$10 million face gives $-\$30{,}000$. These prices are illustrative.
+For a parallel rate shock of $h$ bp, replace the three multipliers by shifts
+$d\in\{-h,0,h\}$ and use $z_d(t)=z(t)+10^{-4}d$. Both projected cash flows
+and discount factors respond to the shifted market. Compare against $P(0)$.
+
+\subsection{Reading the implied spread}
+Hold simulated cash flows fixed during the continuous-discount spread
+solve. Let $a_{jt}$ be each nonnegative pass-through cash flow discounted
+on the simulated base curve, including payment delay, and $\tau_t$ the
+payment time. With current face $B$ and $N$ paths,
+\[
+ P(s)=\frac{100}{BN}\sum_{j,t}a_{jt}e^{-s\tau_t},
+ \qquad P'(s)=-\frac{100}{BN}\sum_{j,t}\tau_t a_{jt}e^{-s\tau_t}<0
+\]
+when at least one positive future payment remains. Hence a bracketed
+solution of $P(s)=P_{\rm offer}$ is unique. If $P(s_{\rm comparable})$
+exceeds the offer, the implied spread is wider. This relation holds for
+one fixed model and cash-flow set. A spread solved against a different
+curve or different prepayment assumptions need not be comparable.

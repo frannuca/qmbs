@@ -27,13 +27,28 @@
     @if (Ws.DataSummary is { } s)
     {
         <div class="tiles">
-            <Tile Label="Loans" Value="@s.Loans.ToString("N0", CultureInfo.InvariantCulture)" Sub="@string.Join(" · ", s.ByAgency.Select(a => $"{a.Agency} {a.Loans:N0}"))" />
-            <Tile Label="Loan-months" Value="@s.LoanMonths.ToString("N0", CultureInfo.InvariantCulture)" />
+            <Tile Label="Loans" Value="@((Ws.DataSummaryExact ? "" : "≈ ") + s.Loans.ToString("N0", CultureInfo.InvariantCulture))" Sub="@string.Join(" · ", s.ByAgency.Select(a => $"{a.Agency} {a.Loans:N0}"))" />
+            <Tile Label="Loan-months" Value="@((Ws.DataSummaryExact ? "" : "≈ ") + s.LoanMonths.ToString("N0", CultureInfo.InvariantCulture))" Sub="@(Ws.DataSummaryExact ? null : "estimated from the import log")" />
             <Tile Label="Performance" Value="@(s.FirstPeriod is int f ? $"{YearMonth.Format(f)} → {YearMonth.Format(s.LastPeriod!.Value)}" : "–")" />
             <Tile Label="Market series" Value="@s.MarketSeries.Count.ToString(CultureInfo.InvariantCulture)" Sub="@(s.MarketSeries.Count > 0 ? $"to {s.MarketSeries.Max(m => m.Last):yyyy-MM-dd}" : "fetch them from FRED below")" />
         </div>
     }
-    else if (!File.Exists(Ws.DatabasePath))
+    @if (Ws.DataSummary is not null && Ws.Counting is { } counting && (counting.Running || counting.Error is not null))
+    {
+        <div class="progress-line">
+            @if (counting.Running)
+            {
+                <span class="spinner"></span>
+                <span>Counting the tables exactly — @(counting.Stage ?? "starting") · @Elapsed(counting.Started). Everything below works meanwhile.</span>
+                <button class="btn small" @onclick="counting.Cancel">Stop counting</button>
+            }
+            else
+            {
+                <span class="muted">Exact count failed: @counting.Error</span>
+            }
+        </div>
+    }
+    @if (!File.Exists(Ws.DatabasePath))
     {
         <div class="alert">
             <span>No database at this path yet.</span>
@@ -199,6 +214,7 @@
             </label>
             <label class="field"><span>Vintage from</span><input type="number" @bind="_vintageFrom" /></label>
             <label class="field"><span>Vintage to</span><input type="number" @bind="_vintageTo" /></label>
+            <label class="field"><span>Original term <em>months</em></span><input type="number" min="1" placeholder="360" @bind="_term" /></label>
             <ScaledInput Label="Note rate min" Unit="%" Scale="100" Value="_rateMin" ValueChanged="v => _rateMin = v" Nullable="true" />
             <ScaledInput Label="Note rate max" Unit="%" Scale="100" Value="_rateMax" ValueChanged="v => _rateMax = v" Nullable="true" />
             <label class="field"><span>States</span><input @bind="_states" placeholder="CA, TX" /></label>
@@ -208,8 +224,41 @@
             </label>
             <label class="field"><span>Min FICO</span><input type="number" @bind="_minFico" /></label>
             <label class="field"><span>Pool as of <em>yyyy-mm</em></span><input @bind="_asOf" placeholder="latest" /></label>
-            <button class="btn primary" @onclick="Analyze" disabled="@(_busy || Jobs.Running)">@(_busy ? "Working…" : "Analyze cohort")</button>
+            <button class="btn primary" @onclick="Analyze" disabled="@(_busy || Jobs.Running || Ws.Analysis is { Running: true })">@(Ws.Analysis is { Running: true } ? "Reading…" : "Analyze cohort")</button>
         </div>
+        @if (Ws.Analysis is { } job)
+        {
+            var p = job.Progress;
+            <div class="progress-block">
+                <div class="progress-line">
+                    @if (job.Running)
+                    {
+                        <span class="spinner"></span>
+                    }
+                    <strong>@(job.Running ? job.Stage ?? "Reading the cohort's loan history" : job.Error is not null ? "Failed" : job.Cancelled ? "Stopped" : "Done")</strong>
+                    @if (p is not null)
+                    {
+                        <span>@(p.Finished ? $"{p.Chunks} vintages" : $"vintage {p.Current} ({p.Chunk + 1} of {p.Chunks})") · @p.Rows.ToString("N0", CultureInfo.InvariantCulture) loan-months · @p.Loans.ToString("N0", CultureInfo.InvariantCulture) loans · @Elapsed(job.Started)@(job.Running && job.Remaining is TimeSpan left ? $" · about {Duration(left)} left" : "")</span>
+                    }
+                    @if (job.Running)
+                    {
+                        <button class="btn small" @onclick="job.Cancel">Stop</button>
+                    }
+                </div>
+                @if (p is not null && (job.Running || job.Cancelled))
+                {
+                    <progress max="1" value="@p.Fraction.ToString("0.000", CultureInfo.InvariantCulture)"></progress>
+                }
+                @if (job.Error is not null)
+                {
+                    <p class="error">@job.Error</p>
+                }
+                else if (Ws.PartialStudy is not null)
+                {
+                    <p class="muted">@(job.Running ? "The charts below fill in as vintages are read; speeds of the months shown are final only when every vintage is in." : "Stopped early: the charts show the vintages read so far, and no pool was built. Analyze again for the full cohort.")</p>
+                }
+            </div>
+        }
     </Card>
     <Card Title="Prepare, calibrate and save pricing version" Subtitle="Uses the selected cohort and its explicit as-of month. A finished job saves an immutable collateral/model pair to SQLite.">
         <div class="controls">
@@ -224,14 +273,14 @@
     <SavedCollateral @key="Jobs.Completed" />
 }
 
-@if (Ws.Study is { } st)
+@if (DisplayedStudy is { } st)
 {
     @if (st.Pool is { } cp)
     {
         var p = cp.Pool;
         <Card Title="@($"Pool: {cp.Description}")" Subtitle="@($"As of {YearMonth.Format(cp.AsOf)}; loans more than 3 months delinquent excluded (agencies buy them out of pools).")">
             <Actions>
-                <button class="btn" @onclick="() => UsePool(cp)">Use as collateral in the pricer</button>
+                <button class="btn" @onclick="() => UsePool(cp)">Use as collateral in the builder</button>
             </Actions>
             <ChildContent>
                 <div class="tiles">
@@ -267,7 +316,7 @@
                 <button class="btn" @onclick="Fit" disabled="@(_busy || st.Speeds.Count(o => o.Incentive is not null) < 4)">Fit S-curve to history</button>
                 @if (Ws.Fit is not null)
                 {
-                    <button class="btn primary" @onclick="ApplyFit">Use fitted model in the pricer</button>
+                    <button class="btn primary" disabled="@(Ws.Fit?.Converged != true)" @onclick="ApplyFit">Use fitted model in the builder</button>
                 }
             </Actions>
             <ChildContent>
@@ -316,7 +365,7 @@
             <button class="btn" @onclick="LoadCurve" disabled="@_busy">Load</button>
             @if (Ws.Treasury is not null)
             {
-                <button class="btn primary" @onclick="UseMarket">Use this market in the pricer</button>
+                <button class="btn primary" @onclick="UseMarket">Use this market in the builder</button>
             }
         </Actions>
         <ChildContent>
@@ -339,7 +388,7 @@
     private bool _busy;
     private string? _error;
     private string _agency = "";
-    private int? _vintageFrom, _vintageTo, _minFico;
+    private int? _vintageFrom, _vintageTo, _minFico, _term;
     private double? _rateMin, _rateMax;
     private string? _states, _purpose = "", _asOf;
     private DateOnly _curveDate;
@@ -381,14 +430,33 @@
             if (GinnieProfile.FromEnvironment() is { } gp) (_ginnieEmail, _ginnieId) = (gp.Email, gp.ProfileId);
         }
         catch (ArgumentException) { }
-        _curveDate = Ws.Treasury?.Date ?? Ws.Dto.ValuationDate;
+        _curveDate = Ws.Dto.ValuationDate;
+        if (Ws.Treasury?.Date != _curveDate) Ws.Treasury = null;
         if (Ws.Study?.Filter is { } f)
         {
-            _agency = f.Agency ?? ""; _vintageFrom = f.VintageFrom; _vintageTo = f.VintageTo; _rateMin = f.RateMin; _rateMax = f.RateMax;
+            _agency = f.Agency ?? ""; _vintageFrom = f.VintageFrom; _vintageTo = f.VintageTo; _term = f.Term; _rateMin = f.RateMin; _rateMax = f.RateMax;
             _states = f.States is null ? null : string.Join(", ", f.States); _purpose = f.Purpose ?? ""; _minFico = f.MinCreditScore;
         }
+        Watch(Ws.Counting);
+        Watch(Ws.Analysis);
         if (Ws.DataSummary is null && File.Exists(Ws.DatabasePath)) _ = Open();
     }
+
+    /// <summary>While an analysis is running (or was stopped) the page shows what it has read so far.</summary>
+    private Qmbs.Desk.CohortStudy? DisplayedStudy => Ws.PartialStudy is { } partial && Ws.Analysis is not null ? partial : Ws.Study;
+
+    private readonly HashSet<BackgroundRead> _watched = [];
+
+    private void Watch(BackgroundRead? read)
+    {
+        if (read is null || !_watched.Add(read)) return;
+        read.Changed += Refresh;
+    }
+
+    private static string Duration(TimeSpan t) =>
+        t.TotalHours >= 1 ? $"{(int)t.TotalHours}h {t.Minutes:D2}m" : t.TotalMinutes >= 1 ? $"{(int)t.TotalMinutes}m {t.Seconds:D2}s" : $"{t.Seconds}s";
+
+    private static string Elapsed(DateTime started) => Duration(DateTime.Now - started);
 
     private void Refresh() => InvokeAsync(StateHasChanged);
 
@@ -396,6 +464,8 @@
     {
         Ws.Changed -= Refresh;
         Jobs.Changed -= JobChanged;
+        // Reads keep running in the workspace; only stop listening to them.
+        foreach (var read in _watched) read.Changed -= Refresh;
     }
 
     private void JobChanged() => InvokeAsync(async () =>
@@ -668,44 +738,124 @@
         }
     }
 
+    /// <summary>
+    /// Shows the database at once with counts from the cache or the import log (a full count of hundreds of millions of
+    /// loan-months takes minutes), then counts exactly in the background and swaps the numbers in when done.
+    /// </summary>
     private async Task Open()
     {
+        Ws.Counting?.Cancel();
+        Ws.Analysis?.Cancel();
+        Ws.Analysis = null;
+        Ws.PartialStudy = null;
+        bool exact = false;
         await WithDb(db =>
         {
-            Ws.DataSummary = db.Summary();
+            Ws.DataSummary = DatabaseCounts.Quick(db, out exact);
+            Ws.DataSummaryExact = exact;
             Ws.Study = null;
             Ws.Fit = null;
             Ws.Treasury = null;
             Ws.Calibration = null;
         });
-        if (Ws.DataSummary is { } s && s.MarketSeries.FirstOrDefault(m => m.Series == "DGS10") is { Series: not null } dgs && _curveDate > dgs.Last)
-            _curveDate = dgs.Last;
+        if (Ws.DataSummary is not null && !exact) StartCounting();
+    }
+
+    private void StartCounting()
+    {
+        var read = new BackgroundRead("Counting the tables");
+        Ws.Counting = read;
+        Watch(read);
+        string path = Ws.DatabasePath;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                using var db = LoanDatabase.Open(path, readOnly: true);
+                var counts = DatabaseCounts.CountExact(db, (_, step) => read.SetStage(step), read.Token);
+                if (Ws.Counting == read && Ws.DatabasePath == path)
+                {
+                    Ws.DataSummary = DatabaseCounts.WithCounts(db, counts);
+                    Ws.DataSummaryExact = true;
+                }
+                read.Finish();
+            }
+            catch (OperationCanceledException)
+            {
+                read.Finish();
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                read.Finish(ex.Message);
+            }
+        });
     }
 
     private CohortFilter Filter() => new()
     {
         Agency = string.IsNullOrEmpty(_agency) ? null : _agency,
         VintageFrom = _vintageFrom, VintageTo = _vintageTo ?? _vintageFrom,
-        RateMin = _rateMin, RateMax = _rateMax,
+        RateMin = _rateMin, RateMax = _rateMax, Term = _term,
         States = string.IsNullOrWhiteSpace(_states) ? null : _states.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => x.ToUpperInvariant()).ToList(),
         Purpose = string.IsNullOrEmpty(_purpose) ? null : _purpose,
         MinCreditScore = _minFico,
     };
 
-    private Task Analyze()
+    /// <summary>
+    /// Streams the cohort's history vintage by vintage on a worker thread: the speed charts fill in as it reads, the
+    /// progress line shows where it is, and Stop ends it. The finished study replaces <c>Ws.Study</c> only when complete,
+    /// so the guided analysis never picks up a partial cohort.
+    /// </summary>
+    private void Analyze()
     {
+        _error = null;
         var filter = Filter();
         int? asOf = null;
         if (!string.IsNullOrWhiteSpace(_asOf))
         {
             try { asOf = YearMonth.Parse(_asOf.Trim()); }
-            catch (FormatException) { _error = $"'{_asOf}' is not a month (yyyy-mm)."; return Task.CompletedTask; }
+            catch (FormatException) { _error = $"'{_asOf}' is not a month (yyyy-mm)."; return; }
         }
-        return WithDb(db =>
+        string path = Ws.DatabasePath;
+        if (!File.Exists(path)) { _error = $"No database at {path}."; return; }
+        Ws.Analysis?.Cancel();
+        var job = new BackgroundRead($"Cohort {filter.Describe()}");
+        Ws.Analysis = job;
+        Ws.PartialStudy = null;
+        Ws.Fit = null;
+        Ws.Calibration = null;
+        Watch(job);
+        var poolOptions = new PoolOptions(AsOf: asOf, PaymentDelayDays: Agencies.PaymentDelayDays(filter.Agency));
+        _ = Task.Run(() =>
         {
-            Ws.Study = LoanDataViews.Study(db, filter, poolOptions: new PoolOptions(AsOf: asOf, PaymentDelayDays: Agencies.PaymentDelayDays(filter.Agency)));
-            Ws.Fit = null;
-            Ws.Calibration = null;
+            try
+            {
+                using var db = LoanDatabase.Open(path, readOnly: true);
+                var study = LoanDataViews.Study(db, filter, null, null, poolOptions,
+                    (partial, progress) =>
+                    {
+                        if (Ws.Analysis != job) return;
+                        Ws.PartialStudy = partial;
+                        job.Report(progress);
+                    },
+                    job.SetStage, job.Token);
+                if (Ws.Analysis == job)
+                {
+                    Ws.Study = study;
+                    Ws.PartialStudy = null;
+                }
+                job.SetStage(null);
+                job.Finish();
+            }
+            catch (OperationCanceledException)
+            {
+                job.Finish();
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException
+                                           or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                job.Finish(ex.Message);
+            }
         });
     }
 
@@ -734,10 +884,10 @@
             p.Type = "refinance";
             p.RampMonths = f.Model.RampMonths;
         }
-        p.TurnoverCpr = Math.Round(f.Model.TurnoverCpr, 4);
-        p.RefiMaxCpr = Math.Round(f.Model.RefiMaxCpr, 4);
-        p.RefiMidpoint = Math.Round(f.Model.RefiMidpoint, 5);
-        p.RefiSlope = Math.Round(f.Model.RefiSlope, 1);
+        p.TurnoverCpr = f.Model.TurnoverCpr;
+        p.RefiMaxCpr = f.Model.RefiMaxCpr;
+        p.RefiMidpoint = f.Model.RefiMidpoint;
+        p.RefiSlope = f.Model.RefiSlope;
         Ws.MarkEdited();
     }
 
@@ -759,7 +909,7 @@
 
     private void SetCurveDate(ChangeEventArgs e)
     {
-        if (DateOnly.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var d)) _curveDate = d;
+        if (DateOnly.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var d)) { _curveDate = d; Ws.Treasury = null; }
     }
 
     private Task LoadCurve() => WithDb(db => Ws.Treasury = LoanDataViews.Treasury(db, _curveDate));
@@ -768,7 +918,7 @@
     {
         if (Ws.Treasury is not { } t) return;
         var dto = Ws.Dto;
-        dto.ValuationDate = t.Date;
+        dto.ValuationDate = _curveDate;
         dto.Database = Path.GetFullPath(Ws.DatabasePath);
         dto.Market.Curve = new CurveDto { FromDatabase = "treasury" };
         dto.Market.MortgageRate.Kind = "tenorYield";

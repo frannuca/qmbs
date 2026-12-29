@@ -1,0 +1,91 @@
+@using Qmbs.Data.Sources
+@implements IDisposable
+
+<p class="note">Combine daily DTCC estimates through valuation. The newest quote wins for each expiry and swap tenor. This historical estimate can include stale prices.</p>
+<div class="grid2">
+    <label class="field"><span>Lookback · weekdays</span>
+        <input type="number" min="1" max="60" @bind="_window" @bind:after="Reset" disabled="@Busy" /></label>
+    <label class="field"><span>Half-life · weekdays</span>
+        <input type="number" min="1" max="60" @bind="_half" @bind:after="Reset" disabled="@Busy" /></label>
+    <label class="field"><span>Minimum distinct nodes</span>
+        <input type="number" min="1" max="500" @bind="_minimum" disabled="@Busy" /></label>
+</div>
+<p class="note">Monday–Friday, including holidays. The latest weekday has weight 100%. Each half-life halves the weight. Missing reports still count toward age.</p>
+<div class="btn-row">
+    <button class="btn primary" disabled="@Busy" @onclick="() => Build(true)">Download missing days and preview</button>
+    <button class="btn" disabled="@Busy" @onclick="() => Build(false)">Preview saved days only</button>
+    @if (Busy) { <button class="btn" @onclick="Cancel">Cancel</button> }
+</div>
+<p class="note">Successful downloads are saved as individual days. No quotes change on the ticket until you apply a snapshot.</p>
+@if (Busy) { <p role="status">Checked @_days.Count of @_window weekdays…</p> }
+@if (_error != null) { <p class="error">@_error</p> }
+@if (_days.Count > 0)
+{
+    <details>
+        <summary>Daily reports · @_days.Count(d => d.Retained > 0) contributing · @_days.Count(d => d.Available == 0) missing or empty</summary>
+        <table class="mini"><thead><tr><th>Report date</th><th>Weight</th><th>Kept / found</th><th>Status</th></tr></thead>
+            <tbody>@foreach (var day in _days)
+            {
+                <tr><td>@day.Date.ToString("yyyy-MM-dd")</td><td>@day.Weight.ToString("P1")</td><td>@day.Retained / @day.Available</td><td>@day.Status</td></tr>
+            }</tbody>
+        </table>
+    </details>
+}
+@if (_result is { } result)
+{
+    var count = result.Surface?.Quotes.Count ?? 0;
+    <p role="status"><strong>@count distinct nodes</strong> · @_minimum required</p>
+    @if (_minimum is < 1 or > 500)
+    {
+        <p class="error">Choose a minimum from 1 to 500.</p>
+    }
+    else if (count < _minimum)
+    {
+        <p class="note">Insufficient coverage. Check daily reports, extend the window or revise the minimum. No missing quotes are generated.</p>
+    }
+    @if (result.Surface is { } surface)
+    {
+        <p>Observed @surface.Quotes.Min(q => q.Observed)?.ToString("yyyy-MM-dd") to @surface.Quotes.Max(q => q.Observed)?.ToString("yyyy-MM-dd") ·
+            @surface.Quotes.Select(q => q.Expiry).Distinct().Count() expiries · @surface.Quotes.Select(q => q.Tenor).Distinct().Count() tenors</p>
+        <details><summary>Review weighted quotes</summary>
+            <table class="mini"><thead><tr><th>Observed</th><th>Expiry</th><th>Tenor</th><th>Vol bp</th><th>Weight</th></tr></thead>
+            <tbody>@foreach (var q in surface.Quotes)
+            {
+                <tr><td>@q.Observed?.ToString("yyyy-MM-dd")</td><td>@q.Expiry</td><td>@q.Tenor</td><td>@q.NormalVolBp.ToString("F2")</td><td>@q.Weight.ToString("P1")</td></tr>
+            }</tbody></table>
+        </details>
+        <button class="btn primary" disabled="@(_minimum < 1 || count < _minimum)" @onclick="() => Save.InvokeAsync(surface with { Rolling = Settings })">Save rolling snapshot</button>
+    }
+}
+@code {
+    [Parameter, EditorRequired] public DateOnly AsOf { get; set; }
+    [Parameter, EditorRequired] public string Database { get; set; } = "";
+    [Parameter] public EventCallback<SwaptionSurface> Save { get; set; }
+    private int _window = 20, _half = 5, _minimum = 15;
+    private RollingDtcc Settings => new(_window, _half, _minimum);
+    private RollingDtcc.Result? _result;
+    private readonly List<RollingDtcc.Day> _days = [];
+    private string? _error;
+    private CancellationTokenSource? _run;
+    private bool Busy => _run != null;
+    private void Reset() { _result = null; _days.Clear(); _error = null; }
+    private async Task Build(bool download)
+    {
+        Reset();
+        using var run = new CancellationTokenSource();
+        _run = run;
+        try
+        {
+            _result = await Settings.BuildAsync(Database, AsOf, download, run.Token, day =>
+            {
+                _days.Add(day);
+                StateHasChanged();
+            });
+        }
+        catch (OperationCanceledException) when (run.IsCancellationRequested) { _error = "Stopped. Completed daily downloads remain saved."; }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { _error = ex.Message; }
+        finally { _run = null; }
+    }
+    private void Cancel() => _run?.Cancel();
+    public void Dispose() => Cancel();
+}

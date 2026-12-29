@@ -26,17 +26,20 @@ the starting point. Compare residuals across several starts.
 \subsection{Loan data / USD swaption calibration}\label{sec:feeds}
 \begin{enumerate}
 \item Open \code{/data}. Create the database if prompted. Choose
-\textbf{Download CME} for the fixed 10 April 2018 workbook. The server
-checks the file digest. \code{SwaptionSurface.ReadArchive} converts the
-normal-volatility column from decimals to bp. Expect 35 nodes, with
-expiries 1M, 3M, 6M, 1Y, 2Y and tenors 1Y, 2Y, 5Y, 10Y, 15Y, 20Y, 30Y.
+\textbf{CME Swap Data Repository} in the quote source selector.
+The report defaults to the valuation date capped at today UTC. Choose
+\textbf{Download rates report}, then \textbf{Choose CSV or ZIP to preview}.
+\code{CmeSdrSwaptions.Read} checks the dated CSV inside a ZIP. Standalone CSV uploads use the same execution date filter. The importer maps
+the columns to the paired-trade estimator in Section~\ref{sec:dtccdesk}.
+Check the matched pairs before pressing \textbf{Save estimated snapshot}.
+Reports without eligible pairs produce no quotes.
 \item For newer observations choose \textbf{Import dated JSON}, or set
 the web server environment variable \code{Qmbs\_\_SwaptionFeed} to a
 direct HTTPS endpoint returning the same JSON. Restart the server and
 press \textbf{Update from feed}. Redirects are disabled. This is an
 on-demand refresh. For public DTCC trade estimates see Section~\ref{sec:dtccdesk}.
 \item Under \textbf{Saved snapshots} select by source and date. The list
-shows the newest 100. Saving the same date and source replaces that
+shows up to 100, newest first through valuation. Saving the same date and source replaces that
 snapshot, so supply the complete panel. Use \textbf{Inspect quotes} to
 check dates, tenors and scales before changing the active deal.
 \item Choose a Gaussian model and press \textbf{Use in Pricer} on the
@@ -53,20 +56,16 @@ The desk selects this mode automatically. The limit is 2,000,000 bytes and
  "convention":"ATM_NORMAL_BP",
  "quotes":[{"expiry":"1Y","tenor":"5Y","normalVolBp":91}]}
 \end{lstlisting}
-\paragraph{Reproduce the historical comparison.}
-Save two request copies dated 2018-04-10 with only a flat 0.028 curve.
-Use the starting parameters on the preceding page. Set the types to
-\code{hullWhite} and \code{g2pp}. Run the following for each copy,
-using the \href{https://blog.deriscope.com/images/easyblog_articles/54/CMESwaptionData.xlsx}{archived workbook}.
+\paragraph{Command line.}
+Use a request dated to the report day. The first command requires a
+compatible CME report with eligible pairs and preserves the input curve.
+Synthetic generation is a separate model recovery test.
 \begin{lstlisting}[numbers=none]
-qmbs cme-2018 input.json CMESwaptionData.xlsx > historical.json
-qmbs calibrate historical.json --json
+qmbs cme-sdr input.json RT.IRS.20260630.csv.zip > estimated.json
+qmbs calibrate estimated.json --json
 qmbs synthetic input.json > synthetic.json
 qmbs calibrate synthetic.json --json
 \end{lstlisting}
-Compare 8.608 bp HW1F and 2.550 bp G2++ historical RMSE with near-zero
-synthetic error. Both commands preserve the template curve. The flat curve
-and annual fixed leg make this a controlled test with real volatilities.
 \clearpage
 \subsection{Loan data / reading the source fields and filters}
 Follow the raw files through \code{Qmbs.Data/Sources}, then
@@ -133,10 +132,10 @@ In Pricer select Hull--White 2F (G2++) and set the valuation date to
 24 December 2026. Supply a compatible dated curve. For testing, a template
 curve will exercise the solver but cannot reproduce the historical market.
 In \textbf{Loan data \& speeds} open the desired database. Expand
-\textbf{Free historical USD trades} under \textbf{USD swaption calibration}.
+\textbf{DTCC} under \textbf{USD swaption calibration}.
 \begin{deskfields}
-DTCC report date (UTC) & Enter \code{2026-12-24}. This filters by execution day and selects the daily ZIP. Changing the date clears the pending preview. Future report dates are blocked.\\
-Daily rates ZIP & Opens the original public report. Archive it separately if you need the input rows. Availability depends on the date and the provider. The FRED key has no role here.\\
+Report date (UTC) & Enter \code{2026-12-24}. This filters by execution day and selects the daily ZIP. Changing the date clears the pending preview. Future report dates are blocked.\\
+Download rates report & Opens the original public report. Archive it separately if you need the input rows. Availability depends on the date and the provider. The FRED key has no role here.\\
 Download and preview estimates & The server downloads and parses the ZIP. Inspect the matched pairs before writing to SQLite. Check the premium on each leg and whether the strike is plausible for the forward swap.\\
 Save estimated snapshot & Persists only the dated estimate panel. Repeating a save for the same date and source replaces that panel. A different source on the same date has its own row.\\
 Saved snapshots / Inspect quotes & Choose the DTCC entry labelled \emph{ATM estimate, flat strike}. Expect one node, \code{32D} by \code{10Y}, around 82.042 bp for the report used here.\\
@@ -184,7 +183,7 @@ lists the newest 100 snapshots. Query SQLite directly for older entries.
 Run this read-only query against the database path shown in Loan data.
 Each returned row represents a calibration node. Remove the date predicate
 to compare dates. The \code{source} field distinguishes research estimates
-from the CME workbook even though both use \code{ATM\_NORMAL\_BP}.
+from imported market snapshots even though both use \code{ATM\_NORMAL\_BP}.
 
 \begin{lstlisting}[language=SQL,numbers=none]
 SELECT s.as_of, s.source,
@@ -224,3 +223,48 @@ residuals. A one-node fit supplies no independent validation. Compare the
 same deal at fixed OAS using another curve or fixed-factor set to measure
 how much the modelling assumptions affect price and risk.
 \clearpage
+
+\clearpage
+\subsection{Reading a CME rates CSV and building a rolling DTCC panel}
+Start with \code{fisn}. In the first row of \code{RT.IRS.20261218.csv},
+\code{NA/Swap Fxd Flt EUR} denotes a fixed versus floating EUR swap.
+\code{executionDateTime} gives the trade time on 18 December 2026.
+\code{effectiveDate} and \code{expirationDate} delimit the swap from
+22 December 2026 to 22 March 2027. Leg 1 has EUR 600 million notional
+and \code{leg1FixedRate} 0.02918, or 2.918\%. Its frequency is one year,
+although this short swap ends after three months. Leg 2 references
+\code{EUR-EURIBOR} with a three-month reset and payment interval.
+
+For a European swaption the importer instead checks
+\code{firstExerciseDate} against \code{expirationDate} (option expiry).
+\code{underlierExpirationDate} gives the underlying swap maturity.
+The interval from expiry to swap maturity approximates the swap tenor,
+allowing seven days around an integer year. \code{optionStrikePrice}
+sets the strike and \code{optionPremiumAmount} is the option price in
+\code{optionPremiumCurrency}. Neither a fixed swap coupon nor a
+transaction notional is an option premium. This file contained 20
+non-USD records and no option premiums.
+
+\paragraph{Use several report dates.}
+In Rate model choose \textbf{DTCC / rolling lookback}. Use
+\textbf{Preview saved days only} for an offline run, or
+\textbf{Download missing days and preview} to cache daily snapshots.
+Open \textbf{Daily reports} to inspect gaps and \textbf{Review weighted quotes}
+to see dates, volatilities and weights. Once the minimum is met,
+\textbf{Save rolling snapshot}, select the snapshot, apply the quotes
+and run the fit. Rebuild when valuation changes.
+
+\code{RollingDtcc.BuildAsync} reads daily DTCC rows only and retains
+the latest quote at each duration pair. The snapshot stores the
+valuation date, settings and each node's \code{observed} and
+\code{weight} fields. \code{CalibrationPanels} carries these through
+the request and both optimizers. Default weight is one for ordinary
+panels. The reporting error uses the same weights as the fit.
+
+\input{dtcc_fields}
+\paragraph{SQL check.}
+Run \code{docs/sql/dtcc\_swaptions.sql} on the selected SQLite database.
+Query 1 lists the daily and rolling snapshots. In query 2 set the date
+and select \code{daily}, \code{rolling} or \code{both}. On 18 December
+2026 the example daily row at 367D by 10Y should show 71.4831 bp.
+The trade identifiers and cash premiums live in the original CSV.

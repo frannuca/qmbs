@@ -268,9 +268,11 @@ WAC can also increase when lower-coupon cohorts mature sooner; monotonic
 decrease is not an assumption.
 
 The database builder uses the same active-loan filters as the aggregate
-builder. Coupon buckets are 25 bp, remaining term is exact, and age bands
-are 12 months; cohort note rate, age (rounded), and historical exposure
-are balance-weighted. With nonzero refinance burnout, the default prior
+builder. Default intervals are 25 bp for note rates, one month for remaining term
+and 12 months for age. Pool Manager and `collateral.fromDatabase.grouping`
+accept custom intervals. A blank field (JSON `null`) assigns all loans the same key on that axis. Omitted fields retain defaults. With all three disabled the pool has one representative cohort. Group rates, ages, remaining terms and historical exposures
+are balance-weighted. Ages and remaining terms are rounded to whole months.
+Coarser term intervals can alter maturity and cash flows. With nonzero refinance burnout, the default prior
 exposure is replayed from historical PMMS, as in aggregate mode, but
 retained per cohort. A common explicit override is possible; it does not
 recover individual history. Explicit seasoned cohorts require their own

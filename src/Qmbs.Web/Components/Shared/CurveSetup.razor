@@ -1,0 +1,85 @@
+@using Qmbs.Data.Storage
+@using Qmbs.MarketData
+@code { [CascadingParameter] public Workspace Ws { get; set; } = default!; }
+
+<Card Title="Yield curve" Subtitle="Use the current request or load the Treasury curve for the valuation date.">
+    <p><strong>Valuation date</strong> · @Ws.Dto.ValuationDate.ToString("yyyy-MM-dd") · Treasury and mortgage observations through this date</p>
+    <div class="controls">
+        <button class="btn" @onclick="Load">Load FRED from database</button>
+        <button class="btn" @onclick="Preview">Preview zero rates</button>
+        <a href="data">Download FRED</a>
+    </div>
+    @if (Error is not null) { <p class="error">@Error</p> }
+    @if (PreviewCurve is { } curve && Stamp == DealTemplates.ToJson(Ws.Dto))
+    {
+        <div class="tiles">
+            @foreach (int t in new[] { 2, 5, 10, 30 })
+            {
+                <Tile Label="@($"{t}Y zero")" Value="@Fmt.Pct(curve.ZeroRate(t), 3)" />
+            }
+        </div>
+    }
+    @if (Snapshot is { } snap)
+    {
+        <p>@snap.Points.Count Treasury tenors · @snap.Points.Min(p => p.ObservationDate).ToString("yyyy-MM-dd") to @snap.Date.ToString("yyyy-MM-dd")</p>
+        <p>@(snap.Spread10Y.HasValue ? $"PMMS {Fmt.Pct(snap.Mortgage30)} · 10Y spread {Fmt.Bp(snap.Spread10Y, 1)} bp" : "No PMMS observation. Check the manual spread in the next step.")</p>
+        <button class="btn" @onclick="Freeze">Copy FRED quotes and spread for editing</button>
+    }
+</Card>
+<PricingInputs Section="Curve" />
+
+@code {
+    private TreasurySnapshot? Snapshot;
+    private IDiscountCurve? PreviewCurve;
+    private string? Error, Stamp;
+
+    protected override void OnInitialized()
+    {
+        if (Ws.Dto.Market.Curve.FromDatabase == "treasury") Preview();
+    }
+
+    private void Preview()
+    {
+        Error = null;
+        PreviewCurve = null;
+        try
+        {
+            PreviewCurve = RequestMapper.BuildCurve(Ws.Dto);
+            Stamp = DealTemplates.ToJson(Ws.Dto);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+    }
+
+    private void Load()
+    {
+        try
+        {
+            using var db = LoanDatabase.Open(Ws.DatabasePath, readOnly: true);
+            Snapshot = LoanDataViews.Treasury(db, Ws.Dto.ValuationDate);
+            Ws.Dto.Database = Path.GetFullPath(Ws.DatabasePath);
+            Ws.Dto.Market.Curve = new() { FromDatabase = "treasury" };
+            var m = Ws.Dto.Market.MortgageRate;
+            m.Kind = "tenorYield";
+            m.TenorYears = 10;
+            m.SpreadFromDatabase = Snapshot.Mortgage30.HasValue ? "MORTGAGE30US" : null;
+            m.Spread = Snapshot.Spread10Y ?? m.Spread;
+            Ws.MarkEdited();
+            Preview();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+    }
+
+    private void Freeze()
+    {
+        Ws.Dto.Market.Curve = new() { Quotes = Snapshot!.Points.Select(p => new QuoteDto
+        {
+            Type = p.TenorYears <= 1 ? "deposit" : "swap",
+            Tenor = p.Series[3..].Replace("MO", "M") + (p.TenorYears < 1 ? "" : "Y"),
+            Rate = p.Yield, FixedFrequency = 2
+        }).ToList() };
+        Ws.Dto.Market.MortgageRate.SpreadFromDatabase = null;
+        Snapshot = null;
+        Ws.MarkEdited();
+        Preview();
+    }
+}

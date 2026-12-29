@@ -1,0 +1,120 @@
+@using Qmbs.Data
+@using Qmbs.Data.Analytics
+@using Qmbs.Data.Storage
+@inject Workspace Ws
+
+<Card Title="Security source">
+    <p>For a specified pool, enter the latest disclosure in Collateral below. The pool number or CUSIP identifies the trade locally. There is no automatic CUSIP lookup.</p>
+    <details>
+        <summary>Start a new specified pool</summary>
+        <div class="grid2">
+            <label class="field"><span>Program</span><select @bind="Delay">
+                <option value="24">UMBS</option><option value="14">Ginnie I</option><option value="19">Ginnie II</option>
+            </select></label>
+            <label class="field"><span>New pool number / CUSIP</span><input @bind="Id" /></label>
+            <ScaledInput Label="Original pool face" Unit="USD" Value="Original" ValueChanged="v => Original = v" Nullable="true" />
+            <ScaledInput Label="Current pool factor" Value="Factor" ValueChanged="v => Factor = v" Nullable="true" />
+        </div>
+        <p>Current pool balance = original face × factor. For a known current balance, use that amount with factor 1. Enter the position you own separately in Trade terms.</p>
+        <button class="btn" disabled="@(string.IsNullOrWhiteSpace(Id) || Original is not > 0 || Factor is not (> 0 and <= 1))" @onclick="Create">Replace collateral and clear quote</button>
+        <p class="note">Enter WAC, investor coupon, WAM and WALA below after replacing. The model assumptions stay in place.</p>
+    </details>
+    <details>
+        <summary>Build a representative pool from loan history</summary>
+        <p>Filter by year of first payment and original term. Active loans in the selected performance month determine pool characteristics. This is a proxy for a security.</p>
+        <fieldset class="grid2" disabled="@Busy">
+            <label class="field"><span>Agency</span><select @bind="Agency" @bind:after="Invalidate">
+                <option value="FRE">Freddie Mac</option><option value="FNM">Fannie Mae</option><option value="GNM">Ginnie Mae II</option>
+            </select></label>
+            <label class="field"><span>Vintage year</span><input type="number" @bind="Vintage" @bind:after="Invalidate" /></label>
+            <label class="field"><span>Original term <em>months</em></span><input type="number" @bind="Term" @bind:after="Invalidate" /></label>
+            <label class="field"><span>Pool as of <em>yyyy-mm</em></span><input @bind="Month" placeholder="latest before valuation" @bind:after="Invalidate" /></label>
+            <ScaledInput Label="Min note rate" Unit="%" Scale="100" Nullable="true" Value="Min" ValueChanged="v => { Min = v; Invalidate(); }" />
+            <ScaledInput Label="Max note rate" Unit="%" Scale="100" Nullable="true" Value="Max" ValueChanged="v => { Max = v; Invalidate(); }" />
+            <ScaledInput Label="Security coupon" Unit="% · optional" Scale="100" Nullable="true" Value="Coupon" ValueChanged="v => { Coupon = v; Invalidate(); }" />
+            <ScaledInput Label="Fee strip" Unit="bp" Scale="10000" Value="Strip" Disabled="Coupon.HasValue" ValueChanged="v => { Strip = v ?? 0.0075; Invalidate(); }" />
+        </fieldset>
+        <p>Without an explicit coupon the model subtracts the fee strip from WAC. <a href="data">Import loans or use more filters</a>.</p>
+        <button class="btn" disabled="@Busy" @onclick="Load">@(Busy ? "Loading…" : "Preview cohort")</button>
+        @if (Error is not null) { <p class="error">@Error</p> }
+        @if (Study?.Pool is { } cp && Date == Ws.Dto.ValuationDate)
+        {
+            <p>@cp.Description · @YearMonth.Format(cp.AsOf) · @cp.Loans active loans · USD @Fmt.Money(cp.Pool.Balance)</p>
+            <p>WAC @Fmt.Pct(cp.Pool.Wac, 3) · WAM @cp.Pool.Wam months · WALA @cp.Pool.Wala months · coupon @Fmt.Pct(cp.Pool.NetCoupon, 3)</p>
+            <p>@(cp.Pool.InitialBurnout.HasValue ? $"Historical burnout {cp.Pool.InitialBurnout:F5} rate-years" : "PMMS history incomplete. Enter burnout in Prepayment if needed.")</p>
+            <button class="btn primary" @onclick="Apply">Apply cohort and clear quote</button>
+        }
+    </details>
+    @if (Applied == Ws.Dto.Collateral)
+    {
+        <p class="note">Loaded @Applied!.Id. Verify the fields below and enter fresh trade terms.</p>
+    }
+</Card>
+
+@code {
+    private string Agency = "FRE", Month = "", Id = "";
+    private int Vintage = 2021, Term = 360, Delay = 24;
+    private double? Min, Max, Coupon, Original, Factor = 1;
+    private double Strip = 0.0075;
+    private DateOnly Date;
+    private CohortStudy? Study;
+    private CollateralDto? Applied;
+    private string? Error;
+    private bool Busy;
+    private void Invalidate() { Study = null; Error = null; }
+
+    private async Task Load()
+    {
+        Invalidate();
+        Busy = true;
+        try
+        {
+            Date = Ws.Dto.ValuationDate;
+            int limit = YearMonth.Of(Date);
+            int? month = string.IsNullOrWhiteSpace(Month) ? null : YearMonth.Parse(Month.Trim());
+            if (month > limit) throw new ArgumentException("Choose a pool month on or before valuation.");
+            if (Term < 1 || Vintage < 1900 || Vintage > Date.Year || Min > Max || Strip < 0 || Coupon < 0)
+                throw new ArgumentException("Check the term, vintage, rate range and fee inputs.");
+            var filter = new CohortFilter { Agency = Agency, VintageFrom = Vintage, VintageTo = Vintage, Term = Term, RateMin = Min, RateMax = Max };
+            var options = new PoolOptions(month, limit, Coupon, Strip, PaymentDelayDays: Agencies.PaymentDelayDays(Agency));
+            var path = Ws.DatabasePath;
+            Study = await Task.Run(() =>
+            {
+                using var db = LoanDatabase.Open(path, readOnly: true);
+                var history = LoanDataViews.Study(db, filter, to: month ?? limit, poolOptions: options with { BurnoutThrough = Date });
+                if (history.Pool is null && history.PoolError?.Contains("Missing MORTGAGE30US", StringComparison.Ordinal) == true)
+                    return history with { Pool = CohortPoolBuilder.Build(db, filter, options), PoolError = null };
+                return history;
+            });
+            Error = Study.PoolError;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+        finally { Busy = false; }
+    }
+
+    private void Create() => Replace(new CollateralDto
+    {
+        Id = Id.Trim(), Balance = Original!.Value * Factor!.Value, PaymentDelayDays = Delay, Wam = 0
+    }, null);
+
+    private void Apply()
+    {
+        if (Study?.Pool is not { } cp || Date != Ws.Dto.ValuationDate) return;
+        var p = cp.Pool;
+        Replace(new CollateralDto { Id = p.Id, Balance = p.Balance, Wac = p.Wac, Wam = p.Wam, Wala = p.Wala,
+            NetCoupon = p.NetCoupon, PaymentDelayDays = p.PaymentDelayDays, InitialBurnout = p.InitialBurnout }, Study);
+    }
+
+    private void Replace(CollateralDto collateral, CohortStudy? study)
+    {
+        Applied = Ws.Dto.Collateral = collateral;
+        Ws.Dto.Structure = new();
+        Ws.Dto.SourceCollateralVersion = null;
+        Ws.Dto.MarketPrices = null;
+        Ws.InvalidTradePrice = false;
+        Ws.Study = study;
+        Ws.Fit = null;
+        Ws.Calibration = null;
+        Ws.MarkEdited();
+    }
+}

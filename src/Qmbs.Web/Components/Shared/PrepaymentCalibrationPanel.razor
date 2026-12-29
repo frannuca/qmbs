@@ -2,7 +2,7 @@
 @using Qmbs.Data.Analytics
 @using Qmbs.Data.Storage
 @using Qmbs.Prepayment
-@inject Workspace Ws
+@code { [CascadingParameter] public Workspace Ws { get; set; } = default!; }
 
 <Card Title="Calibrate the prepayment model to history" Subtitle="Maximum-likelihood fit of the pricer's prepayment model — the same formula the Monte Carlo kernel evaluates — to the cohort's loan-months, grouped by month, note rate and age so that each cell sits at one point of the S-curve. Parameters left unticked keep the pricer's values.">
     <div class="controls">
@@ -19,7 +19,31 @@
         <label class="field"><span>Note-rate bucket <em>bp</em></span><input type="number" step="0.5" min="1" @bind="_rateBucketBp" /></label>
         <label class="field"><span>Age bucket <em>months</em></span><input type="number" min="1" @bind="_ageBucket" /></label>
         <button class="btn primary" @onclick="Run" disabled="@_busy">@(_busy ? "Calibrating…" : "Calibrate")</button>
+        @if (_busy && _cts is not null)
+        {
+            <button class="btn small" @onclick="_cts.Cancel">Stop</button>
+        }
     </div>
+    @if (_busy)
+    {
+        <div class="progress-block">
+            <div class="progress-line">
+                <span class="spinner"></span>
+                @if (_progress is { } p && !p.Finished)
+                {
+                    <span>Reading loan-months · vintage @p.Current (@(p.Chunk + 1) of @p.Chunks) · @p.Rows.ToString("N0", CultureInfo.InvariantCulture) rows · @((int)p.Elapsed.TotalSeconds)s</span>
+                }
+                else
+                {
+                    <span>@(_progress is null ? "Starting…" : "Fitting the model to the cells…")</span>
+                }
+            </div>
+            @if (_progress is { Finished: false } q)
+            {
+                <progress max="1" value="@q.Fraction.ToString("0.000", CultureInfo.InvariantCulture)"></progress>
+            }
+        </div>
+    }
     @if (_error is not null)
     {
         <p class="error">@_error</p>
@@ -79,13 +103,14 @@
             {
                 <p>Pricing requires a converged fit with zero incentive lag.</p>
             }
-            <button class="btn primary" disabled="@(_busy || !cal.Converged || cal.IncentiveLagMonths != 0)" @onclick="Apply">Use calibrated model in the pricer</button>
+            <button class="btn primary" disabled="@(_busy || !cal.Converged || cal.IncentiveLagMonths != 0)" @onclick="Apply">Apply calibrated model to draft</button>
             <span class="muted">Sets turnover, S-curve, ramp, burnout and seasonality of the deal's prepayment model. The pricer starts burnout at zero, so a seasoned pool with burnout fitted will prepay faster at first than the history suggests.</span>
         </div>
     }
 </Card>
 
 @code {
+    [Parameter] public int? Through { get; set; }
     [Parameter, EditorRequired] public CohortFilter Filter { get; set; } = new();
 
     private bool _turnover = true, _scurve = true, _ramp, _burnout, _seasonality, _busy;
@@ -139,10 +164,16 @@
             ? (RefinanceModel)RequestMapper.BuildPrepayment(Ws.Dto)
             : new RefinanceModel();
 
+    private CancellationTokenSource? _cts;
+    private StreamProgress? _progress;
+
     private async Task Run()
     {
         _busy = true;
         _error = null;
+        _progress = null;
+        _cts = new CancellationTokenSource();
+        var token = _cts.Token;
         var filter = Filter;
         string path = Ws.DatabasePath;
         var start = StartModel();
@@ -157,9 +188,17 @@
             Ws.Calibration = await Task.Run(() =>
             {
                 using var db = LoanDatabase.Open(path, readOnly: true);
-                var cells = PrepaymentCells.Compute(db, filter, options: cellOptions);
+                var cells = PrepaymentCells.Compute(db, filter, null, Through, cellOptions, p =>
+                {
+                    _progress = p;
+                    InvokeAsync(StateHasChanged);
+                }, token);
                 return Qmbs.Desk.PrepaymentCalibrator.Calibrate(cells, start, options) with { IncentiveLagMonths = cellOptions.IncentiveLagMonths };
             });
+        }
+        catch (OperationCanceledException)
+        {
+            _error = "Stopped.";
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException or IOException or Microsoft.Data.Sqlite.SqliteException)
         {
@@ -168,6 +207,7 @@
         finally
         {
             _busy = false;
+            _cts = null;
         }
     }
 
@@ -178,14 +218,14 @@
         var p = Ws.Dto.Prepayment;
         p.Type = "refinance";
         p.IncentiveLagMonths = 0;
-        p.TurnoverCpr = Math.Round(m.TurnoverCpr, 5);
-        p.RefiMaxCpr = Math.Round(m.RefiMaxCpr, 5);
-        p.RefiMidpoint = Math.Round(m.RefiMidpoint, 6);
-        p.RefiSlope = Math.Round(m.RefiSlope, 2);
-        p.RampMonths = Math.Round(m.RampMonths, 2);
-        p.BurnoutBeta = Math.Round(m.BurnoutBeta, 3);
+        p.TurnoverCpr = m.TurnoverCpr;
+        p.RefiMaxCpr = m.RefiMaxCpr;
+        p.RefiMidpoint = m.RefiMidpoint;
+        p.RefiSlope = m.RefiSlope;
+        p.RampMonths = m.RampMonths;
+        p.BurnoutBeta = m.BurnoutBeta;
         p.Seasonality = null;
-        p.SeasonalityValues = m.Seasonality.Select(s => Math.Round(s, 4)).ToArray();
+        p.SeasonalityValues = m.Seasonality.ToArray();
         Ws.MarkEdited();
     }
 }

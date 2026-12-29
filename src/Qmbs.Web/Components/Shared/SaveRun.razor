@@ -1,0 +1,52 @@
+@inject Workspace Ws
+<Card Title="Save configuration">
+    <div class="controls">
+        <label class="field"><span>Configuration name</span>
+            <input @bind="Name" placeholder="@DefaultName" maxlength="120" />
+        </label>
+        <button class="btn primary" @onclick="Save" disabled="@(Saving || Ws.Busy)">@(Saving ? "Saving…" : "Save configuration")</button>
+        <a href="runs">History</a>
+    </div>
+    <p class="note">Save a reusable snapshot of these inputs. Choose the analysis after saving.</p>
+    @if (Status != null) { <p role="status">@Status · <a class="btn primary" href="@($"analysis?id={SavedId}")">Choose analysis →</a></p> }
+    @if (Error != null) { <p class="error">@Error</p> }
+</Card>
+@code {
+    private string? Stamp;
+    private TradeAnalysis? Terms;
+    protected override void OnParametersSet()
+    {
+        if (Stamp != Ws.GuidedStamp || Terms != Ws.Guide) Status = null;
+    }
+    private long SavedId;
+    private bool Saving;
+    private string? Name, Status, Error;
+    private string DefaultName => $"{Ws.Dto.Collateral.Id} · {Ws.Dto.ValuationDate:yyyy-MM-dd}";
+    private async Task Save()
+    {
+        Saving = true;
+        Error = Status = null;
+        try
+        {
+            if (Ws.InvalidTradePrice) throw new ArgumentException("Correct the market price before saving.");
+            var dto = DealTemplates.Clone(Ws.Dto);
+            Stamp = Ws.GuidedStamp;
+            Terms = Ws.Guide;
+            var defaults = dto.Structure.Type.Equals("passThrough", StringComparison.OrdinalIgnoreCase) ? Ws.Guide with { Question = TradeQuestion.FairValue } : null;
+            if (defaults is { Position: <= 0 } or { ShiftBp: <= 0 } or { Speed: <= 1 })
+                throw new ArgumentException("Use positive face and rate move and a speed multiplier above one.");
+            var pool = Ws.ActivePool;
+            string database = Ws.DatabasePath;
+            string name = string.IsNullOrWhiteSpace(Name) ? DefaultName : Name.Trim();
+            var id = SavedId = await Task.Run(() =>
+            {
+                var inputs = RunInputs.Capture(dto, null, pool) with { ScenarioDefaults = defaults };
+                RequestMapper.Build(inputs.Request, 2);
+                return new PricingRun(name, inputs).Save(database);
+            });
+            if (Stamp == Ws.GuidedStamp && Terms == Ws.Guide) Status = $"Saved #{id} · {name}";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+        finally { Saving = false; }
+    }
+}

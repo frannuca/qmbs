@@ -1,0 +1,5 @@
+Turnover @Fmt.Pct(Model.TurnoverCpr ?? Default.TurnoverCpr, 3) · Max @Fmt.Pct(Model.RefiMaxCpr ?? Default.RefiMaxCpr, 3) · Midpoint @Fmt.Bp(Model.RefiMidpoint ?? Default.RefiMidpoint, 2) bp · Slope @Fmt.Num(Model.RefiSlope ?? Default.RefiSlope, 2)
+@code {
+    private static readonly Qmbs.Prepayment.RefinanceModel Default = new();
+    [Parameter, EditorRequired] public PrepaymentDto Model { get; set; } = default!;
+}

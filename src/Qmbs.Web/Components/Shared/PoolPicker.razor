@@ -1,0 +1,52 @@
+@using Qmbs.Data.Storage
+@code { [CascadingParameter] public Workspace Ws { get; set; } = default!; }
+
+@if (Saved.Count > 0)
+{
+    <label class="field wide">
+        <span>Saved pool · SQLite</span>
+        <select @bind="Index">
+            @for (int i = 0; i < Saved.Count; i++)
+            {
+                var entry = Saved[i];
+                <option value="@i">@entry.Pool.Id · @entry.Definition.Month · rev @entry.Revision @(entry.Pool.Cohorts != null ? "· Dynamic WAC" : "")</option>
+            }
+        </select>
+    </label>
+    <button class="btn" disabled="@Ws.Busy" @onclick="Load">Load saved pool</button>
+    <small>Loading a revision clears the previous quote and position. A valuation date earlier than pool month end moves to month end.</small>
+}
+else if (Error is null)
+{
+    <p class="note">No saved pools yet. Create one in Pool manager or use the current inputs.</p>
+}
+@if (Error is not null) { <p class="error">@Error</p> }
+<div class="btn-row">
+    <a class="btn" href="pools">Pool manager</a>
+    <a class="btn" href="pools?copy=true">Save ticket as pool…</a>
+</div>
+
+@code {
+    private List<PoolSnapshot> Saved = [];
+    private int Index;
+    private string? Error;
+
+    protected override void OnInitialized()
+    {
+        try
+        {
+            if (!File.Exists(Ws.DatabasePath)) return;
+            using var db = LoanDatabase.Open(Ws.DatabasePath, readOnly: true);
+            Saved = PoolSnapshot.List(db).ToList();
+            Index = Math.Max(0, Saved.FindIndex(s => s.Pool.Id == Ws.Dto.Collateral.Id &&
+                (Ws.ActivePool is null || Ws.ActivePool.Revision == s.Revision)));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+    }
+
+    private void Load()
+    {
+        var snapshot = Saved[Index];
+        Ws.UsePool(snapshot, Ws.Dto.ValuationDate < snapshot.AsOf ? snapshot.AsOf : Ws.Dto.ValuationDate);
+    }
+}

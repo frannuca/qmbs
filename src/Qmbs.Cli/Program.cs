@@ -22,7 +22,7 @@ Usage:
   qmbs cashflows  <request.json> [--psa S | --cpr C] [--price P] [--json]
   qmbs calibrate  <request.json> [--json]
   qmbs synthetic  <request.json>                 (emit request with synthetic ATM quotes)
-  qmbs cme-2018   <request.json> <workbook.xlsx> (emit request with historical USD quotes)
+  qmbs cme-sdr    <request.json> <RT.IRS.yyyyMMdd.csv.zip> (estimate quotes for valuation date)
   qmbs bench      <request.json> [--paths N]
   qmbs data       <subcommand> ...   (loan database; 'qmbs data help')
   qmbs version
@@ -45,7 +45,7 @@ try
         }
         return DataCommands.Run(args[1..]);
     }
-    if (args[0] is "synthetic" or "cme-2018")
+    if (args[0] is "synthetic" or "cme-sdr")
     {
         if (args.Length != (args[0] == "synthetic" ? 2 : 3)) throw new ArgumentException(Usage);
         var template = RequestDto.Load(args[1]);
@@ -54,7 +54,7 @@ try
         bool two = rate.Type.Equals("g2pp", StringComparison.OrdinalIgnoreCase);
         rate.Calibrate = args[0] == "synthetic"
             ? CalibrationPanels.Synthetic(RequestMapper.BuildCurve(template), two)
-            : CalibrationPanels.FromSurface(Qmbs.Data.Sources.SwaptionSurface.ReadArchive(File.ReadAllBytes(args[2])), two);
+            : CalibrationPanels.FromSurface(Qmbs.Data.Sources.CmeSdrSwaptions.Read(File.ReadAllBytes(args[2]), template.ValuationDate).Surface, two);
         Console.WriteLine(JsonSerializer.Serialize(template, RequestDto.JsonOptions));
         return 0;
     }
@@ -206,7 +206,7 @@ static int Calibrate(Options o)
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             calibration.Kappa, calibration.Sigma, calibration.B, calibration.Eta, calibration.Rho, calibration.RmseBp,
-            Quotes = quotes.Select((q, i) => new { q.Expiry, q.Tenor, MarketBp = q.NormalVolBp, ModelBp = calibration.ModelVols[i] * 1e4 }),
+            Quotes = quotes.Select((q, i) => new { q.Expiry, q.Tenor, q.Observed, q.Weight, MarketBp = q.NormalVolBp, ModelBp = calibration.ModelVols[i] * 1e4 }),
         }, RequestDto.JsonOptions));
         return 0;
     }

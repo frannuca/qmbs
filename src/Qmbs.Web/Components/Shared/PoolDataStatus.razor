@@ -1,0 +1,171 @@
+@using Qmbs.Data
+@using Qmbs.Data.Analytics
+@using Qmbs.Data.Storage
+@implements IDisposable
+@inject DataJobs Jobs
+@inject Workspace Ws
+
+<section class="availability" aria-label="Data availability">
+    <h3>Data availability</h3>
+    <div role="status">
+        @if (Jobs.Running)
+        {
+            <p>Data job in progress. Coverage will refresh when it finishes.</p>
+        }
+        else if (_loading)
+        {
+            <p>Checking loan history and mortgage rates…</p>
+        }
+        else if (_error != null)
+        {
+            <p class="alert warn">@_error</p>
+        }
+        else if (_data is { } data)
+        {
+            var overridden = Definition.DynamicWac && Definition.Burnout.HasValue;
+            var gaps = data.MissingMonths.Count;
+            <dl>
+                <dt>Matching originations</dt><dd>@data.Originations.ToString("N0")</dd>
+                <dt>Loan performance</dt><dd>@(data.LastPerformance is int last ? $"Through {YearMonth.Format(last)}" : "No records")</dd>
+                <dt>Latest active month</dt><dd>@Month(data.LatestActive)</dd>
+                <dt>Eligible active loans @(data.Month.HasValue ? $"· {Month(data.Month)}" : "")</dt>
+                <dd>@data.ActiveLoans.ToString("N0")</dd>
+                <dt>PMMS history</dt>
+                <dd>@(data.ActiveLoans == 0 ? "No active cohort" : data.RequiredMonths == 0 ? "No prior months" :
+                    $"{Month(data.FirstPayment)} – {Month(data.Month)} · {data.RequiredMonths - gaps}/{data.RequiredMonths} months")</dd>
+                <dt>Burnout estimation</dt>
+                <dd>@(data.ActiveLoans == 0 ? "No active cohort" : overridden ? $"Override · {Definition.Burnout:0.#####} rate-years" :
+                    gaps > 0 ? "Incomplete history" : "Available")</dd>
+            </dl>
+            @if (data.PendingImports)
+            {
+                <p class="alert warn">Import unfinished. Complete the import before building the pool. Counts may be partial.</p>
+            }
+            else if (data.Originations == 0)
+            {
+                <p class="alert warn">No matching originations. Check agency, first-payment vintage, original term and note-rate filters, or import loan files.</p>
+            }
+            else if (data.LastPerformance == null)
+            {
+                <p class="alert warn">Matching loans have no performance history. Import their monthly performance files.</p>
+            }
+            else if (data.ActiveLoans == 0)
+            {
+                <p class="alert warn">@(data.LatestActive is int latest
+                    ? $"No eligible loans in {Month(data.Month)}. Use latest active month to select {Month(latest)}."
+                    : "No eligible balances in any month. Check loan filters and performance history.")</p>
+            }
+            else if (gaps > 0 && !overridden)
+            {
+                <p class="alert warn">Missing @gaps PMMS @(gaps == 1 ? "month" : "months") starting @Month(data.MissingMonths[0]).
+                    You can still preview the pool. For historical burnout, fetch MORTGAGE30US from FRED and refresh.
+                    @if (Definition.DynamicWac) { <span>Alternatively, enter a burnout override for all groups.</span> }
+                </p>
+            }
+            else
+            {
+                <p class="ready">✓ Loan data available for @Month(data.Month)</p>
+            }
+        }
+        else
+        {
+            <p>Enter a first-payment vintage to check loan and mortgage rate history.</p>
+        }
+    </div>
+    <div class="controls">
+        <button class="btn small" disabled="@(_loading || Jobs.Running || Definition.Vintage == null)" @onclick="Refresh">Refresh data status</button>
+        <a href="data" target="_blank" rel="noopener">Manage data ↗</a>
+    </div>
+    @if (Database != Ws.Paths.Database)
+    {
+        <small>In the new tab, select the same SQLite file · @Database</small>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public PoolDefinition Definition { get; set; } = default!;
+    [Parameter, EditorRequired] public string Database { get; set; } = "";
+    [Parameter] public EventCallback Refreshing { get; set; }
+
+    private sealed record Selection(string Database, CohortFilter Filter, string Month);
+    private Selection? _selection;
+    private PoolAvailability? _data;
+    private CancellationTokenSource? _check;
+    private bool _loading, _running, _disposed;
+    private string? _error;
+    private static string Month(int? month) => month is int m ? YearMonth.Format(m) : "None";
+
+    protected override void OnInitialized()
+    {
+        _running = Jobs.Running;
+        Jobs.Changed += JobChanged;
+    }
+
+    private void JobChanged() => _ = InvokeAsync(async () =>
+    {
+        if (_disposed || _running == Jobs.Running) return;
+        _running = Jobs.Running;
+        await Refresh();
+        StateHasChanged();
+    });
+
+    protected override Task OnParametersSetAsync()
+    {
+        var selection = new Selection(Database, Definition.Filter, Definition.Month);
+        return selection == _selection ? Task.CompletedTask : Check(selection, true);
+    }
+
+    private async Task Refresh()
+    {
+        await Refreshing.InvokeAsync();
+        await Check(new(Database, Definition.Filter, Definition.Month), false);
+    }
+
+    private async Task Check(Selection selection, bool debounce)
+    {
+        _check?.Cancel();
+        _selection = selection;
+        _data = null;
+        _error = null;
+        _loading = false;
+        if (Jobs.Running || selection.Filter.VintageFrom == null) return;
+        if (selection.Filter.VintageFrom is < 1900 or > 9999 || selection.Filter.Term is < 1 or > 600 ||
+            selection.Filter.RateMin < 0 || selection.Filter.RateMax < 0 || selection.Filter.RateMin > selection.Filter.RateMax)
+        {
+            _error = "Check the vintage, original term and note-rate range.";
+            return;
+        }
+
+        using var cts = new CancellationTokenSource();
+        _check = cts;
+        var token = cts.Token;
+        _loading = true;
+        try
+        {
+            if (debounce) await Task.Delay(300, token);
+            var result = await Task.Run(() =>
+            {
+                if (!File.Exists(selection.Database)) throw new FileNotFoundException("No loan database found. Open Manage data to create one and import loan files.");
+                using var db = LoanDatabase.Open(selection.Database, readOnly: true);
+                int? month = string.IsNullOrWhiteSpace(selection.Month) ? null : YearMonth.Parse(selection.Month);
+                return CohortPoolBuilder.Availability(db, selection.Filter, month, token);
+            }, token);
+            if (!token.IsCancellationRequested) _data = result;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!token.IsCancellationRequested) _error = ex.Message;
+        }
+        finally
+        {
+            if (_check == cts) { _loading = false; _check = null; }
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Jobs.Changed -= JobChanged;
+        _check?.Cancel();
+    }
+}

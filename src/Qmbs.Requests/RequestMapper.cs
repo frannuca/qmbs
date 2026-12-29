@@ -57,6 +57,19 @@ public static class RequestMapper
             throw new InvalidDataException("Calibration needs a nonempty swaption panel.");
         if (m.Calibrate?.QuoteDate is DateOnly date && date > dto.ValuationDate)
             throw new InvalidDataException("Swaption quotes cannot be later than the valuation date.");
+        if (m.Calibrate is { } calibration)
+        {
+            if (calibration.Swaptions.Any(q => q.Observed > dto.ValuationDate))
+                throw new InvalidDataException("A swaption observation is later than valuation.");
+            if (calibration.Rolling is { } rolling)
+            {
+                rolling.Validate();
+                if (calibration.QuoteDate != dto.ValuationDate)
+                    throw new InvalidDataException("Rebuild the DTCC lookback for the new valuation date.");
+                if (calibration.Swaptions.Count < rolling.MinimumNodes || calibration.Swaptions.Any(q => q.Observed == null))
+                    throw new InvalidDataException("Incomplete rolling DTCC panel.");
+            }
+        }
         switch (m.Type.ToLowerInvariant())
         {
             case "vasicektoy":
@@ -64,7 +77,7 @@ public static class RequestMapper
             case "g2pp":
                 var g2 = new G2Model(curve, m.Kappa, m.Sigma, m.B, m.Eta, m.Rho);
                 if (m.Calibrate is not { Swaptions.Count: > 0 } panel) return (g2, null);
-                var nodes = panel.Swaptions.Select(s => new SwaptionQuote(Tenor.ToYears(s.Expiry), Tenor.ToYears(s.Tenor), s.NormalVolBp * 1e-4)).ToList();
+                var nodes = CalibrationPanels.Quotes(panel);
                 var fitted = G2Calibration.Fit(g2, nodes, panel.Mode);
                 return (new G2Model(curve, fitted.Kappa, fitted.Sigma, fitted.B!.Value, fitted.Eta!.Value, fitted.Rho!.Value), fitted);
             case "hullwhite":
@@ -72,7 +85,7 @@ public static class RequestMapper
                 {
                     if (cal.Mode.ToLowerInvariant() is not ("sigma" or "kappasigma"))
                         throw new InvalidDataException("Hull–White 1F calibration requires sigma or kappaSigma.");
-                    var quotes = cal.Swaptions.Select(s => new SwaptionQuote(Tenor.ToYears(s.Expiry), Tenor.ToYears(s.Tenor), s.NormalVolBp * 1e-4)).ToList();
+                    var quotes = CalibrationPanels.Quotes(cal);
                     var result = cal.Mode.Equals("kappaSigma", StringComparison.OrdinalIgnoreCase)
                         ? HullWhiteCalibrator.CalibrateKappaSigma(curve, quotes, m.Kappa, m.Sigma)
                         : HullWhiteCalibrator.CalibrateSigma(curve, m.Kappa, quotes);
@@ -126,7 +139,7 @@ public static class RequestMapper
         if (dto.Collateral.DynamicWac && dto.Collateral.Cohorts is not null)
             throw new InvalidDataException("Dynamic WAC accepts either explicit cohorts or fromDatabase, not both.");
         if (dto.Collateral.DynamicWac)
-            options = options with { DynamicWac = true, InitialBurnoutOverride = initial };
+            options = options with { DynamicWac = true, Grouping = c.Grouping, InitialBurnoutOverride = initial };
         var cohort = CohortPoolBuilder.Build(db, filter, options);
         if (initial is null || dto.Collateral.DynamicWac) return cohort;
         return cohort with { Pool = cohort.Pool with { InitialBurnout = Guard.NonNegative(initial.Value) } };

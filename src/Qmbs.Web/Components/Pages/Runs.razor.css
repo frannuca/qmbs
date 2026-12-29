@@ -1,0 +1,4 @@
+.ticket { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 0; padding: 0; border: none; min-width: 0; }
+small { display: block; color: var(--ink-2); }
+.controls { margin: 12px 0; }
+pre { max-height: 420px; overflow: auto; font: 12px var(--mono); }

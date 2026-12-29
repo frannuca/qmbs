@@ -173,8 +173,7 @@ $\rho$ & --- & $-0.89935$\\
 RMSE (bp) & 8.608 & 2.550\\\bottomrule
 \end{tabular}
 \end{center}
-The \href{https://blog.deriscope.com/index.php/excel-quantlib-swaption-bachelier}{CME workbook archived by Deriscope}
-contains five expiries from one month to two years and seven swap tenors
+The historical 2018 comparison grid contains five expiries from one month to two years and seven swap tenors
 from one to thirty years. The test uses an assumed flat 2.8\% continuous
 curve and annual fixed payments. It uses published normal vols with model
 ATM strikes. It does not reconstruct the original multicurve market. The
@@ -366,3 +365,51 @@ A near-zero one-node residual tests numerical reproduction only. To assess
 the MBS impact, repeat pricing at fixed OAS, pool and prepayment parameters
 while varying the annuity assumption and fixed factor parameters. Check
 independent quotes before interpreting changes in duration or option cost.
+
+\clearpage
+\subsection{Rolling DTCC calibration across report dates}
+A report may contain few paired trades. To obtain more expiry and tenor
+coverage, set valuation $v$, lookback $L$, half-life $h$ and minimum
+distinct nodes $m$. The default values are 20 weekdays, 5 weekdays and
+15 nodes. Let $d_0$ be the latest weekday on or before $v$, and
+$d_1,\ldots,d_{L-1}$ preceding weekdays in reverse order. Missing reports
+and weekday holidays still consume a slot. No future observation enters.
+
+The daily estimator above first averages eligible pairs at the same
+expiry and tenor. For each duration pair $(T_i,S_i)$ retain the newest
+daily observation, of age $a_i$ in weekday slots. Expiry is the option's
+original time to expiry on the observation date. A historical 30-day
+quote serves as a proxy for a 30-day option today, with no subtraction
+of elapsed days. This assumes a stable surface in duration coordinates.
+A 364-day and a 367-day option are distinct here, even though their
+sensitivities may be almost identical.
+
+\paragraph{Weighting and loss.}
+Require $w(0)=1$, $w(a+b)=w(a)w(b)$ and $w(h)=1/2$.
+On integer ages, repeated multiplication yields $w(a)=w(1)^a$.
+Hence $w(1)^h=1/2$ and $w_i=2^{-a_i/h}$. At $h=5$, quotes aged 0, 5,
+10 and 15 weekdays carry weights 1, 0.5, 0.25 and 0.125.
+For the valuation curve $P_v$, define the error in bp by
+$e_i(\theta)=10^4[\nu^{\rm model}(P_v,T_i,S_i;\theta)-\widehat\nu_i]$.
+Both model families solve
+\[
+ \theta^*=\arg\min_\theta
+ \frac{\sum_i w_i e_i(\theta)^2}{\sum_i w_i},
+ \qquad
+ {\rm RMSE}_w=\sqrt{\frac{\sum_i w_i e_i(\theta^*)^2}{\sum_i w_i}}.
+\]
+Scaling the loss by a fixed positive constant preserves its minimizers.
+The optimizers scale weights to mean one. HW1F uses decimal volatility
+errors internally and G2++ uses bp. The displayed RMSE is in bp for both.
+
+\paragraph{Model risk.}
+The cutoff is based on the UTC execution day, without an intraday close
+filter. Historical premiums can reflect a different curve and volatility
+regime. The weighting is a recency assumption, not an estimated variance
+of measurement error. For 18 December 2026, 14 contributing weekdays
+produced 35 distinct pairs in a 20-weekday test. The example G2++ fit
+approached the correlation bound with weighted error 31.025 bp. More
+observations did not establish stable factors. Check a reduced fit,
+residuals by tenor and sensitivity to the window before pricing.
+
+\input{dtcc_fields}

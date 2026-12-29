@@ -1,0 +1,63 @@
+@inject Workspace Ws
+<Card Title="Methodology" Class="guide-method">
+    @switch (Step)
+    {
+        case 1:
+            <p>Use current outstanding principal. A specified pool has a known identity. A TBA leaves the deliverable pools open until allocation. This workflow prices pass-through cash flows and excludes TBA delivery options and settlement adjustments. WAC sets borrower interest and refinancing incentive. The net coupon sets investor interest after fees.</p>
+            <code>Monthly interest = balance × net coupon / 12</code>
+            <p>WAM is remaining term. WALA is age. Both are in months. Payment delay shifts when you receive cash. The database weights each loan by its current balance to compute WAC, WAM and WALA. WAL is a pricing result from the timing of projected principal.</p>
+            break;
+        case 2:
+            <p>Bootstrap discount factors from the shortest quote forward. For FRED, use simple deposits through one year and semiannual par yields beyond it. A par instrument must reprice to one dollar.</p>
+            <code>1 = P(T) + coupon × Σ Δᵢ P(tᵢ)</code>
+            <p>The default interpolation is linear in log discounts. The zero rate is −ln P(T) / T. FRED uses the latest point per tenor within ten days. Mortgage spread equals PMMS minus the 10Y zero when PMMS is available.</p>
+            break;
+        case 3:
+            <p>Hull–White uses one mean-reverting factor. G2++ adds a second factor with speed b, volatility η and correlation ρ. The initial curve anchors both models.</p>
+            <code>ATM premium = N × A × ν × √(T / 2π)</code>
+            <p>Bachelier converts normal volatility ν into an ATM premium using notional N, swap annuity A and expiry T. The fit compares model and quoted normal volatilities. Lower RMSE means a closer in-sample fit.</p>
+            <p>Use σ only for one quote. Fit κ and σ across expiries. Fit all five G2++ parameters only with broad expiry and tenor coverage. CME SDR and DTCC nodes are estimates from trades.</p>
+            @if (Ws.Dto.Market.RateModel.Calibrate?.Rolling is { } rolling)
+            {
+                <p>For each expiry and tenor, the newest observation within @rolling.Lookback weekdays is used. The weight halves every @rolling.HalfLife weekdays. Quoted durations stay fixed. This estimates a surface from observations made in different market conditions.</p>
+                <code>Weight = 2^(−age / half-life) · RMSE = √(Σ weight × error² / Σ weight)</code>
+            }
+            <p>In fit mode the selected fields are starting guesses. To override, click Freeze fitted values and edit after fitting. Volatilities are in bp per square root year.</p>
+            break;
+        case 4:
+            <p>Refinancing incentive is borrower WAC minus the mortgage rate. At the midpoint the logistic response reaches half the maximum. Seasoning, burnout and seasonality modify projected speeds.</p>
+            <code>SMM = 1 − (1 − CPR)^(1/12)</code>
+            <p>Monthly prepayments equal SMM times principal after scheduled amortisation. The historical fit estimates turnover, maximum, midpoint and slope from balance-weighted monthly CPR, with a penalty for moving away from starting values.</p>
+            <p>PSA follows a seasoning ramp. Constant CPR fixes the annual speed. Neither reacts to changes in refinancing rates.</p>
+            break;
+        default:
+            <p>Simulate monthly rates and principal payments, discount each path at the model rate plus OAS and average. Price is per 100 of current face. A market quote triggers a spread solve.</p>
+            @switch (Question)
+            {
+                case TradeQuestion.FairValue:
+                    <code>Value = face × model price / 100</code>
+                    <p>Choose an OAS consistent with the curve and comparable pools. Higher spreads reduce the discounted value. The standard error measures simulation noise only.</p>
+                    break;
+                case TradeQuestion.RelativeValue:
+                    <code>Edge = (fair price − offer) × face / 100</code>
+                    <p>Solve OAS at the offer, then reprice at your comparable spread. A positive edge means the offer is below model value, before financing and trading costs.</p>
+                    break;
+                case TradeQuestion.Rates:
+                    <p>Shift the whole zero curve up and down by the selected shock. Reproject payments with fixed OAS and common random numbers. The risk shift separately controls the local duration calculation.</p>
+                    break;
+                case TradeQuestion.Prepayments:
+                    <p>Reprice at the faster multiplier and its reciprocal with OAS fixed. The refinance model scales turnover and maximum refinancing together. PSA and constant CPR scale their respective speed inputs.</p>
+                    break;
+                case TradeQuestion.Hedge:
+                    <code>DV01 = duration × market value × 0.0001</code>
+                    <p>Divide each key-rate dollar exposure by the swap annuity times one basis point. Positive notionals pay fixed, negative receive fixed. This local hedge ignores cross-tenor exposure, basis and future changes in convexity.</p>
+                    break;
+            }
+            break;
+    }
+    <p><a href="@($"frontend-guide.pdf#page={Step + 1}")" target="_blank" rel="noopener">Step @Step walkthrough and example ↗</a></p>
+</Card>
+@code {
+    [Parameter] public int Step { get; set; }
+    [Parameter] public TradeQuestion Question { get; set; }
+}

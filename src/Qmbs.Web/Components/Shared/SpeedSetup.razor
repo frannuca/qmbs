@@ -1,0 +1,137 @@
+@using Qmbs.Prepayment
+@code { [CascadingParameter] public Workspace Ws { get; set; } = default!; }
+
+<Card Title="Prepayment in this configuration">
+    <p><b>@Ws.Dto.Prepayment.Type</b></p>
+    @if (Ws.Dto.Prepayment.Type == "refinance") { <p><CurveTerms Model="Ws.Dto.Prepayment" /></p> }
+    <p>These are the active values. Edit the fields below or apply a calibration before saving.</p>
+    <details><summary>Import the model from a combined collateral and prepayment version</summary><SavedCollateral ModelOnly="true" /></details>
+</Card>
+<Card Title="Fit from loan history" Subtitle="A fit is a preview until you apply it. Applying updates four S-curve fields and keeps your pool.">
+    @if (Ws.ActivePool is { Definition.FromLoans: true } saved)
+    {
+        <p>@saved.Definition.Filter.Describe() · load the current loan history using this revision’s filters through @saved.Definition.Month.</p>
+        <button class="btn" disabled="@Loading" @onclick="() => LoadHistory(saved)">@(Loading ? "Loading history…" : "Load pool history")</button>
+    }
+    @if (!Loading && Ws.Study is { } st)
+    {
+        <p>@st.Filter.Describe() · only completed months before valuation. Check that this cohort represents the pool.</p>
+        var observations = History(st);
+        <button class="btn" disabled="@(observations.Count < 4)" @onclick="FitHistory">Fit S-curve to history</button>
+        @if (observations.Count < 4) { <p class="note">The fit needs at least four months with a known refinancing incentive.</p> }
+        @if (Fit is { } f)
+        {
+            <p>@f.Observations months · CPR RMSE @Fmt.Pct(f.RmseCpr) · @(f.Converged ? "Converged" : "Did not converge")</p>
+            <p>Turnover @Fmt.Pct(f.Model.TurnoverCpr) · Refi max @Fmt.Pct(f.Model.RefiMaxCpr) · Midpoint @Fmt.Bp(f.Model.RefiMidpoint, 1) bp · Slope @Fmt.Num(f.Model.RefiSlope)</p>
+            <button class="btn" disabled="@(!f.Converged || Applied)" @onclick="Apply">@(Applied ? "Fit applied to configuration" : "Use this fit in configuration")</button>
+        }
+        @if (observations.Count > 0 && StartingModel() is { } start)
+        {
+            <PrepaymentCharts History="observations" Start="start" Fit="Fit" />
+        }
+    }
+    else if (Ws.ActivePool?.Definition.FromLoans != true)
+    {
+        <p>For a historical fit, open <a href="data">Loan data &amp; speeds</a>, select a cohort and click Analyze cohort. Return to the builder in this tab.</p>
+    }
+    @if (Error is not null) { <p class="error">@Error</p> }
+</Card>
+@if (Ws.Dto.Collateral is { Wala: > 0, DynamicWac: false, FromDatabase: null } pool && Ws.Dto.Prepayment.Type == "refinance")
+{
+    <Card Title="Prior refinancing exposure">
+        <p>Burnout measures past opportunities to refinance. For a disclosed pool, approximate it from today's WAC and the last @pool.Wala completed months of PMMS, or enter an estimate below. Zero intentionally resets this history.</p>
+        <button class="btn" @onclick="Estimate">Estimate from WAC and PMMS</button>
+        @if (pool.InitialBurnout is double b) { <span> @Fmt.Num(b, 5) rate-years</span> }
+        else { <p class="note">Required when refinancing and burnout are active.</p> }
+        @if (ExposureError is not null) { <p class="error">@ExposureError</p> }
+    </Card>
+}
+<PricingInputs Section="Prepayment" />
+
+@code {
+    private bool Loading;
+    private async Task LoadHistory(PoolSnapshot saved)
+    {
+        Loading = true;
+        Ws.Study = null;
+        Error = null;
+        Fit = null;
+        var path = Ws.DatabasePath;
+        try
+        {
+            var study = await Task.Run(() =>
+            {
+                using var db = Qmbs.Data.Storage.LoanDatabase.Open(path, readOnly: true);
+                return LoanDataViews.Study(db, saved.Definition.Filter, to: Qmbs.Data.YearMonth.Of(saved.AsOf),
+                    poolOptions: new Qmbs.Data.Analytics.PoolOptions(AsOf: Qmbs.Data.YearMonth.Of(saved.AsOf),
+                        NetCoupon: saved.Pool.NetCoupon, PaymentDelayDays: saved.Pool.PaymentDelayDays));
+            });
+            if (Ws.ActivePool == saved) { Ws.Study = study; Ws.NotifyChanged(); }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+        finally { Loading = false; }
+    }
+    private string? ExposureError;
+    private void Estimate()
+    {
+        ExposureError = null;
+        try
+        {
+            using var db = Qmbs.Data.Storage.LoanDatabase.Open(Ws.DatabasePath, readOnly: true);
+            var rates = db.MonthlyAverages("MORTGAGE30US", Ws.Dto.ValuationDate);
+            var pool = Ws.Dto.Collateral;
+            double total = 0;
+            for (int i = 1; i <= pool.Wala; i++)
+            {
+                var month = Ws.Dto.ValuationDate.AddMonths(-i);
+                if (!rates.TryGetValue(Qmbs.Data.YearMonth.Of(month), out double rate))
+                    throw new InvalidDataException($"Download MORTGAGE30US for {month:yyyy-MM} in Loan data.");
+                total += Math.Max(0, pool.Wac - rate / 100) / 12;
+            }
+            pool.InitialBurnout = total;
+            Ws.MarkEdited();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { ExposureError = ex.Message; }
+    }
+
+    private SCurveFit? Fit;
+    private RefinanceModel? Starting;
+    private bool Applied => Fit is { } fit && Ws.Dto.Prepayment is { Type: "refinance" } p &&
+        p.TurnoverCpr == fit.Model.TurnoverCpr && p.RefiMaxCpr == fit.Model.RefiMaxCpr &&
+        p.RefiMidpoint == fit.Model.RefiMidpoint && p.RefiSlope == fit.Model.RefiSlope;
+    private List<Qmbs.Data.Analytics.SpeedObservation> History(CohortStudy study) =>
+        study.Speeds.Where(o => o.Period < Qmbs.Data.YearMonth.Of(Ws.Dto.ValuationDate)
+            && o.Incentive.HasValue && o.StartBalance > 0).ToList();
+
+    private RefinanceModel? StartingModel()
+    {
+        if (Fit != null) return Starting;
+        if (Ws.Dto.Prepayment.Type != "refinance" || Ws.Dto.Prepayment.IncentiveLagMonths != 0) return new RefinanceModel();
+        return RequestMapper.BuildPrepayment(Ws.Dto) as RefinanceModel;
+    }
+    private string? Error;
+    private void FitHistory()
+    {
+        Error = null;
+        Fit = null;
+        try
+        {
+            var start = RequestMapper.BuildPrepayment(Ws.Dto) as RefinanceModel ?? new RefinanceModel();
+            Starting = start;
+            Fit = PrepaymentHistory.Fit(History(Ws.Study!), start);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+    }
+    private void Apply()
+    {
+        var m = Fit!.Model;
+        var p = Ws.Dto.Prepayment;
+        p.Type = "refinance";
+        p.IncentiveLagMonths = 0;
+        p.TurnoverCpr = m.TurnoverCpr;
+        p.RefiMaxCpr = m.RefiMaxCpr;
+        p.RefiMidpoint = m.RefiMidpoint;
+        p.RefiSlope = m.RefiSlope;
+        Ws.MarkEdited();
+    }
+}

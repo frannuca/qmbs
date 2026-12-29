@@ -1,0 +1,12 @@
+.borrower-row {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    margin: 14px 0;
+    min-width: 0;
+    padding: 12px;
+}
+.borrower-row legend {
+    font-weight: 600;
+    color: var(--accent);
+    padding: 0 6px;
+}

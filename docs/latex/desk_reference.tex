@@ -10,7 +10,36 @@ inputs win when several are present.
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{4.0cm}>{\raggedright\arraybackslash}p{12.0cm}@{}}
 \toprule\textbf{Screen control or result}&\textbf{Request field, calculation and interpretation}\\\midrule\endhead
 \bottomrule\endfoot}{\end{longtable}\endgroup}
-\subsection{Pricer (/): deal, collateral and quote}
+\subsection{From the guided ticket to a reproducible price}
+The root route opens Guided analysis. Follow Security, Curve, Rate model, Prepayment, Review and Results. The step check marks live in the current browser session. At Review, save a named configuration or run the valuation. The controls below also explain how to audit a result in code.
+
+\begin{deskfields}
+Pool manager & \code{Pools.razor} starts a new Dynamic WAC pool with automatic grouping. \code{PoolDataStatus.razor} calls \code{CohortPoolBuilder.Availability} with the same origination filter and active-loan rules used for pricing. A final payoff can move the last performance date beyond the latest eligible balance. Coverage checks each PMMS month from the earliest surviving first payment through the pool month. Refresh after an import.\\
+Snapshot & \code{PoolDefinition.Preview} builds a representative loan pool. Program controls agency eligibility, the suggested identifier and delay after accrual month-end (UMBS 24 days, Ginnie I 14, Ginnie II 19). A later valuation date changes the market date. It does not roll the saved balances forward. Inspect the as-of gap.\\
+Groups & In \code{BorrowerChart.razor}, each bubble represents one cohort. Size tracks balance with a minimum display radius. Horizontal position is the group rate. Use Inspect group to distinguish overlapping ages or terms. The dashed line is opening pool WAC.\\
+Rate fit & Choose a panel, model and fit mode. \code{RateSetup.FitAsync} fits the active panel. \code{VolatilityFit.razor} pairs model values with input nodes before sorting. A successful guided fit unlocks Next. Leaving calibration active invokes the fit at pricing. Freezing copies the fitted parameters into fixed inputs.\\
+Historical fit & \code{SpeedSetup.razor} loads the saved pool filters through the snapshot month. It calls \code{PrepaymentHistory.Fit} for eligible months strictly before the valuation month. \code{PrepaymentCharts.razor} distinguishes a fully seasoned response from monthly predictions. Apply fit and edit writes the four fitted parameters. Saving the step alone retains the current assumptions.\\
+Implied OAS & \code{TradeAnalysis.Run} in Relative value calls the spread solver for the observed quote. \code{TradeOutput.razor} shows the result under Offer. A separate unquoted valuation uses the comparable OAS. Fair value mode clears the quote.\\
+Speed risk & \code{TradeAnalysis} sends $1/m,1,m$ to \code{DeskEngine.PrepaymentScan}. \code{ScalePrepayment} multiplies turnover and refinance maximum separately (each capped at 0.99), PSA speed, or constant CPR (capped at 0.99). Each scenario uses the base OAS. \code{PathStatistics.PooledCpr} reports the first-year result.\\
+\end{deskfields}
+
+\subsection{Pricing runs and replay}
+Open \code{/runs}. \code{SaveRun.razor} saves a named configuration. A successful web valuation in \code{Workspace.ValueAsync} automatically appends a result. An archive failure leaves the price on screen with a warning. In \code{Qmbs.Desk/PricingRuns.cs}, \code{RunInputs.Capture} materializes database quotes, mortgage spread and loan groups before simulation. The SQLite table \code{pricing\_run} stores searchable columns and a JSON payload. \code{RunOutput} records the report, calibration and applicable scenario or hedge results.
+
+View a record and choose Compare on a second. Differences are first minus second. Relative value reports fair price at the benchmark and risk at the implied spread. The summary uses the first quoted security for multi-security structures. Duplicate stores a configuration without results. Load replaces the working ticket. Run again uses frozen inputs and a fresh model calculation. Active calibration can refit. A code change can alter the new result. Delete requires confirmation and affects one row.
+
+Export request JSON produces a standalone pricing request. Export full JSON includes the question, source information and stored results. Only the former has the schema expected by the CLI.
+
+\subsection{Database pricing integration test}
+From the repository root run
+\begin{verbatim}
+dotnet test tests/Qmbs.Tests -c Release --filter PricingConfigurationTests
+\end{verbatim}
+The test enumerates \code{tests/Qmbs.Tests/TestData/Pricing/*.json}. Each file supplies a complete dynamic pass-through request with two or more groups and G2++. The test uses \code{QMBS\_DB} when set, otherwise the request's relative database path. An empty panel with a source and quote date triggers a test-specific lookup in saved swaption history. The regular CLI expects explicit nodes.
+
+The supplied fixture uses Freddie Mac 2025 first payments, 360-month originations, a 5--7\% original rate filter, June 2026 balances, FRED and the June 30 DTCC snapshot. Three nodes support a joint $\kappa,\sigma$ fit with the second factor and correlation held fixed. The price uses 50 bp assumed OAS. The test checks model selection, opening WAC, path count, calibration outputs and price versus PV. It is an integration check, not a comparison to a dealer trade.
+
+\subsection{Pricer (/pricer) deal, collateral and quote}
 \code{Pricer.razor} binds the editable request. \code{ScaledInput.razor}
 divides percentage entries by 100 and basis-point entries by 10,000.
 Two important exceptions already use bp in JSON: \code{normalVolBp} and

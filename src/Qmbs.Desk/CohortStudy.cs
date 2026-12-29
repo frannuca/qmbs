@@ -25,6 +25,28 @@ public static class LoanDataViews
         return new CohortStudy(filter, pool, error, speeds, PrepaymentHistory.EmpiricalSCurve(speeds, bucketBp));
     }
 
+    /// <summary>
+    /// The study above for large databases: the speed history streams vintage by vintage and
+    /// <paramref name="onPartial"/> receives a study of the loans read so far (no pool yet) about once a second; then the
+    /// pool is built (<paramref name="onStage"/> is told) and the finished study returned.
+    /// </summary>
+    public static CohortStudy Study(LoanDatabase db, CohortFilter filter, int? from, int? to, PoolOptions? poolOptions,
+        Action<CohortStudy, StreamProgress>? onPartial, Action<string>? onStage, CancellationToken ct, double bucketBp = 25)
+    {
+        var speeds = PrepaymentSpeeds.Compute(db, filter, from, to, "MORTGAGE30US",
+            onPartial is null ? null : (partial, p) => onPartial(
+                new CohortStudy(filter, null, "The pool is built once the history has been read.", partial,
+                    PrepaymentHistory.EmpiricalSCurve(partial, bucketBp)), p),
+            ct);
+        ct.ThrowIfCancellationRequested();
+        onStage?.Invoke("Building the pool from the latest month…");
+        CohortPool? pool = null;
+        string? error = null;
+        try { pool = CohortPoolBuilder.Build(db, filter, poolOptions); }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        return new CohortStudy(filter, pool, error, speeds, PrepaymentHistory.EmpiricalSCurve(speeds, bucketBp));
+    }
+
     public static TreasurySnapshot Treasury(LoanDatabase db, DateOnly date)
     {
         var market = new DatabaseMarket(db);

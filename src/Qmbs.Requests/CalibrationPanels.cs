@@ -1,3 +1,4 @@
+using Qmbs.Core.Time;
 using Qmbs.Data.Sources;
 using Qmbs.MarketData;
 using Qmbs.Models;
@@ -6,21 +7,27 @@ namespace Qmbs.Requests;
 
 public static class CalibrationPanels
 {
-    public static CalibrationDto FromSurface(SwaptionSurface surface, bool twoFactor) => new()
+    public static CalibrationDto FromSurface(SwaptionSurface surface, bool twoFactor)
     {
-        QuoteDate = surface.Date, Source = surface.Source, Mode = FitMode(surface, twoFactor),
-        Swaptions = surface.Quotes.Select(q => new SwaptionDto
-            { Expiry = q.Expiry, Tenor = q.Tenor, NormalVolBp = q.NormalVolBp }).ToList()
-    };
+        surface.Validate();
+        var panel = new CalibrationDto
+        {
+            QuoteDate = surface.Date, Source = surface.Source, Rolling = surface.Rolling,
+            Swaptions = surface.Quotes.Select(q => new SwaptionDto
+                { Expiry = q.Expiry, Tenor = q.Tenor, NormalVolBp = q.NormalVolBp, Weight = q.Weight, Observed = q.Observed }).ToList()
+        };
+        var coverage = SwaptionCoverage.Measure(Quotes(panel));
+        panel.Mode = twoFactor && coverage.SupportsFull ? "all" : coverage.Nodes >= 2 ? "kappaSigma" : "sigma";
+        return panel;
+    }
 
-    private static string FitMode(SwaptionSurface surface, bool twoFactor)
+    public static List<SwaptionQuote> Quotes(CalibrationDto panel) => panel.Swaptions.Select(s =>
+        new SwaptionQuote(Tenor.ToYears(s.Expiry), Tenor.ToYears(s.Tenor), s.NormalVolBp * 1e-4) { Weight = s.Weight }).ToList();
+
+    public static SwaptionCoverage? Coverage(CalibrationDto panel)
     {
-        var quotes = surface.Quotes;
-        if (quotes.Count == 1) return "sigma";
-        if (twoFactor && quotes.Count >= 5 &&
-            quotes.Select(q => Qmbs.Core.Time.Tenor.ToYears(q.Expiry)).Distinct().Count() >= 2 &&
-            quotes.Select(q => Qmbs.Core.Time.Tenor.ToYears(q.Tenor)).Distinct().Count() >= 2) return "all";
-        return "kappaSigma";
+        try { return SwaptionCoverage.Measure(Quotes(panel)); }
+        catch (Exception e) when (e is ArgumentException or FormatException) { return null; }
     }
 
     public static CalibrationDto Synthetic(IDiscountCurve curve, bool twoFactor)

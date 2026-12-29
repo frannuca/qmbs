@@ -1,0 +1,131 @@
+@using Qmbs.Core.Time
+@using Qmbs.Models
+
+<section class="vol-fit" aria-label="Swaption volatility comparison">
+    <div class="controls">
+        <strong>Quoted vs fitted normal volatility</strong>
+        @if (_tenors.Length > 1)
+        {
+            <label class="field">
+                <span>Swap tenor</span>
+                <select @bind="_index">
+                    @for (int i = 0; i < _tenors.Length; i++)
+                    {
+                        <option value="@i">@_tenors[i].Label</option>
+                    }
+                </select>
+            </label>
+        }
+        else
+        {
+            <span>@_tenors[0].Label swap tenor</span>
+        }
+    </div>
+    <Chart Width="510" Height="225" Series="Slice()" XLabel="Option expiry (years)" YLabel="Normal vol (bp)" />
+    @if (_nodes.Count(n => n.Column == _index) == 1)
+    {
+        <p class="note">@_nodes.First(n => n.Column == _index).Title</p>
+    }
+    else
+    {
+        <p class="note">Lines connect quoted expiries for this tenor. Hover over a dot for both values and the error.</p>
+    }
+    @if (_tenors.Length > 1)
+    {
+        <div class="controls">
+            <strong>Full surface · bp</strong>
+            <label class="field">
+                <span>Surface values</span>
+                <select @bind="_view">
+                    <option value="error">Fitted − quoted</option>
+                    <option value="quoted">Quoted</option>
+                    <option value="fitted">Fitted</option>
+                </select>
+            </label>
+        </div>
+        <div class="surface" tabindex="0" role="region" aria-label="Expiry by swap tenor in basis points">
+            <strong class="corner">Expiry ↓ / Tenor →</strong>
+            @for (int i = 0; i < _tenors.Length; i++)
+            {
+                int column = i;
+                <button type="button" style="grid-column:@(i+2)" aria-pressed="@(_index == i ? "true" : "false")"
+                        @onclick="() => _index = column">@_tenors[i].Label</button>
+            }
+            @for (int i = 0; i < _expiries.Length; i++)
+            {
+                <strong style="grid-row:@(i+2)">@_expiries[i].Label</strong>
+            }
+            @foreach (var n in _nodes)
+            {
+                double value = _view switch { "quoted" => n.Quote, "fitted" => n.Model, _ => n.Error };
+                <span title="@n.Title" style="grid-column:@(n.Column+2);grid-row:@(n.Row+2);background:@Shade(value)">
+                    @value.ToString(_view == "error" ? "+0.00;-0.00;0.00" : "0.00", CultureInfo.InvariantCulture)
+                </span>
+            }
+        </div>
+        <p class="note">Select a tenor heading to change the chart. Blank cells have no quote.
+            @(_view == "error" ? "Blue is below the quote, orange above. Stronger colors mean larger errors." : "Darker shading indicates higher volatility. Both views use the same scale.")</p>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public CalibrationDto Panel { get; set; } = default!;
+    [Parameter, EditorRequired] public HullWhiteCalibration Fit { get; set; } = default!;
+    [Parameter, EditorRequired] public string ModelName { get; set; } = "";
+
+    private sealed record Axis(double Years, string Label);
+    private sealed record Node(int Row, int Column, double Quote, double Model, string Title)
+    {
+        public double Error => Model - Quote;
+    }
+
+    private Axis[] _expiries = [], _tenors = [];
+    private Node[] _nodes = [];
+    private double _min, _max, _maxError;
+    private int _index;
+    private string _view = "error";
+
+    private static Axis[] AxisValues(IEnumerable<string> labels) => labels
+        .Select(label => new Axis(Tenor.ToYears(label), label))
+        .DistinctBy(a => a.Years).OrderBy(a => a.Years).ToArray();
+
+    protected override void OnInitialized()
+    {
+        // The parent keys this component by fit. Pair model values before sorting either axis.
+        _expiries = AxisValues(Panel.Swaptions.Select(q => q.Expiry));
+        _tenors = AxisValues(Panel.Swaptions.Select(q => q.Tenor));
+        var rows = _expiries.Index().ToDictionary(x => x.Item.Years, x => x.Index);
+        var columns = _tenors.Index().ToDictionary(x => x.Item.Years, x => x.Index);
+        _nodes = Panel.Swaptions.Select((q, i) =>
+        {
+            double model = Fit.ModelVols[i] * 10000;
+            return new Node(rows[Tenor.ToYears(q.Expiry)], columns[Tenor.ToYears(q.Tenor)], q.NormalVolBp, model,
+                $"{q.Expiry} × {q.Tenor} · Quoted {q.NormalVolBp:F3} bp · Fitted {model:F3} bp · Error {model - q.NormalVolBp:+0.000;-0.000;0.000} bp");
+        }).ToArray();
+        _index = _nodes.GroupBy(n => n.Column).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).First().Key;
+        _min = _nodes.Min(n => Math.Min(n.Quote, n.Model));
+        _max = _nodes.Max(n => Math.Max(n.Quote, n.Model));
+        _maxError = Math.Max(.005, _nodes.Max(n => Math.Abs(n.Error)));
+    }
+
+    private ChartSeries[] Slice()
+    {
+        var nodes = _nodes.Where(n => n.Column == _index).OrderBy(n => n.Row).ToArray();
+        var years = nodes.Select(n => _expiries[n.Row].Years).ToArray();
+        var titles = nodes.Select(n => n.Title).ToArray();
+        return [
+            new("Quoted", years, nodes.Select(n => n.Quote).ToArray(), "var(--s1)")
+                { Markers = true, MarkerRadius = 5, PointTitles = titles, Dashed = true },
+            new($"Fitted · {ModelName}", years, nodes.Select(n => n.Model).ToArray(), "var(--s2)")
+                { Markers = true, PointTitles = titles }
+        ];
+    }
+
+    private string Shade(double value)
+    {
+        bool error = _view == "error";
+        double fraction = error ? Math.Abs(value) / _maxError : (value - _min) / Math.Max(.001, _max - _min);
+        string color = error && value > 0 ? "var(--s2)" : "var(--s1)";
+        return $"color-mix(in srgb, {color} {Math.Round(45 * fraction)}%, var(--panel))";
+    }
+}

@@ -9,26 +9,30 @@
             <div><b>qmbs</b><small>agency MBS desk</small></div>
         </div>
         <nav>
-            <div class="nav-group">Valuation</div>
-            <NavLink href="" Match="NavLinkMatch.All">Pricer</NavLink>
-            <NavLink href="risk">Risk &amp; scenarios</NavLink>
-            <NavLink href="paths">Simulation paths</NavLink>
-            <div class="nav-group">Trading</div>
-            <NavLink href="yield">Price / yield table</NavLink>
-            <NavLink href="stack">Coupon stack</NavLink>
-            <NavLink href="hedge">Hedging</NavLink>
+            <div class="nav-group">Pricing</div>
+            <NavLink href="" Match="NavLinkMatch.All">1 · Build configuration</NavLink>
+            <NavLink href="analysis">2 · Run analysis</NavLink>
+            <NavLink href="runs">Saved inputs &amp; results</NavLink>
+            <div class="nav-group">Calibrations</div>
+            <NavLink href="calibrate/curve">Yield curve</NavLink>
+            <NavLink href="calibrate/swaptions">Swaption quotes</NavLink>
+            <NavLink href="calibrate/rates">Short rates</NavLink>
+            <NavLink href="calibrate/speeds">Prepayment S-curve</NavLink>
+            <NavLink href="calibrations">Manage calibrations</NavLink>
             <div class="nav-group">Data</div>
+            <NavLink href="pools">Pool manager</NavLink>
             <NavLink href="data">Loan data &amp; speeds</NavLink>
             <NavLink href="request">Request JSON</NavLink>
+            <a href="frontend-guide.pdf" target="_blank" rel="noopener">Frontend guide (PDF) ↗</a>
         </nav>
-        <div class="side-foot">Monte Carlo · Hull–White 1F · refinance S-curve. Market data in examples is illustrative.</div>
+        <div class="side-foot">Monte Carlo · Hull–White 1F · G2++. Market data in examples is illustrative.</div>
     </aside>
     <main>
         <header class="deal-strip">
             @if (Ws.Deal is { } d)
             {
                 var s = d.Quoted.First();
-                <span class="deal-id">@d.Market.Pool.Id</span>
+                <span class="muted">Last run</span><span class="deal-id">@d.Market.Pool.Id</span>
                 <span>@Fmt.Pct(d.Market.Pool.NetCoupon, 2) cpn · WAC @Fmt.Pct(d.Market.Pool.Wac, 3) · WAM @d.Market.Pool.Wam</span>
                 <span>Px <b>@Fmt.Num(s.Price, 3)</b> (@Fmt.Ticks(s.Price))</span>
                 <span>OAS <b>@Fmt.Bp(s.Oas)</b>bp</span>
@@ -36,12 +40,12 @@
                 <span>Mtg rate @Fmt.Pct(d.Market.MortgageRate)</span>
                 @if (Ws.Stale)
                 {
-                    <span class="badge warn" title="The request changed after this valuation. Re-price on the Pricer page.">inputs changed</span>
+                    <span class="badge warn" title="The request changed after this valuation. Run a saved configuration again.">inputs changed</span>
                 }
             }
             else
             {
-                <span class="muted">No valuation yet: set up a deal on the Pricer page and press Price.</span>
+                <span class="muted">Build a configuration or select a saved one in Run analysis.</span>
             }
             @if (Ws.Busy)
             {
@@ -53,7 +57,11 @@
             {
                 <div class="alert error"><b>That did not work.</b> @Ws.Error</div>
             }
-            @Body
+            @if (Ws.ArchiveWarning is { } warning)
+            {
+                <div class="alert warn">@warning</div>
+            }
+            <CascadingValue Value="Ws" IsFixed="true">@Body</CascadingValue>
         </div>
     </main>
 </div>

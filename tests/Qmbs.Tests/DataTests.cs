@@ -8,6 +8,8 @@ using Qmbs.Data.Analytics;
 using Qmbs.Data.Sources;
 using Qmbs.Data.Storage;
 using Qmbs.Instruments;
+using Qmbs.Desk;
+using Qmbs.Requests;
 using Qmbs.Kernels;
 using Qmbs.MarketData;
 using Qmbs.Models;
@@ -109,6 +111,407 @@ public sealed class DataTests : IDisposable
         var results = new LoanDataCollector(db).Import([zip, Path.Combine(Inputs, "fred.csv")]);
         Assert.All(results, r => Assert.Equal("imported", r.Status));
         return db;
+    }
+
+    [Fact]
+    public void Pool_ids_follow_the_terms_unless_custom_and_survive_reopening()
+    {
+        var d = new PoolDefinition { Id = "  ", FromLoans = true, Vintage = 2020, Month = "2020-09",
+            MinRate = 0.03, MaxRate = 0.04 };
+        const string name = "UMBS30-FRE-2020-NOTE-3.0-4.0";
+        Assert.Equal(name, d.ResolveId());
+        Assert.Equal(name + "-3", d.ResolveId([name.ToLowerInvariant(), name + "-2"]));
+        Assert.Equal("UMBS30-5.5", new PoolDefinition { Coupon = 0.055 }.ResolveId());
+        Assert.Equal("CUSTOM", (d with { Id = "CUSTOM" }).ResolveId());
+        using (var db = SeededDatabase())
+        {
+            d.Preview(db).Save(db, 0);
+            (d with { Month = "2020-10" }).Preview(db).Save(db, 1);
+        }
+        using var reopened = LoanDatabase.Open(DbPath, readOnly: true);
+        var history = PoolSnapshot.List(reopened);
+        Assert.Equal(2, history.Count);
+        Assert.All(history, s => Assert.Equal(name, s.Pool.Id));
+        var dto = new RequestDto();
+        history[1].Apply(dto, history[1].AsOf);
+        Assert.Equal(name, dto.Collateral.Id);
+        Assert.Equal(history[1].Pool.Balance, dto.Collateral.Balance);
+    }
+
+    [Fact]
+    public void Catalogue_keeps_monthly_snapshots_and_rejects_stale_edits()
+    {
+        var d = new PoolDefinition { Id = "FRE-20", FromLoans = true, Vintage = 2020, Month = "2020-09" };
+        using (var db = SeededDatabase())
+        {
+            var september = d.Preview(db).Save(db, 0);
+            Assert.Equal(2, september.Loans);
+            var october = (d with { Month = "2020-10" }).Preview(db);
+            october.Save(db, september.Revision);
+            Assert.Throws<InvalidOperationException>(() => october.Save(db, september.Revision));
+            Assert.Throws<InvalidOperationException>(() => (d with { Id = "fre-20" }).Preview(db).Save(db, 0));
+        }
+        using var reopened = LoanDatabase.Open(DbPath, readOnly: true);
+        var rows = PoolSnapshot.List(reopened);
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(1, rows[0].Loans);
+        Assert.Equal(2, rows[1].Loans);
+        Assert.Equal(0.035, rows[0].Pool.Wac, 8);
+        Assert.Equal(0.0275, rows[0].Pool.NetCoupon, 8);
+        Assert.Equal(2020, rows[0].Definition.Filter.VintageFrom);
+        Assert.True(rows[0].Pool.Balance < rows[1].Pool.Balance);
+    }
+
+    [Fact]
+    public void Catalogue_suggests_latest_active_month_for_exact_filters_without_changing_explicit_dates()
+    {
+        using var db = SeededDatabase();
+        var d = new PoolDefinition { Id = "FRE20", FromLoans = true, Vintage = 2020 };
+        Assert.Equal("2020-10", d.Preview(db).Definition.Month);
+        // Only loan A qualifies. Its October row is a payoff.
+        d.MinRate = 0.038;
+        Assert.Equal("2020-09", d.Preview(db).Definition.Month);
+        Assert.Equal("2020-08", (d with { Month = "2020-08" }).Preview(db).Definition.Month);
+        var missing = Assert.Throws<InvalidDataException>(() => (d with { Month = "2020-12" }).Preview(db));
+        Assert.Contains("2020-09", missing.Message);
+        var empty = Assert.Throws<InvalidDataException>(() => (d with { MinRate = 0.09 }).Preview(db));
+        Assert.Contains("No active loans", empty.Message);
+        var coupon = Assert.Throws<ArgumentException>(() => (d with { Coupon = 0.055 }).Preview(db));
+        Assert.Contains("exceeds cohort WAC", coupon.Message);
+    }
+
+    [Fact]
+    public void Manual_dynamic_pool_round_trips_groups_across_revisions_and_pricing()
+    {
+        var definition = new PoolDefinition
+        {
+            DynamicWac = true, Month = "2026-11", Coupon = .055,
+            Cohorts = [new(500_000, .06, 360, 0, 0), new(500_000, .07, 300, 60, .01)]
+        };
+        using (var db = SeededDatabase())
+        {
+            var original = definition.Preview(null).Save(db, 0);
+            Assert.Equal("UMBS30-5.5-DYNAMIC", original.Pool.Id);
+            Assert.Equal(330, original.Pool.Wam);
+            Assert.Equal(30, original.Pool.Wala);
+            Assert.Equal(.065, original.Pool.Wac, 9);
+            Assert.Equal(360, original.Pool.ProjectionMonths);
+            var revised = definition with { Cohorts = [definition.Cohorts[0], definition.Cohorts[1] with { Balance = 250_000 }] };
+            revised.Preview(null).Save(db, 1);
+        }
+        using var reopened = LoanDatabase.Open(DbPath, readOnly: true);
+        var history = PoolSnapshot.List(reopened);
+        Assert.Equal(2, history.Count);
+        Assert.Equal(.19 / 3, history[0].Pool.Wac, 9);
+        var dto = new RequestDto();
+        history[1].Apply(dto, new(2026, 12, 18));
+        Assert.True(dto.Collateral.DynamicWac);
+        Assert.Null(dto.Collateral.FromDatabase);
+        Assert.Equal(definition.Cohorts, RequestMapper.BuildPool(dto).Cohorts);
+        dto.Collateral.Cohorts![1].NoteRate = .08;
+        Assert.Equal(.07, history[1].Definition.Cohorts![1].NoteRate);
+        Assert.Throws<ArgumentException>(() => (definition with { Cohorts = [] }).Preview(null));
+        Assert.Throws<ArgumentException>(() => (definition with { FromLoans = true }).Preview(reopened));
+        Assert.Throws<ArgumentException>(() => (definition with { Term = 300 }).Preview(null));
+        Assert.Throws<ArgumentException>(() => (definition with { Coupon = .09 }).Preview(null));
+    }
+
+    [Fact]
+    public void Archived_run_replays_frozen_FRED_and_loan_groups_after_a_market_refresh()
+    {
+        using var db = SeededDatabase();
+        var date = new DateOnly(2020, 9, 30);
+        foreach (string series in new[] { "DGS1MO", "DGS1", "DGS5", "DGS10", "DGS30", "MORTGAGE30US" })
+            db.UpsertSeries(series, [(date, series == "MORTGAGE30US" ? 3.5 : 2.0)], "test");
+        var dto = new RequestDto
+        {
+            Database = DbPath, ValuationDate = date,
+            Market = new() { Curve = new() { FromDatabase = "treasury" },
+                MortgageRate = new() { SpreadFromDatabase = "MORTGAGE30US" } },
+            Collateral = new() { DynamicWac = true, InitialBurnout = .012,
+                FromDatabase = new() { Agency = "FRE", Vintage = 2020, AsOf = "2020-09" } },
+            Simulation = new() { Paths = 32, Seed = 9 }, Risk = new() { Compute = false }
+        };
+        dto.Market.RateModel.Calibrate = CalibrationPanels.Synthetic(RequestMapper.BuildCurve(dto), false);
+        var desk = new DeskEngine();
+        var expected = desk.Price(dto);
+        var inputs = RunInputs.Capture(dto, new(TradeQuestion.Rates, 50000, 35));
+        var (deal, result) = inputs.Execute(desk);
+        Assert.Equal(expected.Quoted.Single().Price, deal.Quoted.Single().Price, 10);
+        Assert.NotNull(dto.Collateral.FromDatabase);
+        long id = new PricingRun("Repro", inputs, RunOutput.From(deal, result)).Save(DbPath);
+        var config = inputs with { Analysis = null, ScenarioDefaults = inputs.Analysis };
+        long configId = new PricingRun("Reusable", config).Save(DbPath);
+        Assert.Equal(configId, Assert.Single(PricingRun.Search(DbPath, "", 0, -1, configurationsOnly: true)).Id);
+        var restored = PricingRun.Load(DbPath, configId).Inputs;
+        Assert.Null(restored.Analysis);
+        Assert.Equal(inputs.Analysis, restored.ScenarioDefaults);
+        db.UpsertSeries("DGS10", [(date, 3.0)], "test");
+        db.UpsertSeries("MORTGAGE30US", [(date, 4.5)], "test");
+        var run = PricingRun.Load(DbPath, id);
+        Assert.Null(run.Inputs.Request.Database);
+        Assert.Null(run.Inputs.Request.Collateral.FromDatabase);
+        Assert.Equal(2, run.Inputs.Request.Collateral.Cohorts!.Count);
+        Assert.Equal(.035, run.Inputs.Sources.Mortgage!.Rate);
+        Assert.Equal(.02, run.Inputs.Sources.Treasury!.Single(x => x.Series == "DGS10").Yield);
+        Assert.Equal(3, run.Output!.Scenarios!.Count);
+        Assert.Equal(deal.Calibration!.Sigma, run.Output.Calibration!.Sigma);
+        var (replay, guided) = run.Inputs.Execute(desk);
+        Assert.Equal(50000, guided!.Face);
+        Assert.Equal(deal.Quoted.Single().Price, replay.Quoted.Single().Price);
+        Assert.Equal(deal.Report.MeanWac, replay.Report.MeanWac);
+    }
+
+    [Fact]
+    public void Named_inputs_load_independently_and_bulk_deletion_preserves_saved_configurations()
+    {
+        using var db = SeededDatabase();
+        var date = new DateOnly(2026, 6, 30);
+        var dto = new RequestDto { ValuationDate = date };
+        dto.Market.Curve.FlatRate = .04;
+        dto.Prepayment.RefiMidpoint = .012;
+        var panel = CalibrationPanels.Synthetic(RequestMapper.BuildCurve(dto), false);
+        dto.Market.RateModel.Calibrate = panel;
+        // Older databases may contain a duplicate collateral library alongside pool revisions.
+        using var legacy = db.Connection.CreateCommand();
+        legacy.CommandText = "INSERT INTO named_calibration(kind,name,as_of,detail,payload) VALUES ('Collateral','Old pool','2026-06-30','','{}')";
+        legacy.ExecuteNonQuery();
+        long quotes = CalibrationInput.Save(DbPath, "June", CalibrationKind.Swaptions, dto);
+        long speeds = CalibrationInput.Save(DbPath, "June", CalibrationKind.Speeds, dto);
+        var fit = RequestMapper.BuildRateModel(dto, RequestMapper.BuildCurve(dto)).Calibration!;
+        var rates = CalibrationInput.Save(DbPath, "Fitted", CalibrationKind.Rates, dto, fit);
+        var rows = CalibrationInput.List(DbPath);
+        Assert.Equal(3, rows.Count);
+        var target = new RequestDto { ValuationDate = date };
+        target.Market.Curve.FlatRate = .03;
+        var collateral = target.Collateral;
+        var speed = rows.Single(r => r.Id == speeds);
+        Assert.Throws<ArgumentException>(() => CalibrationInput.Load(DbPath, speed, date.AddDays(-1)));
+        CalibrationInput.Load(DbPath, speed, date).Apply(target);
+        CalibrationInput.Load(DbPath, rows.Single(r => r.Id == rates), date).Apply(target);
+        Assert.Equal(fit.Sigma, target.Market.RateModel.Sigma);
+        Assert.Null(target.Market.RateModel.Calibrate);
+        Assert.Equal(.03, target.Market.Curve.FlatRate);
+        Assert.Same(collateral, target.Collateral);
+        var config = new PricingRun("Test", RunInputs.Capture(target, null)).Save(DbPath);
+        CalibrationInput.Load(DbPath, rows.Single(r => r.Id == quotes), date).Apply(target);
+        Assert.Equal(panel.Swaptions.Count, target.Market.RateModel.Calibrate!.Swaptions.Count);
+        Assert.Throws<InvalidOperationException>(() => CalibrationInput.Delete(DbPath, [rates, -1]));
+        Assert.Equal(3, CalibrationInput.List(DbPath).Count);
+        CalibrationInput.Delete(DbPath, [rates, speeds]);
+        Assert.Equal(quotes, Assert.Single(CalibrationInput.List(DbPath)).Id);
+        var restored = PricingRun.Load(DbPath, config).Inputs.Request;
+        Assert.Equal(.012, restored.Prepayment.RefiMidpoint);
+        Assert.Equal(fit.Sigma, restored.Market.RateModel.Sigma);
+    }
+
+    [Fact]
+    public void Bulk_snapshot_removal_rolls_back_after_concurrent_market_refresh()
+    {
+        using var db = SeededDatabase();
+        var original = new SwaptionSurface(new(2026, 6, 30), "Test", "USD", "ATM_NORMAL_BP", [new("1Y", "5Y", 80)]);
+        original.Save(db);
+        (original with { Source = "Another" }).Save(db);
+        var rows = CalibrationArchive.List(DbPath, true);
+        (original with { Quotes = [new("1Y", "5Y", 81)] }).Save(db);
+        Assert.Throws<InvalidOperationException>(() => CalibrationArchive.Delete(DbPath, rows));
+        Assert.Equal(2, CalibrationArchive.List(DbPath, true).Count);
+        CalibrationArchive.Delete(DbPath, CalibrationArchive.List(DbPath, true));
+        Assert.Empty(CalibrationArchive.List(DbPath, true));
+    }
+
+    [Theory]
+    [InlineData(180)]
+    [InlineData(360)]
+    public void Term_selected_pools_exclude_extended_maturities_before_aggregation(int term)
+    {
+        using var db = SeededDatabase();
+        using var cmd = db.Connection.CreateCommand();
+        cmd.CommandText = """
+            UPDATE loan SET orig_term=$term;
+            UPDATE loan_month SET remaining_months=CASE WHEN loan_id LIKE '%000001' THEN $term ELSE 480 END
+                WHERE period=202009;
+            UPDATE loan_month SET remaining_months=480 WHERE period=202010;
+            """;
+        cmd.Parameters.AddWithValue("$term", term);
+        cmd.ExecuteNonQuery();
+        var filter = new CohortFilter { Agency = "FRE", Term = term };
+        Assert.Equal(202009, CohortPoolBuilder.LatestActivePeriod(db, filter));
+        Assert.Equal(1, CohortPoolBuilder.Availability(db, filter, 202009).ActiveLoans);
+        var options = new PoolOptions(AsOf: 202009);
+        var fixedPool = CohortPoolBuilder.Build(db, filter, options);
+        var dynamicPool = CohortPoolBuilder.Build(db, filter, options with { DynamicWac = true, Grouping = new(null, null, null) });
+        Assert.Equal(1, fixedPool.Loans);
+        Assert.Equal(term, fixedPool.Pool.Wam);
+        Assert.Equal(fixedPool.Pool.Balance, dynamicPool.Pool.Balance);
+        Assert.Equal(term, Assert.Single(dynamicPool.Pool.Cohorts!).RemainingTerm);
+        Assert.Equal(2, CohortPoolBuilder.Build(db, new CohortFilter(), options).Loans);
+    }
+
+    [Fact]
+    public void Removing_pools_checks_latest_revisions_and_preserves_saved_inputs()
+    {
+        using var db = SeededDatabase();
+        var definition = new PoolDefinition { Id = "A", FromLoans = true, Vintage = 2020, Month = "2020-09" };
+        var a = definition.Preview(db).Save(db, 0);
+        var b = (definition with { Id = "B" }).Preview(db).Save(db, 0);
+        var dto = new RequestDto();
+        a.Apply(dto, a.AsOf);
+        var id = new PricingRun("Keep", RunInputs.Capture(dto, null, a)).Save(DbPath);
+        b.Save(db, 1);
+        Assert.Throws<InvalidOperationException>(() => db.RemovePools([("A", 1), ("B", 1)]));
+        Assert.Equal(3, PoolSnapshot.List(db).Count);
+        db.RemovePools([("A", 1), ("B", 2)]);
+        Assert.Empty(PoolSnapshot.List(db));
+        Assert.Equal("A", PricingRun.Load(DbPath, id).Inputs.Sources.Pool!.Pool.Id);
+        Assert.Equal(3, b.Save(db, 0).Revision);
+        Assert.Throws<InvalidOperationException>(() => db.RemovePools([("B", 2)]));
+        Assert.Equal(3, Assert.Single(PoolSnapshot.List(db)).Revision);
+    }
+
+    [Fact]
+    public void Run_batch_delete_is_atomic_and_keeps_unselected_copies()
+    {
+        using var db = SeededDatabase();
+        var inputs = RunInputs.Capture(new RequestDto(), null);
+        var a = new PricingRun("A", inputs).Save(DbPath);
+        var b = new PricingRun("B", inputs).Save(DbPath);
+        var keep = new PricingRun("Keep", inputs, ParentId: a).Save(DbPath);
+        Assert.Throws<InvalidDataException>(() => PricingRun.DeleteMany(DbPath, [a, -1]));
+        Assert.Equal("A", PricingRun.Load(DbPath, a).Name);
+        PricingRun.DeleteMany(DbPath, [a, b]);
+        Assert.Equal(keep, Assert.Single(PricingRun.Search(DbPath, "", 0, 10)).Id);
+        Assert.Equal("Keep", PricingRun.Load(DbPath, keep).Name);
+    }
+
+    [Fact]
+    public void Pricing_history_preserves_program_revision_and_independent_copies()
+    {
+        using var db = SeededDatabase();
+        var pool = new PoolDefinition { DynamicWac = true, Month = "2026-11", Coupon = .055,
+            Cohorts = [new(500_000, .06, 360, 0, 0), new(500_000, .07, 300, 60, .01)] }.Preview(null).Save(db, 0);
+        var dto = new RequestDto();
+        pool.Apply(dto, new(2026, 12, 18));
+        var inputs = RunInputs.Capture(dto, null, pool);
+        long original = new PricingRun("Desk's run", inputs).Save(DbPath);
+        long copy = new PricingRun("Copy", inputs, ParentId: original).Save(DbPath);
+        Assert.Equal(copy, Assert.Single(PricingRun.Search(DbPath, "", 0, 1)).Id);
+        Assert.Equal(original, Assert.Single(PricingRun.Search(DbPath, "DESK'S", 0, 10)).Id);
+        PricingRun.Delete(DbPath, original);
+        Assert.Throws<InvalidDataException>(() => PricingRun.Load(DbPath, original));
+        var saved = PricingRun.Load(DbPath, copy);
+        Assert.Equal(original, saved.ParentId);
+        Assert.Equal("UMBS", saved.Inputs.Sources.Pool!.Definition.Program);
+        Assert.Equal(pool.Revision, saved.Inputs.Sources.Pool.Revision);
+        Assert.Single(PoolSnapshot.List(db));
+        Assert.False(Assert.Single(PricingRun.Search(DbPath, "2026-12", 0, 10)).Completed);
+    }
+
+    [Fact]
+    public void Grouping_distinguishes_omitted_intervals_from_explicit_nulls()
+    {
+        var dto = DealTemplates.FromJson("""{"collateral":{"fromDatabase":{"grouping":{"ageMonths":null}}}}""");
+        Assert.Equal(new BorrowerGrouping(25, null, 1), DealTemplates.Clone(dto).Collateral.FromDatabase!.Grouping);
+        using var db = SeededDatabase();
+        var definition = new PoolDefinition { FromLoans = true, DynamicWac = true, Month = "2020-09",
+            Vintage = 2020, Burnout = .01, Grouping = new(null, null, null) };
+        definition.Preview(db).Save(db, 0);
+        var saved = PoolSnapshot.List(db).Single();
+        Assert.Equal(definition.Grouping, saved.Definition.Grouping);
+        Assert.Single(saved.Definition.Preview(db).Pool.Cohorts!);
+    }
+
+    [Fact]
+    public void Automatic_groups_respect_each_interval_and_retain_weighted_loan_terms()
+    {
+        using var db = SeededDatabase();
+        using var update = db.Connection.CreateCommand();
+        update.CommandText = """
+            UPDATE loan_month SET remaining_months=352, loan_age=8 WHERE loan_id LIKE '%000002' AND period=202009
+            """;
+        Assert.Equal(1, update.ExecuteNonQuery());
+        var definition = new PoolDefinition { FromLoans = true, DynamicWac = true, Month = "2020-09",
+            Vintage = 2020, Burnout = .01 };
+        var baseline = definition.Preview(db);
+        Assert.Equal(new BorrowerGrouping(25, 12, 1), baseline.Definition.Grouping);
+        Assert.Equal(2, baseline.Pool.Cohorts!.Count);
+        var off = new BorrowerGrouping(null, null, null);
+        foreach (var single in new[] { off with { RateBp = 25 }, off with { AgeMonths = 1 }, off with { TermMonths = 1 } })
+            Assert.Equal(2, (definition with { Grouping = single }).Preview(db).Pool.Cohorts!.Count);
+        var combined = (definition with { Grouping = off }).Preview(db);
+        Assert.Single(combined.Pool.Cohorts!);
+        Assert.Equal(baseline.Pool.Balance, combined.Pool.Balance, 6);
+        Assert.Equal(baseline.Pool.Wac, combined.Pool.Wac, 10);
+        Assert.Equal(baseline.Pool.Wam, combined.Pool.Wam);
+        Assert.Equal(baseline.Pool.Wala, combined.Pool.Wala);
+        var wide = new BorrowerGrouping(50, 12, 12);
+        foreach (var split in new[] { wide with { RateBp = 25 }, wide with { AgeMonths = 1 }, wide with { TermMonths = 1 } })
+            Assert.Equal(2, (definition with { Grouping = split }).Preview(db).Pool.Cohorts!.Count);
+        var saved = (definition with { Grouping = wide }).Preview(db).Save(db, 0);
+        var group = Assert.Single(saved.Pool.Cohorts!);
+        Assert.Equal(baseline.Pool.Balance, group.Balance, 6);
+        Assert.Equal(baseline.Pool.Wac, group.NoteRate, 10);
+        Assert.Equal(baseline.Pool.Wala, group.Age);
+        Assert.Equal(baseline.Pool.Wam, group.RemainingTerm);
+        Assert.Equal(.01, group.InitialBurnout!.Value, 10);
+        var restored = PoolSnapshot.List(db).Single();
+        Assert.Equal(wide, restored.Definition.Grouping);
+        Assert.Equal(group, Assert.Single(restored.Definition.Preview(db).Pool.Cohorts!));
+        var request = new RequestDto { Database = DbPath, ValuationDate = saved.AsOf,
+            Collateral = new() { DynamicWac = true, InitialBurnout = .01, FromDatabase = new()
+                { Agency = "FRE", Vintage = 2020, AsOf = "2020-09", Grouping = wide } } };
+        var snapshot = RunInputs.Capture(request, null);
+        Assert.Equal(wide, snapshot.Sources.LoanFilter!.Grouping);
+        Assert.Equal(group, Assert.Single(RequestMapper.BuildPool(snapshot.Request).Cohorts!));
+    }
+
+    [Theory]
+    [InlineData(0, 12, 1)]
+    [InlineData(25, -1, 1)]
+    [InlineData(25, 12, 0)]
+    [InlineData(25, 12, 601)]
+    public void Invalid_grouping_intervals_are_rejected(int bp, int age, int term)
+    {
+        using var db = SeededDatabase();
+        var options = new PoolOptions(AsOf: 202009) { DynamicWac = true, Grouping = new(bp, age, term) };
+        Assert.Throws<ArgumentException>(() => CohortPoolBuilder.Build(db, new CohortFilter(), options));
+    }
+
+    [Fact]
+    public void Catalogue_freezes_dynamic_loan_proxy_and_preserves_burnout()
+    {
+        using var db = SeededDatabase();
+        var d = new PoolDefinition { FromLoans = true, DynamicWac = true, Month = "2020-09", Vintage = 2020, Burnout = .012 };
+        var saved = d.Preview(db).Save(db, 0);
+        Assert.Equal(2, saved.Pool.Cohorts!.Count);
+        var dto = new RequestDto();
+        PoolSnapshot.List(db).Single().Apply(dto, saved.AsOf);
+        Assert.Null(dto.Collateral.FromDatabase);
+        var pool = RequestMapper.BuildPool(dto);
+        Assert.All(pool.Cohorts!, c => Assert.Equal(.012, c.InitialBurnout!.Value, 9));
+        Assert.Equal(saved.Pool.Balance, pool.Balance);
+        Assert.Equal(saved.Pool.Wac, pool.Wac);
+        dto.Collateral.DynamicWac = false;
+        Assert.Null(RequestMapper.BuildPool(dto).Cohorts);
+    }
+
+    [Fact]
+    public void Manual_pool_load_clears_old_security_terms_and_retains_market()
+    {
+        var d = new PoolDefinition { Id = "TEST", Month = "2025-05", Wac = 0.0625, Coupon = 0.055,
+            OriginalFace = 1_000_000, Factor = 0.85, Structure = "strips", Program = "Ginnie II", Agency = "GNM" };
+        var snap = d.Preview(null);
+        var dto = new RequestDto { MarketPrices = new() { ["other"] = 99 }, SourceCollateralVersion = "old", Oas = 0.005 };
+        Assert.Throws<ArgumentException>(() => snap.Apply(dto, new(2025, 5, 30)));
+        snap.Apply(dto, new(2025, 5, 31));
+        Assert.Null(dto.MarketPrices);
+        Assert.Null(dto.SourceCollateralVersion);
+        Assert.Equal("strips", dto.Structure.Type);
+        Assert.Equal(850000, dto.Collateral.Balance);
+        Assert.Equal(19, dto.Collateral.PaymentDelayDays);
+        Assert.Equal(0.005, dto.Oas);
+        Assert.Throws<ArgumentException>(() => (d with { Factor = 1.1 }).Preview(null));
+        Assert.Throws<ArgumentException>(() => (d with { Agency = "FRE" }).Preview(null));
     }
 
     [Fact]

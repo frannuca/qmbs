@@ -112,6 +112,57 @@ public sealed class LoanDatabase : IDisposable
 
     public bool HasPendingImports => Convert.ToInt64(Scalar("SELECT COUNT(*) FROM pending_import"), CultureInfo.InvariantCulture) > 0;
 
+    public IReadOnlyList<string> PoolRevisions()
+    {
+        if (Scalar("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pool_revision'") is null) return [];
+        using var reader = Reader("SELECT payload FROM pool_revision ORDER BY pool_id, revision DESC");
+        var rows = new List<string>();
+        while (reader.Read()) rows.Add(reader.GetString(0));
+        return rows;
+    }
+
+    // Recreating a removed pool continues its numbering so old references stay unambiguous.
+    public int AppendPoolRevision(string id, int previous, Func<int, string> serialize)
+    {
+        using var tx = Connection.BeginTransaction();
+        using var cmd = Connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.CommandText = "SELECT COALESCE(MAX(revision),0) FROM pool_revision WHERE pool_id=$id";
+        if (Convert.ToInt32(cmd.ExecuteScalar()) != previous)
+            throw new InvalidOperationException(previous == 0 ? "Pool ID already exists. Choose another ID." :
+                "This pool changed. Reload the catalogue before editing.");
+        cmd.CommandText = "SELECT last_revision FROM removed_pool_revision WHERE pool_id=$id";
+        int revision = checked(Math.Max(previous, Convert.ToInt32(cmd.ExecuteScalar())) + 1);
+        cmd.CommandText = "INSERT INTO pool_revision(pool_id,revision,payload) VALUES ($id,$revision,$payload)";
+        cmd.Parameters.AddWithValue("$revision", revision);
+        cmd.Parameters.AddWithValue("$payload", serialize(revision));
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+        return revision;
+    }
+
+    public void RemovePools(IEnumerable<(string Id, int Latest)> pools)
+    {
+        using var tx = Connection.BeginTransaction();
+        foreach (var (id, latest) in pools)
+        {
+            using var cmd = Connection.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$latest", latest);
+            cmd.CommandText = """
+                DELETE FROM pool_revision WHERE pool_id=$id
+                AND $latest=(SELECT MAX(revision) FROM pool_revision WHERE pool_id=$id)
+                """;
+            if (cmd.ExecuteNonQuery() == 0)
+                throw new InvalidOperationException("A selected pool changed. Reload and review your selection. No pools were removed.");
+            cmd.CommandText = "INSERT OR REPLACE INTO removed_pool_revision(pool_id,last_revision) VALUES ($id,$latest)";
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
     public void SavePipelineSnapshot(string id, string createdUtc, string payload) =>
         Execute("INSERT INTO pipeline_snapshot VALUES ($id,$utc,$payload)", ("$id", id), ("$utc", createdUtc), ("$payload", payload));
 
@@ -173,30 +224,24 @@ public sealed class LoanDatabase : IDisposable
         return result;
     }
 
+    /// <summary>
+    /// Exact summary. Counts come from <see cref="DatabaseCounts"/>' cache when it matches the database, otherwise from full
+    /// counts (slow on a large database: the web page uses <see cref="DatabaseCounts.Quick"/> and counts in the background).
+    /// </summary>
     public DatabaseSummary Summary()
     {
-        var byAgency = new List<(string, long, double)>();
-        using (var r = Reader("SELECT agency, COUNT(*), SUM(orig_upb) FROM loan GROUP BY agency ORDER BY agency;"))
-            while (r.Read()) byAgency.Add((r.GetString(0), r.GetInt64(1), r.GetDouble(2)));
-
-        var series = new List<(string, long, DateOnly, DateOnly)>();
-        using (var r = Reader("SELECT series_id, COUNT(*), MIN(obs_date), MAX(obs_date) FROM market_series GROUP BY series_id ORDER BY series_id;"))
-            while (r.Read())
-                series.Add((r.GetString(0), r.GetInt64(1), DateOnly.ParseExact(r.GetString(2), "yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    DateOnly.ParseExact(r.GetString(3), "yyyy-MM-dd", CultureInfo.InvariantCulture)));
-
-        var imports = new List<(string, string, long, long, string)>();
-        using (var r = Reader("SELECT file_name, kind, rows, rejected, imported_utc FROM import_log ORDER BY id;"))
-            while (r.Read()) imports.Add((r.GetString(0), r.GetString(1), r.GetInt64(2), r.GetInt64(3), r.GetString(4)));
-
-        int? first = null, last = null;
-        using (var r = Reader("SELECT MIN(period), MAX(period) FROM loan_month;"))
-            if (r.Read() && !r.IsDBNull(0)) (first, last) = (r.GetInt32(0), r.GetInt32(1));
-
-        return new DatabaseSummary(Path,
-            Convert.ToInt64(Scalar("SELECT COUNT(*) FROM loan;"), CultureInfo.InvariantCulture),
-            Convert.ToInt64(Scalar("SELECT COUNT(*) FROM loan_month;"), CultureInfo.InvariantCulture),
-            first, last, byAgency, series, imports);
+        var counts = DatabaseCounts.Cached(this);
+        if (counts is null)
+        {
+            var byAgency = new List<(string, long, double)>();
+            using (var r = Reader("SELECT agency, COUNT(*), SUM(orig_upb) FROM loan GROUP BY agency ORDER BY agency;"))
+                while (r.Read()) byAgency.Add((r.GetString(0), r.GetInt64(1), r.GetDouble(2)));
+            counts = new LoanCounts(
+                Convert.ToInt64(Scalar("SELECT COUNT(*) FROM loan;"), CultureInfo.InvariantCulture),
+                Convert.ToInt64(Scalar("SELECT COUNT(*) FROM loan_month;"), CultureInfo.InvariantCulture),
+                byAgency, Exact: true);
+        }
+        return DatabaseCounts.WithCounts(this, counts);
     }
 
     internal SqliteCommand Prepare(string sql, params string[] parameterNames)

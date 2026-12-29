@@ -1,9 +1,9 @@
 @using Qmbs.Data.Storage
 @using Qmbs.Data
-@inject Workspace Ws
+@code { [CascadingParameter] public Workspace Ws { get; set; } = default!; }
 @inject DataJobs Jobs
 
-<Card Title="Saved collateral and prepayment versions">
+<Card Title="@(ModelOnly ? "Saved S-curves" : "Saved collateral and prepayment versions")">
     <div class="controls">
         <button class="btn" @onclick="Load" disabled="@(Jobs.Running || _busy)">Refresh versions</button>
         @if (_versions.Count > 0)
@@ -18,10 +18,21 @@
             </label>
         }
     </div>
+    @if (ModelOnly && !_busy && _versions.Count == 0) { <p>No saved calibrations. Prepare a version in <a href="data">Loan data &amp; speeds</a>.</p> }
     @if (_error is not null) { <p class="error">@_error</p> }
     @if (_versions.FirstOrDefault(v => v.Id == _id) is { } selected)
     {
         var p = selected.Collateral.Pool;
+        @if (ModelOnly)
+        {
+            var model = selected.Calibration.Model;
+            <p>Turnover @Fmt.Pct(model.TurnoverCpr) · Max @Fmt.Pct(model.RefiMaxCpr) · Midpoint @Fmt.Bp(model.RefiMidpoint, 1) bp · Slope @Fmt.Num(model.RefiSlope)</p>
+            <p>Copies the curve, ramp, burnout and seasonality. Keeps your selected pool, quote and market.</p>
+            <button class="btn" @onclick="Apply">Use saved model in configuration</button>
+            @if (AppliedId == _id && AppliedJson == DealTemplates.ToJson(Ws.Dto)) { <p role="status">Saved model applied to this draft.</p> }
+        }
+        else
+        {
         <div class="tiles">
             <Tile Label="WAC" Value="@Fmt.Pct(p.Wac, 3)" />
             <Tile Label="WAM / WALA" Value="@($"{p.Wam} / {p.Wala}")" Unit="months" />
@@ -29,8 +40,9 @@
             <Tile Label="Historical SMM / CPR" Value="@($"{selected.ObservedSmm:P2} / {selected.ObservedCpr:P2}")" />
             <Tile Label="Fit RMSE" Value="@Fmt.Pct(selected.Calibration.InSample.RmseCpr, 2)" Sub="@(selected.Calibration.Holdout is { } h ? $"Hold-out {h.RmseCpr:P2}" : "No hold-out")" />
         </div>
-        <button class="btn primary" @onclick="Apply" disabled="@(Ws.Busy || Jobs.Running)">Use version in pricer</button>
+        <button class="btn primary" @onclick="Apply" disabled="@(Ws.Busy || Jobs.Running)">Replace builder pool and model</button>
         <p class="muted">Replaces collateral and prepayment assumptions, resets the structure to pass-through and clears quotes. Keeps market and valuation settings. Verify the collateral month and market date before pricing.</p>
+        }
     }
     @if (Ws.Dto.SourceCollateralVersion is { } id)
     {
@@ -39,6 +51,8 @@
 </Card>
 
 @code {
+    [Parameter] public bool ModelOnly { get; set; }
+    private string? AppliedId, AppliedJson;
     private IReadOnlyList<CollateralVersion> _versions = [];
     private string? _id, _error;
     private bool _busy;
@@ -70,7 +84,9 @@
         try
         {
             if (_versions.FirstOrDefault(v => v.Id == _id) is not { } v) return;
-            CollateralPipeline.Apply(Ws.Dto, v);
+            CollateralPipeline.Apply(Ws.Dto, v, ModelOnly);
+            AppliedId = v.Id;
+            AppliedJson = DealTemplates.ToJson(Ws.Dto);
             Ws.MarkEdited();
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException) { _error = ex.Message; }

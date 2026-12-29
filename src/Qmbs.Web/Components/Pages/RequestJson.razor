@@ -57,7 +57,7 @@
                 RequestMapper.Build(dto, 2);
             Ws.ReplaceRequest(dto);
             _ok = true;
-            _message = "Applied. Re-price on the Pricer page.";
+            _message = "Applied. Review and save in the builder.";
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException or ArgumentException or FormatException or Qmbs.Core.QmbsException)
         {

@@ -1,0 +1,158 @@
+\clearpage
+\subsection{DTCC rates data: finding a European USD swaption}
+DTCC stands for The Depository Trust \& Clearing Corporation. Its US
+swap data repository publishes transaction information under CFTC Part 43.
+The \href{https://pddata.dtcc.com/ppd/index.html}{public dashboard}
+provides daily reports. The
+\href{https://pddata.dtcc.com/ppd/api/report/cumulative/cftc/CFTC_CUMULATIVE_RATES_2026_12_18.zip}{18 December 2026 rates CSV}
+contains 60,721 records and 110 columns. Records include lifecycle events.
+An instrument can appear more than once. Use headers for parsing because
+positions can change. The column numbers below refer to that file.
+
+\paragraph{Identify the product before pricing.}
+In a spreadsheet import identifiers as text. Filter \texttt{UPI FISN}
+(column 109, the financial instrument short name) to these two values.
+\begin{lstlisting}[numbers=none]
+NA/O Call Epn OIS USD
+NA/O P Epn OIS USD
+\end{lstlisting}
+The option is a call or put, European exercise, on a USD overnight
+indexed swap. QMBS treats the call as the payer and put as the receiver.
+Inspect the fixed leg to check direction. A plain \texttt{NA/Swap OIS USD}
+has no standalone exercise premium. Other rows include fixed versus
+floating, basis, inflation and zero-coupon swaps, forwards and options
+with Bermudan or American exercise. These require different pricing
+conventions. A swap's market value depends on its two legs. For a
+payer of fixed rate $K$, value at inception under a single curve is
+$N A(F-K)$. The corresponding payer swaption is a right to enter that
+swap, so a positive premium is possible even when $F=K$.
+
+\paragraph{Reconcile the filter counts.}
+\begin{center}\small
+\begin{tabular}{@{}p{0.76\linewidth}r@{}}
+\toprule Cumulative selection on 18 December 2026 & Remaining\\\midrule
+All rates records &60,721\\
+Two short names above (155 calls and 145 puts) &300\\
+New trades only, action NEWT and event TRAD &146\\
+Package and nonstandard term indicators both FALSE &65\\
+Execution Timestamp dated 2026-12-18 in UTC &52\\
+USD premium and leg 1 notional, strike notation 3, first exercise equals expiry &41\\
+After amount, maturity, frequency, amendment and matching checks &5 pairs\\
+Average estimates sharing an expiry and rounded tenor &4 nodes\\
+\bottomrule
+\end{tabular}
+\end{center}
+A label match establishes product scope only. Many genuine swaptions
+cannot support this particular ATM estimation method.
+
+\clearpage
+\subsection{DTCC CSV field guide by column number}
+\begingroup\small
+\setlength{\parskip}{4pt}
+\textbf{1--6. Trade history.} Dissemination Identifier keys the public
+record. Original Dissemination Identifier references a previous record.
+QMBS drops referenced IDs within this file. Action type identifies a new
+report or subsequent action. Event type identifies the economic event.
+Event timestamp and Amendment indicator describe the event history.
+Execution time governs the date filter. Corrections in later files are
+outside a single daily import.
+
+\textbf{7--11. Classification and execution.} Asset Class IR indicates
+interest rates. Product name may be empty. Cleared and Mandatory clearing
+indicator describe clearing status and obligation. Execution Timestamp is
+the contract time in UTC. Preserve the full timestamp for pairing.
+
+\textbf{12--19. Dates and venue.} Effective Date is the reported contract
+start. Expiration Date is the option expiry for a swaption. Maturity date
+of the underlier ends the swap. Non-standardized term indicator excludes
+custom terms. Platform identifier must agree across the pair. Prime
+brokerage, block and large off-facility elections describe reporting
+context. See the \href{https://www.cftc.gov/media/9926/Part43_45TechnicalSpecification12132023REDLINE/download}{CFTC technical specifications}.
+
+\textbf{20--39. Scale.} Notional amount and currency for each leg occupy
+20--23. Divide one premium by leg 1 notional. Never add both legs.
+A trailing plus may indicate a capped amount and fails numeric parsing.
+24--33 describe quantity, totals, frequency and units. 34--39 give
+time-dependent notionals and their start and end dates. The proxy
+assumes level notional and does not reconstruct a schedule.
+
+\textbf{40--50. Exercise and cash premium.} Call and put amounts,
+currencies, exchange rate and basis at 40--45 cover currency terms.
+46 is First exercise date. 47--48 are the two fixed-rate fields.
+49--50 are Option Premium Amount and Option Premium Currency. Use the
+USD payment for one option. Blank fields carry no price information.
+
+\textbf{51--64. Price conventions.} Price and unit (51--52), spreads
+and currencies (53--56), Strike Price (57), strike currency or pair
+(58), post-pricing flag (59), price currency and notation (60--61),
+spread notations (62--63) and Strike price notation (64) distinguish
+rates from amounts. QMBS accepts notation 3 and a decimal $0<K<1$.
+The generic Price column can be blank for the example swaption.
+
+\textbf{65--81. Legs.} 65--68 give fixed and floating day counts.
+69--72 give floating reset periods and multipliers. 74--81 give fixed
+and floating payment periods and multipliers. Annual fixed means YEAR
+times 1 on leg 1 for calls and leg 2 for puts. A daily overnight reset
+can coexist with annual interest payments.
+
+\textbf{73, 82--95.} Other payment amount, type and currency are
+separate from option premium. Settlement currencies, location, collateral
+category, basket flag, index factor, underlier IDs, source, name and
+subtypes provide context. The estimator does not price collateral terms.
+
+\textbf{96--110.} Embedded option, Option Type and Option Style can
+be empty. Package indicator and package price, spread, currencies and
+notations occupy 99--105. The importer requires a standalone trade.
+106--107 describe delivery. Unique Product Identifier (108), UPI FISN
+(109) and UPI Underlier Name (110) identify the product and underlier.
+\endgroup
+
+\clearpage
+\subsection{From two DTCC cash premiums to a calibration target}
+In the 18 December file find call \texttt{6991743547000000101} and
+put \texttt{6991744660000000101}. Both executed at 20:31:57 UTC on
+BILT. Each reports \$50 million, a 4.62\% strike and a \$1,487,500
+premium. Exercise is 20 December 2027 and the swap ends 22 December
+2037. QMBS uses $T=367/365$ years and rounds the underlying tenor to
+10 years. Maturity must fall within seven days of that anniversary.
+The reported Effective Date is 18 December 2026, so subtracting it
+from underlying maturity would incorrectly include the option life.
+
+\paragraph{Why pair them?}
+For matched European contracts with the same economics, subtracting the
+receiver payoff from the payer payoff uses
+$(x)^+-(-x)^+=x$. Taking present values gives
+$C-P=N A(F-K)$. Equal premiums therefore suggest an ATM strike if the
+amounts are true standalone prices. QMBS requires exactly one call and
+one put with matching timestamp, platform, expiry, maturity, strike,
+notional and premium. It cannot verify how a broker allocated premiums.
+
+\paragraph{Infer volatility from the disclosed price.}
+The flat annual strike proxy gives
+\[
+ \widehat A=\sum_{j=1}^{10}(1+0.0462)^{-(367/365+j)}=7.51700626.
+\]
+At the money, the Bachelier payer price is
+$C=N\widehat A\nu\sqrt{T/(2\pi)}$ since the positive part of a standard
+normal has mean $1/\sqrt{2\pi}$. Invert the formula for one premium:
+\[
+ 10^4\widehat\nu=
+ 10^4\frac{1{,}487{,}500}{50{,}000{,}000\,(7.51700626)}
+ \sqrt{\frac{2\pi}{367/365}}=98.93396\ {\rm bp}.
+\]
+A second pair at the same timestamp reports a 4.77\% strike, the same
+notional, \$656,250 per option and underlying maturity 20 December 2037.
+Its estimate is 44.03226 bp. Both map to 367D by 10Y. The daily mean is
+$(98.93396+44.03226)/2=71.48311$ bp. The wide difference warns that
+an equal premium allocation can be misleading. The mean is a research
+estimate and should be checked against independent marks.
+
+\paragraph{Reprice on the valuation curve.}
+QMBS keeps the volatility and duration pair. At fit time it rebuilds
+$A=\sum_j\delta_j P(0,t_j)$ and $F=[P(0,T)-P(0,t_n)]/A$ on the selected
+curve. The new ATM target per unit notional is
+$A(71.48311/10^4)\sqrt{T/(2\pi)}$. HW1F or G2++ prices its own ATM
+payer at strike $F$. Inverting that price to normal volatility gives the
+model side of the residual. The optimizer compares volatility errors
+in consistent units. It does not attempt to reproduce both original
+dollar amounts at their different strikes.

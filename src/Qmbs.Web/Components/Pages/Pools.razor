@@ -1,0 +1,380 @@
+@page "/pools"
+@using System.Text.Json
+@using Qmbs.Data.Storage
+@using Qmbs.Data.Analytics
+@using Qmbs.Data
+@inject Workspace Ws
+@inject NavigationManager Nav
+@inject DataJobs Jobs
+
+<PageTitle>Pool manager · qmbs</PageTitle>
+<div class="guide-top">
+    <div class="page-head">
+        <div class="guide-kicker">Agency collateral</div>
+        <h1>Pool manager</h1>
+        <p>Save a pool once, then value any saved month with the market and model you choose.</p>
+    </div>
+    @if (Draft is null)
+    {
+        <div class="btn-row">
+            <button class="btn" @onclick="FromTicket">Copy current ticket</button>
+            <button class="btn" @onclick="NewDynamic">+ Dynamic WAC pool</button>
+            <button class="btn primary" @onclick="() => New(false)">+ Create pool</button>
+        </div>
+    }
+</div>
+
+@if (Confirmation is not null) { <p class="note" role="status">@Confirmation</p> }
+@if (Draft is { } d)
+{
+    @if (Previous > 0 && d.FromLoans && string.IsNullOrWhiteSpace(d.Month))
+    {
+        <p class="note">Preview the latest eligible month or enter a historical month. Saving adds a revision and keeps the previous snapshot.</p>
+    }
+    <fieldset class="pool-editor" disabled="@Busy">
+        <Card Title="@(Previous > 0 ? $"Update {d.Id}" : "New pool")">
+            <div class="grid2">
+                <label class="field"><span>Pool ID @if (Previous == 0 && string.IsNullOrWhiteSpace(d.Id)) { <em>automatic</em> }</span><input @bind:get="EffectiveId" @bind:set="(string? value) => d.Id = value ?? string.Empty" disabled="@(Previous > 0)" /></label>
+                <label class="field"><span>CUSIP <em>optional label</em></span><input @bind="d.Cusip" /></label>
+                <label class="field"><span>WAC projection</span>
+                    <select value="@(d.DynamicWac ? "dynamic" : "static")" @onchange="ChangeProjection">
+                        <option value="static">Static · pool average</option>
+                        <option value="dynamic">Dynamic · borrower groups</option>
+                    </select>
+                </label>
+                <label class="field"><span>@(d.DynamicWac ? "Grouping method" : "Collateral source")</span>
+                    <select @key="d.DynamicWac" value="@(d.FromLoans ? "loans" : "manual")" @onchange="ChangeSource" disabled="@(Previous > 0)">
+                        <option value="loans">@(d.DynamicWac ? "Automatic · loan database" : "Loan database proxy")</option>
+                        <option value="manual">@(d.DynamicWac ? "Manual groups · advanced" : "Manual disclosure")</option>
+                    </select>
+                </label>
+                <label class="field"><span>Pool month</span><input type="month" value="@d.Month" @onchange="e => d.Month = e.Value?.ToString() ?? string.Empty" /></label>
+                <label class="field"><span>Program</span>
+                    <select @bind="d.Program" @bind:after="ProgramChanged">
+                        <option>UMBS</option><option>Ginnie I</option><option>Ginnie II</option>
+                    </select>
+                </label>
+                <label class="field"><span>Agency</span>
+                    <select @bind="d.Agency">
+                        @if (d.Program == "UMBS")
+                        {
+                            <option value="FRE">Freddie Mac</option><option value="FNM">Fannie Mae</option>
+                        }
+                        else { <option value="GNM">Ginnie Mae</option> }
+                    </select>
+                </label>
+                <label class="field"><span>Structure</span>
+                    <select @bind="d.Structure"><option value="passThrough">Pass-through</option><option value="strips">IO / PO strips</option></select>
+                </label>
+                <label class="field"><span>Original term <em>months</em></span><input type="number" @bind="d.Term" /></label>
+                <label class="field"><span>First-payment vintage</span><input type="number" @bind="d.Vintage" placeholder="@(d.FromLoans ? "Required" : "Optional")" /></label>
+                <ScaledInput Label="Investor coupon" Unit="%" Scale="100" Value="d.Coupon" Nullable="true" ValueChanged="v => d.Coupon = v" />
+            </div>
+            <details>
+                <summary>Why does Dynamic WAC need groups?</summary>
+                <p>A 6.5% average could mean everyone pays 6.5%, or equal balances pay 6% and 7%. If the 7% borrowers leave first, the second pool’s average falls. The first stays at 6.5%.</p>
+                <p>Static uses the average throughout. Dynamic recalculates it from each group’s remaining balance. Automatic grouping uses the active loans selected below. Choose Manual groups under Grouping method to enter your own. The investor coupon stays fixed.</p>
+            </details>
+            @if (Previous == 0) { <small>Type a custom ID or clear the field to generate one from the pool terms.</small> }
+            @if (d.FromLoans)
+            {
+                <p class="note">Active balances must match the original term and have no more than @d.Term months remaining. Longer modified loans are excluded.</p>
+                <PoolDataStatus Definition="d" Database="@Ws.DatabasePath" Refreshing="() => Pending = null" />
+            }
+            <p class="note">@d.Program · @d.Delay days after accrual month end. Pool ID and CUSIP are local labels. The database selects representative loans by filters, without a security lookup.</p>
+        </Card>
+        <div class="ticket">
+            @if (d.FromLoans)
+            {
+                <Card Title="Loan selection" Subtitle="Active balances for the pool month. Loans more than three months delinquent are excluded.">
+                    <p class="note">Leave Pool month blank to find the latest month with active loans matching these filters. Check the returned month and loan count before saving.</p>
+                    <button class="btn" @onclick="() => { d.Month = string.Empty; Pending = null; Error = null; }">Use latest active month</button>
+                    <div class="grid2">
+                        <ScaledInput Label="Minimum note rate" Unit="%" Scale="100" Value="d.MinRate" Nullable="true" ValueChanged="v => d.MinRate = v" />
+                        <ScaledInput Label="Maximum note rate" Unit="%" Scale="100" Value="d.MaxRate" Nullable="true" ValueChanged="v => d.MaxRate = v" />
+                        <ScaledInput Label="Fee strip" Unit="bp" Scale="10000" Disabled="d.Coupon.HasValue" Value="d.FeeStrip" ValueChanged="v => d.FeeStrip = v ?? 0" />
+                    </div>
+                    @if (d.Agency == "GNM")
+                    {
+                        <p class="note">The Ginnie program sets payment delay. Loan history filters by agency and does not identify the exact program or pool.</p>
+                    }
+                    <p>Leave the coupon blank to use WAC less the fee strip. Refresh recomputes balance, WAC, WAM and WALA using current outstanding principal as weights.</p>
+                    @if (d.DynamicWac)
+                    {
+                        var bands = d.Grouping ?? new BorrowerGrouping();
+                        <h3>Automatic borrower groups</h3>
+                        <p>Enter a first-payment vintage and click Generate borrower groups. Leave an interval blank to ignore that grouping dimension. The group still retains its weighted average.</p>
+                        <div class="grid2">
+                            <label class="field"><span>Note rate interval <em>bp</em></span>
+                                <input type="number" min="1" max="10000" placeholder="Off" @bind:get="bands.RateBp" @bind:set="(int? v) => d.Grouping = bands with { RateBp = v }" />
+                            </label>
+                            <label class="field"><span>Loan age interval <em>months</em></span>
+                                <input type="number" min="1" max="600" placeholder="Off" @bind:get="bands.AgeMonths" @bind:set="(int? v) => d.Grouping = bands with { AgeMonths = v }" />
+                            </label>
+                            <label class="field"><span>Remaining term interval <em>months</em></span>
+                                <input type="number" min="1" max="600" placeholder="Off" @bind:get="bands.TermMonths" @bind:set="(int? v) => d.Grouping = bands with { TermMonths = v }" />
+                            </label>
+                            <button class="btn ghost" @onclick="() => d.Grouping = new()">Reset intervals</button>
+                        </div>
+                        <p class="note">Each group keeps its balance-weighted note rate. Age and remaining term are rounded to whole months. A one-month term interval preserves exact maturities.</p>
+                        @if (bands is { RateBp: null, AgeMonths: null, TermMonths: null })
+                        {
+                            <p class="alert warn">All intervals are off. One representative group will be generated. Borrower selection cannot change WAC.</p>
+                        }
+                        else if (bands.TermMonths is null or > 1)
+                        {
+                            <p class="alert warn">Combining different maturities can shorten the projected final payment date and change cash flows.</p>
+                        }
+                        <ScaledInput Label="Burnout override for all groups" Unit="rate-years" Nullable="true" Value="d.Burnout" ValueChanged="v => d.Burnout = v" />
+                        <p class="note">Leave blank to estimate each group from PMMS. Zero explicitly resets all prior exposure.</p>
+                    }
+                </Card>
+            }
+            else if (d.DynamicWac)
+            {
+                <BorrowerGroups Definition="d" Example="ExampleGroups" Changed="rows => { d.Cohorts = rows; Pending = null; Error = null; }" />
+            }
+            else
+            {
+                <Card Title="Disclosed collateral" Subtitle="Enter current face with factor 1 if the original balance is unavailable.">
+                    <div class="grid2">
+                        <ScaledInput Label="Original face" Unit="USD" Value="d.OriginalFace" Nullable="true" ValueChanged="v => d.OriginalFace = v" />
+                        <label class="field"><span>Pool factor <em>0–1</em></span><input type="number" step="any" @bind="d.Factor" /></label>
+                        <ScaledInput Label="WAC" Unit="%" Scale="100" Value="d.Wac" Nullable="true" ValueChanged="v => d.Wac = v" />
+                        <label class="field"><span>WAM <em>months</em></span><input type="number" @bind="d.Wam" /></label>
+                        <label class="field"><span>WALA <em>months</em></span><input type="number" @bind="d.Wala" /></label>
+                        <ScaledInput Label="Initial burnout" Unit="rate-years" Value="d.Burnout" Nullable="true" ValueChanged="v => d.Burnout = v" />
+                    </div>
+                    <p>Current face · USD @Fmt.Money(d.OriginalFace * d.Factor)</p>
+                </Card>
+            }
+            <div class="btn-row">
+                <button class="btn" @onclick="Cancel">Cancel</button>
+                <button class="btn @(d.FromLoans && d.DynamicWac && !PreviewMatches ? "primary" : "")" @onclick="Preview">@(d.FromLoans && d.DynamicWac ? "Generate borrower groups" : "Preview pool")</button>
+                <button class="btn @(d.FromLoans && d.DynamicWac && !PreviewMatches ? "" : "primary")" @onclick="Save">@(Busy ? "Working…" : Previous > 0 ? "Save new revision" : "Save to database")</button>
+            </div>
+            <small class="muted">SQLite · @Ws.DatabasePath</small>
+            @if (Pending is { } preview && PreviewMatches)
+            {
+                <Card Title="@($"Check before saving · {preview.Definition.Month}")">
+                    @Summary(preview)
+                    <p class="note">Preview only. Save to keep this revision.</p>
+                </Card>
+            }
+        </div>
+    </fieldset>
+}
+else
+{
+    <div class="pool-layout">
+        <Card Title="@($"Saved pools · {Latest.Count}")">
+            <div class="controls">
+                <label class="field" style="flex:1"><span>Search pool ID, CUSIP or product</span>
+                    <input type="search" @bind="Search" @bind:event="oninput" @bind:after="ClearRemoval" placeholder="UMBS, 5.5, 2025…" />
+                </label>
+                <button class="btn" @onclick="Reload">Reload</button>
+            </div>
+            @if (Latest.Count == 0)
+            {
+                <p>Choose how to define the first security in this database.</p>
+                <button class="pool-option" @onclick="() => New(false)"><b>Enter a specified pool →</b><span>Use the current agency disclosure, factor and investor coupon.</span></button>
+                <button class="pool-option" @onclick="() => New(true)"><b>Build a representative pool →</b><span>Select a vintage, term and note-rate range from loan history.</span></button>
+            }
+            else
+            {
+                @if (Removal is { } review && !SingleRemoval)
+                {
+                    @RemovalPrompt(review)
+                }
+                else if (Removal == null && Filtered.Any())
+                {
+                    <div class="controls">
+                        <label><input type="checkbox" checked="@(CheckedPools.Count == Filtered.Count())" @onchange="CheckAll" /> Select all (@Filtered.Count())</label>
+                        <button class="btn" disabled="@(CheckedPools.Count == 0 || Busy || Jobs.Running)" @onclick="() => Removal = Filtered.Where(r => CheckedPools.Contains(r.Pool.Id)).ToList()">Remove selected (@CheckedPools.Count)</button>
+                    </div>
+                }
+                <div class="pool-list">
+                    @foreach (var row in Filtered)
+                    {
+                        <div @key="row.Pool.Id" style="display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px">
+                        <input type="checkbox" aria-label="@($"Select pool {row.Pool.Id}")" checked="@CheckedPools.Contains(row.Pool.Id)" disabled="@(Removal != null)" @onchange="e => CheckPool(row.Pool.Id, e)" />
+                        <button class="pool-option" aria-pressed="@(Selected?.Pool.Id == row.Pool.Id ? "true" : "false")" @onclick="() => Select(row)">
+                            <b>@row.Pool.Id <span>@Fmt.Pct(row.Pool.NetCoupon, 3)</span></b>
+                            <span>@Product(row) · @row.Definition.Month · @Source(row)</span>
+                            <span>USD @Fmt.Money(row.Pool.Balance) · WAC @Fmt.Pct(row.Pool.Wac, 3)</span>
+                        </button>
+                        </div>
+                    }
+                    @if (!Filtered.Any()) { <p>No matching pools.</p> }
+                </div>
+            }
+            <details>
+                <summary>Import pool definition</summary>
+                <p>Choose a definition JSON exported here. Review and save under a new ID. Loan filters are evaluated against the selected database.</p>
+                <InputFile accept=".json" OnChange="Import" />
+            </details>
+            <small class="muted">@Ws.DatabasePath</small>
+        </Card>
+        @if (Selected is { } snap)
+        {
+            <div class="ticket">
+                <Card Title="@snap.Pool.Id" Subtitle="@($"{Product(snap)} · {Source(snap)} · {snap.Definition.Agency} · {snap.Definition.Cusip ?? "No CUSIP"}")">
+                    <label class="field"><span>Snapshot history</span>
+                        <select value="@snap.Revision" @onchange="ChooseRevision">
+                            @foreach (var rev in History)
+                            {
+                                <option value="@rev.Revision">@rev.Definition.Month · revision @rev.Revision · saved @rev.Saved.ToString("yyyy-MM-dd HH:mm") UTC</option>
+                            }
+                        </select>
+                    </label>
+                    @Summary(snap)
+                    @if (snap.Definition.FromLoans)
+                    {
+                        <p>@snap.Definition.Filter.Describe() · @(snap.Definition.Coupon.HasValue ? "Fixed investor coupon" : $"WAC less {Fmt.Bp(snap.Definition.FeeStrip, 1)} bp")</p>
+                    }
+                    else if (!snap.Definition.DynamicWac)
+                    {
+                        <p>Original face USD @Fmt.Money(snap.Definition.OriginalFace) · factor @snap.Definition.Factor · vintage @(snap.Definition.Vintage?.ToString() ?? "unspecified")</p>
+                    }
+                    <div class="btn-row">
+                        @if (snap == History.First())
+                        {
+                            <button class="btn" @onclick="() => Edit(snap, false)">Edit</button>
+                            @if (snap.Definition.FromLoans)
+                            {
+                                <button class="btn" @onclick="() => Refresh(snap)">Refresh from DB</button>
+                            }
+                        }
+                        <button class="btn" @onclick="() => Edit(snap, true)">Duplicate</button>
+                        <button class="btn" disabled="@(Removal != null || Busy || Jobs.Running)" @onclick="() => ReviewPool(snap)">Remove pool</button>
+                        <a class="btn" download="pool.json" href="@Download(snap)">Export definition</a>
+                    </div>
+                    @if (SingleRemoval && Removal is { } single)
+                    {
+                        @RemovalPrompt(single)
+                    }
+                </Card>
+                <Card Title="Use this snapshot">
+                    <div class="grid2">
+                        <label class="field"><span>Valuation date</span><input type="date" @bind="Valuation" /></label>
+                    </div>
+                    @if (Valuation < snap.AsOf)
+                    {
+                        <p class="alert error">Choose a date on or after @snap.AsOf.ToString("yyyy-MM-dd").</p>
+                    }
+                    else if (Valuation > snap.AsOf.AddMonths(1))
+                    {
+                        <p class="alert warn">The pool is more than a month old. Balances and loan ages remain fixed at @snap.Definition.Month. Refresh or edit before pricing if newer data is available.</p>
+                    }
+                    <p class="note">Loads this snapshot and clears previous security quotes and position. Check the retained curve, OAS and model assumptions before running.</p>
+                    <div class="btn-row">
+                        <button class="btn primary" disabled="@(Ws.Busy || Valuation < snap.AsOf)" @onclick="() => OpenBuilder(snap)">Open in builder →</button>
+                    </div>
+                </Card>
+            </div>
+        }
+        else
+        {
+            <Card Title="Current pricing ticket" Subtitle="Copy the active collateral to start a reusable manual definition. Verify its program, month and original term before saving.">
+                <h2>@Ws.Dto.Collateral.Id</h2>
+                <p>New pools and changes are saved as dated snapshots. Updating a pool preserves earlier valuations’ collateral. Market quotes and prepayment settings stay separate.</p>
+                <a href="data">Import loan performance data</a>
+            </Card>
+        }
+    </div>
+}
+@if (Error is not null) { <div class="alert error" role="alert">@Error</div> }
+
+@code {
+    private void CancelRemoval() { SingleRemoval = false; Removal = null; }
+    private RenderFragment<List<PoolSnapshot>> RemovalPrompt => review => @<div class="alert warn" role="alert">
+                        <b>Permanently remove these pools and all their revisions?</b>
+                        <ul>
+                            @foreach (var item in review)
+                            {
+                                <li>@item.Pool.Id · @Rows.Count(r => r.Pool.Id.Equals(item.Pool.Id, StringComparison.OrdinalIgnoreCase)) revision(s)</li>
+                            }
+                        </ul>
+                        <p>Saved configurations, open drafts and loan history retain their data.</p>
+                        <button class="btn" @onclick="CancelRemoval">Cancel</button>
+                        <button class="btn" disabled="@(Busy || Jobs.Running)" @onclick="RemoveSelected">Confirm removal</button>
+                    </div>;
+
+    private RenderFragment<PoolSnapshot> Summary => s => @<div>
+        <div class="tiles">
+            <Tile Label="Current face · USD" Value="@Fmt.Money(s.Pool.Balance)" />
+            <Tile Label="Investor coupon" Value="@Fmt.Pct(s.Pool.NetCoupon, 3)" />
+            <Tile Label="WAC" Value="@Fmt.Pct(s.Pool.Wac, 3)" />
+            <Tile Label="WAM / WALA" Value="@($"{s.Pool.Wam} / {s.Pool.Wala}")" Unit="mo" />
+            <Tile Label="Payment delay" Value="@s.Pool.PaymentDelayDays.ToString()" Unit="days" />
+            @if (s.Loans.HasValue) { <Tile Label="Active loans" Value="@s.Loans.Value.ToString("N0")" /> }
+        </div>
+        @if (s.Pool.Cohorts is { Count: > 0 } groups)
+        {
+            @if (s.Definition.FromLoans && groups.Any(c => c.RemainingTerm > s.Definition.Term))
+            {
+                <p class="alert warn">This saved revision includes extended loans with more than @s.Definition.Term months remaining. Edit the latest revision and regenerate borrower groups for the same pool month to exclude them. Earlier snapshots stay unchanged.</p>
+            }
+            <BorrowerChart @key="s.Pool" Pool="s.Pool" />
+            @if (s.Definition.FromLoans)
+            {
+                var bands = s.Definition.Grouping ?? new BorrowerGrouping();
+                <p><strong>@groups.Count @(groups.Count == 1 ? "group" : "groups")</strong> ·
+                    @(bands.RateBp is int bp ? $"{bp} bp rate" : "Rate off") ·
+                    @(bands.AgeMonths is int age ? $"{age} mo age" : "Age off") ·
+                    @(bands.TermMonths is int term ? $"{term} mo remaining term" : "Term off")</p>
+                @if (groups.Count == 1)
+                {
+                    <p class="alert warn">One group has a constant borrower rate. There is no selection effect on WAC.</p>
+                }
+                @if (bands.RateBp is int width)
+                {
+                    <details>
+                        <summary>Outstanding balance by note rate</summary>
+                        <div style="max-height:14rem;overflow:auto">
+                            <table class="mini">
+                                <thead><tr><th>Rate range</th><th>Balance USD</th><th>Share</th><th></th></tr></thead>
+                                <tbody>
+                                @foreach (var band in groups.GroupBy(c => bands.RateBand(c.NoteRate)).OrderBy(g => g.Key))
+                                {
+                                    var balance = band.Sum(c => c.Balance);
+                                    var share = balance / s.Pool.Balance;
+                                    <tr>
+                                        <td>@Fmt.Pct(band.Key * width / 10000.0) – &lt;@Fmt.Pct((band.Key + 1) * width / 10000.0)</td>
+                                        <td>@Fmt.Money(balance)</td><td>@Fmt.Pct(share, 1)</td>
+                                        <td style="width:28%"><div style="background:var(--s1);height:10px;width:@Fmt.Pct(share, 2)"></div></td>
+                                    </tr>
+                                }
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
+                }
+            }
+            <details>
+                <summary>Dynamic WAC · @groups.Count @(groups.Count == 1 ? "borrower group" : "borrower groups") · @s.Pool.ProjectionMonths projection months</summary>
+                <div style="overflow:auto;max-height:18rem">
+                    <table class="mini">
+                        <thead><tr><th>Group</th><th>Face USD</th><th>Share</th><th>Note rate</th><th>Term left</th><th>Age</th><th>Burnout</th></tr></thead>
+                        <tbody>
+                        @foreach (var (index, group) in groups.Index())
+                        {
+                            <tr><td>#@(index + 1)</td><td>@Fmt.Money(group.Balance)</td><td>@Fmt.Pct(group.Balance / s.Pool.Balance, 2)</td>
+                            <td>@Fmt.Pct(group.NoteRate, 3)</td><td>@group.RemainingTerm</td><td>@group.Age</td><td>@Fmt.Num(group.InitialBurnout, 5)</td></tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+                <small>Term and age in months. Burnout in rate-years.</small>
+            </details>
+            @if (groups.Any(c => c.Age > 0 && c.InitialBurnout == null))
+            {
+                <p class="alert warn">Missing prior exposure. For refinancing with burnout, @(s.Definition.FromLoans ? "load PMMS history and refresh, or enter the group override." : "enter initial burnout for each seasoned group.")</p>
+            }
+        }
+        else if (s.Pool.Wala > 0 && s.Pool.InitialBurnout is null)
+        {
+            <p class="note">For a refinance model with burnout, estimate prior exposure in the builder or enter it before pricing.</p>
+        }
+    </div>;
+}

@@ -1,0 +1,7 @@
+.borrowers { border-block: 1px solid var(--line); padding: 12px 0; margin: 12px 0; }
+.controls { justify-content: space-between; align-items: center; }
+.inspection { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; background: var(--panel-2); padding: 10px; border-radius: 6px; font-size: 13px; }
+circle[role=button] { cursor: pointer; fill-opacity: .75; stroke: var(--panel); stroke-width: 1; }
+circle[role=button]:hover, circle[role=button]:focus-visible { fill-opacity: 1; stroke: var(--ink); }
+.ring { pointer-events: none; fill: none; stroke: var(--ink); stroke-width: 1.5; }
+small { color: var(--ink-2); }

@@ -1,0 +1,53 @@
+@using Qmbs.Kernels
+
+<Card Title="Borrower groups" Subtitle="Enter current principal for each group. Use the gross mortgage rate borrowers pay. The investor coupon applies to the whole pool.">
+    @if (Rows.Length == 0)
+    {
+        <p>Add your first group or start with the two-group example from the frontend guide. The example uses the selected original term and sets the investor coupon to 5.5% if blank.</p>
+        <button class="btn" @onclick="Example">Load two-group example</button>
+    }
+    @for (int i = 0; i < Rows.Length; i++)
+    {
+        int n = i;
+        var row = Rows[n];
+        <fieldset class="borrower-row">
+            <legend>Group @(n + 1) · @(Total > 0 ? Fmt.Pct(row.Balance / Total, 1) : "—") of face</legend>
+            <div class="grid2">
+                <ScaledInput Label="Current balance" Unit="USD" Value="row.Balance" Nullable="true" ValueChanged="v => Replace(n, row with { Balance = v ?? 0 })" />
+                <ScaledInput Label="Note rate" Unit="%" Scale="100" Value="row.NoteRate" ValueChanged="v => Replace(n, row with { NoteRate = v ?? 0 })" />
+                <label class="field"><span>Remaining term <em>months</em></span>
+                    <input type="number" min="1" max="@Definition.Term" @bind:get="row.RemainingTerm" @bind:set="(int v) => Replace(n, row with { RemainingTerm = v })" />
+                </label>
+                <label class="field"><span>Loan age <em>months</em></span>
+                    <input type="number" min="0" @bind:get="row.Age" @bind:set="(int v) => Replace(n, row with { Age = v })" />
+                </label>
+                <ScaledInput Label="Initial burnout" Unit="rate-years" Nullable="true" Value="row.InitialBurnout" ValueChanged="v => Replace(n, row with { InitialBurnout = v })" />
+                <div class="btn-row">
+                    <button class="btn small" @onclick="() => Update(Rows.Where((_, j) => j != n).ToArray())">Remove group @(n + 1)</button>
+                </div>
+            </div>
+        </fieldset>
+    }
+    <button class="btn" @onclick="() => Update([.. Rows, new LoanCohort(0, 0, Definition.Term, 0)])">+ Add group</button>
+    @if (Rows.Length > 0 && Total > 0 && Rows.All(c => c.Balance > 0))
+    {
+        <p role="status"><strong>USD @Fmt.Money(Total)</strong> · Opening WAC @Fmt.Pct(Rows.Sum(c => c.Balance * c.NoteRate) / Total, 3)</p>
+    }
+    <p class="note">Each group pays down separately. Its share of the remaining balance changes the projected WAC. Use at least two note rates to see the mix change. Seasoned groups need initial burnout for the refinance model when burnout is active. Zero resets prior exposure.</p>
+</Card>
+@code {
+    [Parameter, EditorRequired] public PoolDefinition Definition { get; set; } = default!;
+    [Parameter] public EventCallback Example { get; set; }
+    [Parameter] public EventCallback<LoanCohort[]> Changed { get; set; }
+    private LoanCohort[] Rows => Definition.Cohorts ?? [];
+    private double Total => Rows.Sum(c => c.Balance);
+
+    private Task Update(LoanCohort[] rows) => Changed.InvokeAsync(rows);
+    private Task Replace(int index, LoanCohort row)
+    {
+        // Saved definitions and pending previews may share the previous array.
+        var rows = Rows.ToArray();
+        rows[index] = row;
+        return Update(rows);
+    }
+}

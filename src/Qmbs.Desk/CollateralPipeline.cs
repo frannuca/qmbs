@@ -64,7 +64,7 @@ public static class CollateralPipeline
             ?? throw new InvalidDataException("Invalid saved pipeline version.")).ToList();
 
     /// <summary>Copies exact values into a portable pricing request; never resolves a moving latest-version reference.</summary>
-    public static void Apply(RequestDto dto, CollateralVersion version)
+    public static void Apply(RequestDto dto, CollateralVersion version, bool modelOnly = false)
     {
         if (version.FormatVersion != 1 || !version.Calibration.Converged || version.Calibration.IncentiveLagMonths != 0)
             throw new InvalidDataException("This saved model cannot be used in pricing.");
@@ -74,11 +74,12 @@ public static class CollateralPipeline
             throw new InvalidOperationException("Valuation date precedes the saved collateral month end.");
         var p = version.Collateral.Pool;
         var m = version.Calibration.Model;
-        dto.Collateral = new CollateralDto { Id = p.Id, Balance = p.Balance, Wac = p.Wac, NetCoupon = p.NetCoupon,
-            Wam = p.Wam, Wala = p.Wala, InitialBurnout = p.InitialBurnout, PaymentDelayDays = p.PaymentDelayDays };
         dto.Prepayment = new PrepaymentDto { Type = "refinance", TurnoverCpr = m.TurnoverCpr, RefiMaxCpr = m.RefiMaxCpr,
             RefiMidpoint = m.RefiMidpoint, RefiSlope = m.RefiSlope, RampMonths = m.RampMonths, BurnoutBeta = m.BurnoutBeta,
             SeasonalityValues = (double[])m.Seasonality.Clone() };
+        if (modelOnly) return;
+        dto.Collateral = new CollateralDto { Id = p.Id, Balance = p.Balance, Wac = p.Wac, NetCoupon = p.NetCoupon,
+            Wam = p.Wam, Wala = p.Wala, InitialBurnout = p.InitialBurnout, PaymentDelayDays = p.PaymentDelayDays };
         dto.Structure = new StructureDto { Type = "passThrough" };
         dto.MarketPrices = null;
         dto.SourceCollateralVersion = version.Id;

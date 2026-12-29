@@ -1,0 +1,141 @@
+@page "/calibrate/{Category}"
+@inject Workspace Builder
+@inject NavigationManager Nav
+@implements IDisposable
+<PageTitle>Prepare @CalibrationPicker.Title(Kind) · qmbs</PageTitle>
+<div class="page-head">
+    <h1>Prepare @CalibrationPicker.Title(Kind)</h1>
+    <p>This workspace starts with a copy of your builder inputs. Save a named version and load it in the builder when ready. Leaving discards unsaved edits.</p>
+</div>
+@if (Draft != null)
+{
+<CascadingValue Value="Draft" @key="Draft" IsFixed="true">
+<div class="guide-body">
+<div class="ticket">
+    <Card Title="Calibration date">
+        <label class="field"><span>Valuation date</span><input type="date" @bind="Draft.Dto.ValuationDate" @bind:after="Reset" /></label>
+    </Card>
+    <CalibrationTable Scope="Kind" Loaded="Reset" Deleted="AfterDelete" @key="(Kind, Revision)" />
+    @if (Kind is CalibrationKind.Rates or CalibrationKind.Swaptions)
+    {
+        <CalibrationPicker Kind="CalibrationKind.Curve" Loaded="Reset" />
+    }
+    @if (Kind == CalibrationKind.Rates)
+    {
+        <CalibrationPicker Kind="CalibrationKind.Swaptions" Loaded="Reset" />
+    }
+    <div class="ticket" @key="Version">
+    @switch (Kind)
+    {
+        case CalibrationKind.Curve:
+            <CurveSetup />
+            break;
+        case CalibrationKind.Swaptions:
+            <Card Title="USD swaption quotes">
+                <SwaptionData Database="@Draft.DatabasePath" Guided="true" PendingChanged="value => Pending = value" />
+                @if (Draft.Dto.Market.RateModel.Calibrate is { } panel)
+                {
+                    <p>@panel.Source · @panel.Swaptions.Count active quotes</p>
+                    <table class="mini"><thead><tr><th>Expiry</th><th>Tenor</th><th>Normal vol (bp)</th></tr></thead>
+                    <tbody>@foreach (var q in panel.Swaptions) { <tr><td>@q.Expiry</td><td>@q.Tenor</td><td>@q.NormalVolBp</td></tr> }</tbody></table>
+                }
+            </Card>
+            break;
+        case CalibrationKind.Rates:
+            <PricingInputs Section="Rates" PendingChanged="value => Pending = value" />
+            break;
+        case CalibrationKind.Speeds:
+            <Card Title="Reference pool">
+                <PoolPicker />
+                @if (Draft.ActivePool is { } pool)
+                {
+                    <p>@pool.Pool.Id · @pool.Definition.Month · revision @pool.Revision</p>
+                    <div class="tiles">
+                        <Tile Label="WAC" Value="@Fmt.Pct(pool.Pool.Wac, 3)" />
+                        <Tile Label="WAM / WALA" Value="@($"{pool.Pool.Wam} / {pool.Pool.Wala}")" Unit="months" />
+                        <Tile Label="Balance" Value="@Fmt.Money(pool.Pool.Balance)" />
+                    </div>
+                    <p>@(pool.Pool.Cohorts?.Count ?? 0) borrower groups · @pool.Definition.Program</p>
+                }
+                else { <p>Choose a saved revision or create one in <a href="pools">Pool manager</a>.</p> }
+            </Card>
+            @if (Kind == CalibrationKind.Speeds)
+            {
+                <SpeedSetup @key="Draft.Dto.Collateral" />
+                @if (Draft.Study is { } study)
+                {
+                    <details><summary>Advanced loan-level calibration through @HistoryThrough</summary><PrepaymentCalibrationPanel Filter="study.Filter" Through="HistoryThrough" /></details>
+                }
+            }
+            break;
+    }
+    </div>
+</div>
+<aside class="ticket">
+    <Card Title="Save a named version">
+        <p>@Description</p>
+        <label class="field"><span>Calibration name</span><input @bind="Name" maxlength="120" /></label>
+        <button class="btn primary" disabled="@Pending" @onclick="Save">Save calibration</button>
+        @if (Pending) { <p>Apply the selected quotes before saving.</p> }
+        @if (Error != null) { <p class="error">@Error</p> }
+        @if (Status != null) { <p role="status">@Status</p> }
+        <p><a href="/">Return to builder</a> · <a href="calibrations">Manage versions</a></p>
+    </Card>
+</aside>
+</div>
+</CascadingValue>
+}
+@code {
+    [Parameter] public string Category { get; set; } = "";
+    private CalibrationKind Kind;
+    private Workspace Draft = default!;
+    private int HistoryThrough => Qmbs.Data.YearMonth.Of(Draft.ActivePool is { } pool && pool.AsOf < Draft.Dto.ValuationDate.AddMonths(-1)
+        ? pool.AsOf : Draft.Dto.ValuationDate.AddMonths(-1));
+    private int Version, Revision;
+    private string Name = "";
+    private bool Pending;
+    private string? Status, Error;
+    private string Description => Kind switch
+    {
+        CalibrationKind.Rates => "Fit first or enter fixed values. Saves the model parameters for use without refitting. Save quotes separately for recalibration.",
+        CalibrationKind.Swaptions => "Save the active quotes. Undated test quotes use the valuation date.",
+        CalibrationKind.Curve => "Freeze the current curve and mortgage spread. Future database changes will leave this version unchanged.",
+        CalibrationKind.Speeds => "Save the active prepayment parameters only. Apply any fit first. The pool stays separate.",
+        _ => throw new ArgumentOutOfRangeException(nameof(Kind))
+    };
+    protected override void OnParametersSet()
+    {
+        Dispose();
+        if (Category.Equals("collateral", StringComparison.OrdinalIgnoreCase))
+        {
+            Nav.NavigateTo("/pools", replace: true);
+            return;
+        }
+        if (!Enum.TryParse(Category, true, out Kind) || !Enum.IsDefined(Kind)) Kind = CalibrationKind.Curve;
+        Draft = Builder.CalibrationDraft();
+        Draft.Changed += Refresh;
+        Name = "";
+        Reset();
+    }
+    private void AfterDelete(bool archive)
+    {
+        Status = Error = null;
+        // Discard cached source pickers without replacing any applied draft values.
+        if (archive) { Version++; Pending = false; }
+    }
+    private void Reset() { Version++; Draft.Calibration = null; Pending = false; Status = Error = null; }
+    private void Refresh() => InvokeAsync(() => { Status = Error = null; StateHasChanged(); });
+    public void Dispose() { if (Draft != null) Draft.Changed -= Refresh; }
+    private void Save()
+    {
+        Status = Error = null;
+        try
+        {
+            var fit = Draft.RateFit is { } current && current.Stamp == DealTemplates.ToJson(Draft.Dto) ? current.Fit : null;
+            var id = CalibrationInput.Save(Draft.DatabasePath, Name, Kind, Draft.Dto, fit);
+            Status = $"Saved #{id} · {Name.Trim()}";
+            Revision++;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+    }
+}

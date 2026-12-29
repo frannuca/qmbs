@@ -1,0 +1,247 @@
+@page "/"
+@implements IDisposable
+@inject Workspace Ws
+@inject IJSRuntime JS
+
+<PageTitle>Configuration builder · qmbs</PageTitle>
+
+<div class="guide">
+    <div class="guide-top">
+        <div><div class="guide-kicker">Pricing configuration · Step @Step of 5</div><h1>@Stages[Step]</h1></div>
+        <a href="analysis">Run a saved configuration →</a>
+    </div>
+    <nav class="guide-steps" aria-label="Configuration steps">
+        @for (int i = 1; i <= 5; i++)
+        {
+            int n = i;
+            <button disabled="@(Ws.Busy || Saving || n > Reachable || (PendingQuotes && n > Step))" aria-current="@(Step == n ? "step" : null)" class="@(Ws.GuidedSaved.Contains(n) ? "saved" : null)" @onclick="() => Go(n)">
+                <b>@(Ws.GuidedSaved.Contains(n) ? "✓" : n.ToString())</b> @Stages[n]
+            </button>
+        }
+    </nav>
+    <details class="config-help">
+        <summary>Configuration flow · step by step</summary>
+        <p>Use the draft values or load saved inputs by name. The calibration pages work on separate copies. Return here after saving and click Load at the matching step.</p>
+        <ol>
+            @for (int i = 1; i <= 5; i++)
+            {
+                <li aria-current="@(Step == i ? "step" : null)"><strong>@Stages[i]</strong> · @Instructions[i]</li>
+            }
+        </ol>
+        <p>After saving, click <b>Choose analysis</b>. Select fair value, relative value, rate risk, prepayment risk or hedging. Switch modes to run the same configuration again.</p>
+    </details>
+    <p class="note">@Instructions[Step]</p>
+    <div class="guide-body">
+        <fieldset class="ticket" disabled="@(Ws.Busy || Saving)">
+            @if (Step is >= 2 and <= 4)
+            {
+                <CalibrationPicker @key="(Step, true)" Kind="@(Step switch { 2 => CalibrationKind.Curve, 3 => CalibrationKind.Rates, _ => CalibrationKind.Speeds })" Loaded="LoadedInput" />
+                @if (Step == 3)
+                {
+                    <CalibrationPicker Kind="CalibrationKind.Swaptions" Loaded="LoadedInput" />
+
+                }
+            }
+            <div class="ticket" @key="InputVersion">
+            @switch (Step)
+            {
+                case 1:
+                    <PricingInputs Section="Pool" />
+                    break;
+                case 2:
+                    <CurveSetup />
+                    break;
+                case 3:
+                    <PricingInputs Section="Rates" OnFit="Save" PendingChanged="value => PendingQuotes = value" />
+                    break;
+                case 4:
+                    <SpeedSetup />
+                    break;
+                case 5:
+                    @if (Dto.Structure.Type.Equals("passThrough", StringComparison.OrdinalIgnoreCase))
+                    {
+                        <TradeTerms />
+                    }
+                    else
+                    {
+                        <PricingInputs Section="Quote" />
+                    }
+                    <PricingInputs Section="Run" />
+                    <SaveRun />
+                    break;
+            }
+            </div>
+        </fieldset>
+        <aside class="ticket">
+            <GuideMethod Step="Step" Question="TradeQuestion.FairValue" />
+            <Card Title="Current inputs">
+                <dl class="guide-summary">
+                    <dt>Pool</dt><dd>@Dto.Collateral.Id</dd>
+                    <dt>As of</dt><dd>@Dto.ValuationDate.ToString("yyyy-MM-dd")</dd>
+                    <dt>Curve</dt><dd>@CurveName</dd>
+                    <dt>Rate model</dt><dd>@Dto.Market.RateModel.Type</dd>
+                    <dt>Volatility</dt><dd>@(Dto.Market.RateModel.Calibrate is { } cal ? $"Fit · {cal.Swaptions.Count} quotes" : "Fixed inputs")</dd>
+                    <dt>Prepayment</dt><dd>@Dto.Prepayment.Type</dd>
+                    @if (Dto.Prepayment.Type == "refinance")
+                    {
+                        <dt>S-curve</dt><dd><CurveTerms Model="Dto.Prepayment" /></dd>
+                    }
+                    <dt>Paths</dt><dd>@Dto.Simulation.Paths.ToString("N0")</dd>
+                </dl>
+                @if (Dto.Market.RateModel.Calibrate?.QuoteDate is DateOnly q && q != Dto.ValuationDate)
+                {
+                    <p class="alert warn">Swaption date @q.ToString("yyyy-MM-dd") differs from valuation. Check the snapshot before pricing.</p>
+                }
+            </Card>
+        </aside>
+    </div>
+    @if (Error is not null) { <div class="alert error" role="alert">@Error</div> }
+    <div class="guide-actions">
+        <button class="btn" disabled="@(Step == 1 || Ws.Busy || Saving)" @onclick="() => Go(Step - 1)">← Back</button>
+        @if (Step < 5)
+        {
+            @if (PendingQuotes || (FitsRates && !Ws.GuidedSaved.Contains(3)))
+            {
+                <span class="muted">Choose quotes and fit the model above to continue.</span>
+            }
+            <button class="btn primary" disabled="@(Ws.Busy || Saving || PendingQuotes || (FitsRates && !Ws.GuidedSaved.Contains(3)))" @onclick="Next">Next · @Stages[Step + 1] →</button>
+        }
+    </div>
+</div>
+
+@code {
+    private static readonly string[] Stages = ["Question", "Security", "Curve", "Rate model", "Prepayment", "Simulation & save"];
+    private static readonly string[] Instructions =
+    [
+        "",
+        "Load a saved pool revision and check the valuation date. Check the investor coupon, WAC, WAM, WALA and borrower groups.",
+        "Load a yield curve or build one from FRED. Preview zero rates and verify the mortgage spread.",
+        "Load a saved model for fixed parameters. To recalibrate, load swaption quotes, choose Hull–White 1F or G2++ and click Fit.",
+        "Load a saved S-curve or fit loan history and apply the fit. Check the active parameters under Current inputs.",
+        "Set OAS, optional market price, position, scenarios, paths and risk. Name the configuration and click Save configuration."
+    ];
+    private int Step => Math.Clamp(Ws.GuidedStep, 1, 5);
+    private RequestDto Dto => Ws.Dto;
+    private string? Error;
+    private string CurveName => Dto.Market.Curve switch
+    {
+        { FromDatabase: not null } => "FRED Treasury",
+        { Quotes: { } q } => $"{q.Count} quotes",
+        { ZeroRates: { } z } => $"{z.Count} zeros",
+        _ => "Flat"
+    };
+    private bool Saving;
+
+    /// <summary>The furthest step the user may open: every step before it is saved.</summary>
+    private int Reachable
+    {
+        get
+        {
+            int n = 1;
+            while (n < 5 && Ws.GuidedSaved.Contains(n)) n++;
+            return Math.Max(n, Step);
+        }
+    }
+
+    private bool FitsRates => Step == 3 && Dto.Market.RateModel.Calibrate is not null;
+
+    /// <summary>
+    /// Checks the step's inputs (and, on the rate model step, fits the model to the chosen quotes so the result is shown),
+    /// then marks the step saved. Editing anything on this step afterwards clears the mark again.
+    /// </summary>
+    private async Task Save()
+    {
+        Error = null;
+        Saving = true;
+        try
+        {
+            await Check(Step);
+            if (FitsRates && await RateSetup.FitAsync(Ws) is null)
+                throw new InvalidOperationException("The rate model has nothing to fit with the selected quotes.");
+            Ws.GuidedStamp = DealTemplates.ToJson(Dto);
+            Ws.GuidedSaved.Add(Step);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { Error = e.Message; }
+        finally { Saving = false; }
+    }
+
+    private async Task Next()
+    {
+        if (!FitsRates) await Save();
+        if (Error != null) return;
+        if (Ws.GuidedSaved.Contains(Step)) Go(Step + 1);
+    }
+
+    /// <summary>An edit invalidates the step it was made on and everything after it (earlier steps stay saved).</summary>
+    private void Invalidate()
+    {
+        string now = DealTemplates.ToJson(Dto);
+        if (Ws.GuidedStamp == now) return;
+        Ws.GuidedStamp = now;
+        Ws.GuidedSaved.RemoveWhere(s => s >= Math.Max(Step, 1));
+    }
+    private int InputVersion;
+    private void LoadedInput()
+    {
+        PendingQuotes = false;
+        InputVersion++;
+        Error = null;
+    }
+    private bool PendingQuotes;
+    private bool Scroll;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!Scroll) return;
+        Scroll = false;
+        await JS.InvokeVoidAsync("window.scrollTo", 0, 0);
+    }
+    private void Go(int step)
+    {
+        Error = null;
+        PendingQuotes = false;
+        Scroll = true;
+        Ws.GuidedStep = step;
+    }
+    /// <summary>Validates the inputs of <paramref name="step"/>; throws with a message for the user.</summary>
+    private Task Check(int step)
+    {
+        {
+            switch (step)
+            {
+                case 1:
+                    if (Ws.ActivePool is { } pool && Dto.ValuationDate < pool.AsOf)
+                        throw new ArgumentException("Choose a valuation date on or after the selected pool month end.");
+                    RequestMapper.BuildPool(Dto);
+                    break;
+                case 2: RequestMapper.BuildCurve(Dto); break;
+                case 3:
+                    RequestMapper.BuildMortgageRate(Dto, RequestMapper.BuildCurve(Dto));
+                    if (Dto.Market.RateModel.Calibrate is { Rolling: not null } panel && panel.QuoteDate != Dto.ValuationDate)
+                        throw new ArgumentException("Rebuild the lookback for this valuation date.");
+                    if (Dto.Market.RateModel.Calibrate?.QuoteDate > Dto.ValuationDate)
+                        throw new ArgumentException("Select a swaption snapshot on or before valuation.");
+                    break;
+                case 4:
+                    var speeds = RequestMapper.BuildPrepayment(Dto).ToSpec(Dto.ValuationDate.Month % 12);
+                    RequestMapper.BuildPool(Dto).ToSpec().ValidateBurnout(speeds);
+                    break;
+            }
+        }
+        return Task.CompletedTask;
+    }
+
+    protected override void OnInitialized()
+    {
+        Ws.Changed += Refresh;
+        // Edits made on other pages (e.g. a calibration applied from Loan data) count as edits on the current step.
+        if (Ws.GuidedStamp is not null) Invalidate();
+        else Ws.GuidedStamp = DealTemplates.ToJson(Dto);
+    }
+
+    private void Refresh() => InvokeAsync(() =>
+    {
+        if (!Saving && !Ws.Busy) Invalidate();
+        StateHasChanged();
+    });
+    public void Dispose() => Ws.Changed -= Refresh;
+}

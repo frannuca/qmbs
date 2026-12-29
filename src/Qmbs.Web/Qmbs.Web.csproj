@@ -4,6 +4,7 @@
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="../../docs/QMBS_Frontend_Guide.pdf" Link="frontend-guide.pdf" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../Qmbs.Desk/Qmbs.Desk.csproj" />
   </ItemGroup>
 </Project>

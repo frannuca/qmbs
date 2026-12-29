@@ -1,25 +1,81 @@
 @using Qmbs.Data.Sources
 @using Qmbs.Data.Storage
-@inject Workspace Ws
+@code { [CascadingParameter] public Workspace Ws { get; set; } = default!; }
 @inject IConfiguration Config
 @implements IDisposable
 
-<Card Title="USD swaption calibration" Subtitle="ATM normal volatility in bp. Downloading stores dated quotes only. Choose a snapshot to apply it to the deal.">
-    <div class="controls">
-        <button class="btn" disabled="@_busy" @onclick="Archive">Download CME · 10 Apr 2018</button>
-        <button class="btn primary" disabled="@(_busy || string.IsNullOrWhiteSpace(Feed))" @onclick="Latest">Update from feed</button>
+<div>
+    @if (!Guided) { <h3>USD swaption calibration</h3> }
+    <p><strong>Valuation date</strong> · @AsOf.ToString("yyyy-MM-dd")</p>
+    <label class="field">
+        <span>Swaption quote source</span>
+        <select @bind="_source" @bind:after="SourceChanged" disabled="@_busy">
+            @if (Guided)
+            {
+                <option value="active">@(Rate.Calibrate is { } active ? $"Current · {active.Source ?? "Request quotes"}" : "Fixed parameters · no fit")</option>
+                @if (Rate.Calibrate != null) { <option value="fixed">Fixed parameters · no fit</option> }
+                <option value="synthetic">Synthetic · model test</option>
+            }
+            <option value="saved">Saved snapshots · database</option>
+            <option value="rolling">DTCC · rolling lookback</option>
+            <option value="dtcc">DTCC · historical trade estimates</option>
+            <option value="cme">CME Swap Data Repository · CSV or ZIP</option>
+            <option value="feed">Market data feed</option>
+            <option value="json">Import JSON file</option>
+        </select>
+    </label>
+    @if (_source == "synthetic")
+    {
+        <label class="field"><span>Model generating the test quotes</span>
+            <select @bind="_generator">
+                <option value="g2pp">G2++</option>
+                <option value="hullWhite">Hull–White 1F</option>
+            </select>
+        </label>
+        <p class="note">These test quotes use the current curve. Choose which model to fit in step 2.</p>
+        <button class="btn" @onclick="Generate">Generate and use 20 test quotes</button>
+    }
+    else if (_source == "rolling")
+    {
+        <RollingQuotes @key="(AsOf, Database)" AsOf="AsOf" Database="@Database" Save="surface => Store(() => Task.FromResult(surface))" />
+    }
+    else if (_source == "feed")
+    {
+        @if (string.IsNullOrWhiteSpace(Feed))
+        {
+            <p class="note">Configure Qmbs__SwaptionFeed with an HTTPS JSON endpoint to enable feed updates.</p>
+        }
+        else { <button class="btn" disabled="@_busy" @onclick="Latest">Update from feed</button> }
+    }
+    else if (_source == "json")
+    {
         <label class="field"><span>Import dated JSON</span><InputFile accept=".json" OnChange="Upload" disabled="@_busy" /></label>
-    </div>
-    <details>
-        <summary>Free historical USD trades · DTCC</summary>
-        <p class="note">Select a UTC business date from the <a href="https://pddata.dtcc.com/ppd/index.html" target="_blank" rel="noopener">public DTCC rates archive</a>.
-            Availability and trade coverage vary by day. The file contains transaction premiums, not closing volatility quotes.</p>
+    }
+    else if (_source is "dtcc" or "cme")
+    {
+        var cme = _source == "cme";
+        var url = cme ? CmeSdrSwaptions.Archive(_reportDate) : DtccSwaptions.Archive(_reportDate);
+        <p class="note">Use the valuation date or an earlier business day. Select the downloaded CSV (up to 128 MB) or ZIP (up to 24 MB) below. Reports contain trades and may have no eligible pairs.</p>
         <div class="controls">
-            <label class="field"><span>DTCC report date (UTC)</span>
-                <input type="date" @bind="_reportDate" @bind:after="ResetPreview" max="@Today" disabled="@_busy" />
+            <label class="field"><span>Report date (UTC)</span>
+                <input type="date" @bind="_reportDate" @bind:after="ResetPreview" max="@Cutoff.ToString("yyyy-MM-dd")" disabled="@_busy" />
             </label>
-            <button class="btn" disabled="@_busy" @onclick="PreviewTrades">Download and preview estimates</button>
-            <a href="@DtccSwaptions.Archive(_reportDate)">Daily rates ZIP</a>
+            @if (_reportDate != default && _reportDate <= Cutoff)
+            {
+                <a class="btn" href="@url" target="_blank" rel="noopener">Download rates report</a>
+                @if (cme)
+                {
+                    <a href="@(new Uri(url, "./"))" target="_blank" rel="noopener">CME monthly directory</a>
+                }
+                else
+                {
+                    <button class="btn" disabled="@_busy" @onclick="PreviewTrades">Download and preview estimates</button>
+                }
+                <label class="field"><span>Choose CSV or ZIP to preview</span>
+                    <InputFile @key="url" accept=".csv,.zip" OnChange="UploadRates" disabled="@_busy" />
+                </label>
+            }
+            else { <p class="error">Choose a date on or before @Cutoff.ToString("yyyy-MM-dd").</p> }
         </div>
         <p class="note">Research only. We match equal-premium European USD OIS calls and puts, assume the strike is ATM
             and estimate the annuity from a flat annual rate equal to the strike. Reported allocations can invalidate this assumption.
@@ -38,19 +94,24 @@
             </div>
             <button class="btn primary" disabled="@_busy" @onclick="() => Store(() => Task.FromResult(preview.Surface))">Save estimated snapshot</button>
         }
-    </details>
-    @if (string.IsNullOrWhiteSpace(Feed))
-    {
-        <p class="note">The CME archive is historical. Configure Qmbs__SwaptionFeed with an HTTPS JSON endpoint for newer quotes, or upload a snapshot.</p>
     }
+    @if (_status != null) { <p class="note" role="status">@_status</p> }
     @if (_busy) { <p>Loading quotes…</p> }
     @if (_error != null) { <p class="error">@_error</p> }
-    @if (_surfaces.Count > 0)
+    @if (_alternative is { } saved)
+    {
+        <button class="btn" @onclick="ReviewSaved">Review @saved.Quotes.Count saved quotes · @saved.Date.ToString("yyyy-MM-dd") · @saved.Source</button>
+    }
+    @if (_source == "saved" && _surfaces.Count == 0 && _error == null)
+    {
+        <p class="note">No eligible snapshots on or before @AsOf.ToString("yyyy-MM-dd"). Choose a download or import source first.</p>
+    }
+    @if (_source == "saved" && _surfaces.Count > 0)
     {
         <div class="controls">
             <label class="field">
-                <span>Saved snapshots · newest 100</span>
-                <select @bind="_index">
+                <span>Saved snapshots · latest on or before valuation first</span>
+                <select @bind="_index" @bind:after="ResetPreview">
                     @for (int i = 0; i < _surfaces.Count; i++)
                     {
                         var item = _surfaces[i];
@@ -58,13 +119,30 @@
                     }
                 </select>
             </label>
-            <button class="btn" disabled="@(_busy || Current.Date > Ws.Dto.ValuationDate)" @onclick="Apply">Use in Pricer</button>
+            <button class="btn" disabled="@(_busy || Current.Date > AsOf || (Current.Rolling != null && Current.Date != AsOf))" @onclick="Apply">@(Guided ? $"Use {Current.Quotes.Count} {(Current.Quotes.Count == 1 ? "quote" : "quotes")} for calibration" : "Use in Pricer")</button>
+            <button class="btn" disabled="@(_busy || _removing != null)" @onclick="() => _removing = Current">Remove snapshot</button>
         </div>
-        @if (Current.Date != Ws.Dto.ValuationDate)
+        @if (_removing is { } target)
         {
-            <p class="note">Quote date differs from valuation (@Ws.Dto.ValuationDate.ToString("yyyy-MM-dd")). Align the curve and date for historical tests. Future quotes are disabled.</p>
+            <div class="alert warn" role="alert">
+                Permanently remove @target.Date.ToString("yyyy-MM-dd") · @target.Source · @target.Quotes.Count quotes from the database?
+                Quotes already copied into a request stay there.
+                <div class="controls">
+                    <button class="btn" @onclick="() => _removing = null">Cancel</button>
+                    <button class="btn" @onclick="RemoveSnapshot">Confirm removal</button>
+                </div>
+            </div>
         }
-        @if (Current.Source == DtccSwaptions.Source)
+        @if (Current.Rolling != null)
+        {
+            <p class="note">Historical estimate using @Current.Rolling.Lookback weekdays. Observations from @Current.Quotes.Min(q => q.Observed)?.ToString("yyyy-MM-dd") to @Current.Quotes.Max(q => q.Observed)?.ToString("yyyy-MM-dd").</p>
+            @if (Current.Date != AsOf) { <p class="error">Rebuild the rolling panel for this valuation date.</p> }
+        }
+        else if (Current.Date != Ws.Dto.ValuationDate)
+        {
+            <p class="note">These quotes are @(AsOf.DayNumber - Current.Date.DayNumber) calendar days old. Check that this is appropriate before applying.</p>
+        }
+        @if (Current.Source is DtccSwaptions.Source or CmeSdrSwaptions.Source)
         {
             <p class="note">Indicative trade estimates only. Check calibration mode and align the valuation date and curve before pricing.</p>
         }
@@ -74,27 +152,109 @@
             </table>
         </details>
     }
-    @if (_status != null) { <p class="note">@_status</p> }
-</Card>
+</div>
 
 @code {
+    [Parameter] public EventCallback<bool> PendingChanged { get; set; }
+    private RateModelDto Rate => Ws.Dto.Market.RateModel;
+    private string _source = "saved";
+
+    private string _generator = "g2pp";
+    private async Task SourceChanged()
+    {
+        ResetPreview();
+        _reportDate = Cutoff;
+        if (_source == "fixed" && Rate.Calibrate is { } panel)
+        {
+            Ws.SavedPanel = (Rate, panel);
+            Rate.Calibrate = null;
+            await Activate();
+            return;
+        }
+        if (_source == "saved") LoadHistory();
+        await PendingChanged.InvokeAsync(_source != "active");
+    }
+
+    private async Task Generate()
+    {
+        try
+        {
+            Rate.Calibrate = CalibrationPanels.Synthetic(RequestMapper.BuildCurve(Ws.Dto), _generator == "g2pp");
+            Rate.Calibrate.Mode = Rate.Type == "g2pp" ? "all" : "kappaSigma";
+            await Activate();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { _error = ex.Message; }
+    }
+
+    private async Task Activate()
+    {
+        if (Guided)
+        {
+            _source = "active";
+            await SourceChanged();
+        }
+        Ws.MarkEdited();
+    }
+
+    [Parameter] public bool Guided { get; set; }
     [Parameter, EditorRequired] public string Database { get; set; } = "";
     private readonly CancellationTokenSource _stop = new();
-    private static string Today => DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-    private DateOnly _reportDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
+    private DateOnly AsOf => Ws.Dto.ValuationDate;
+    private DateOnly Cutoff => AsOf < DateOnly.FromDateTime(DateTime.UtcNow) ? AsOf : DateOnly.FromDateTime(DateTime.UtcNow);
+    private DateOnly _reportDate, _lastDate;
+    private string? _lastDatabase;
     private DtccSwaptions.Preview? _preview;
 
     private void ResetPreview()
     {
+        _removing = null;
         _preview = null;
+        _alternative = null;
         _status = _error = null;
     }
 
-    private async Task PreviewTrades()
+    private Task PreviewTrades() => PreviewReport(DtccSwaptions.DownloadAsync);
+
+    private Task UploadRates(InputFileChangeEventArgs e) => PreviewReport(async (day, token) =>
+    {
+        bool cme = _source == "cme";
+        bool csv = Path.GetExtension(e.File.Name).ToLowerInvariant() switch
+        {
+            ".csv" => true,
+            ".zip" => false,
+            _ => throw new InvalidDataException("Select a CSV or ZIP rates report.")
+        };
+        int limit = csv ? DtccSwaptions.MaxCsvBytes : CmeSdrSwaptions.MaxBytes;
+        await using var stream = e.File.OpenReadStream(limit, token);
+        using var buffer = new MemoryStream(checked((int)e.File.Size));
+        await stream.CopyToAsync(buffer, token);
+        if (csv)
+        {
+            buffer.Position = 0;
+            return await Task.Run(() => DtccSwaptions.ReadCsv(buffer, day, cme, token), token);
+        }
+        var bytes = buffer.ToArray();
+        return await Task.Run(() => cme ? CmeSdrSwaptions.Read(bytes, day, token)
+            : DtccSwaptions.Read(bytes, day, token), token);
+    });
+
+    private async Task PreviewReport(Func<DateOnly, CancellationToken, Task<DtccSwaptions.Preview>> read)
     {
         ResetPreview();
+        var day = _reportDate;
+        if (day == default || day > Cutoff) return;
         _busy = true;
-        try { _preview = await DtccSwaptions.DownloadAsync(_reportDate, _stop.Token); }
+        try
+        {
+            var preview = await read(day, _stop.Token);
+            if (day == _reportDate && day <= Cutoff) _preview = preview;
+        }
+        catch (InvalidDataException e) when (day == _reportDate && day <= Cutoff)
+        {
+            LoadHistory(day);
+            _alternative = _surfaces.FirstOrDefault(s => s.Date == day);
+            _error = e.Message;
+        }
         catch (Exception e) when (e is not OutOfMemoryException) { _error = e.Message; }
         finally { _busy = false; }
     }
@@ -106,13 +266,57 @@
     private bool _busy;
     private string? _error, _status;
 
-    protected override void OnInitialized()
+    protected override void OnInitialized() => _source = Guided ? "active" : "saved";
+
+    protected override void OnParametersSet()
     {
-        try { using var db = LoanDatabase.Open(Database, readOnly: true); _surfaces = SwaptionSurface.History(db); }
+        if (_lastDate == AsOf && _lastDatabase == Database) return;
+        _lastDate = AsOf;
+        _lastDatabase = Database;
+        ResetPreview();
+        _reportDate = Cutoff;
+        if (_source == "saved") LoadHistory();
+    }
+
+    private SwaptionSurface? _removing;
+    private void RemoveSnapshot()
+    {
+        if (_removing is not { } target || target != Current) return;
+        int previous = _index;
+        ResetPreview();
+        try
+        {
+            using var db = LoanDatabase.Open(Database);
+            _status = target.Remove(db)
+                ? $"Removed {target.Date:yyyy-MM-dd} · {target.Source}."
+                : "Snapshot changed or already removed. Review the refreshed list.";
+            LoadHistory();
+            if (_surfaces.Count > 0) _index = Math.Min(previous, _surfaces.Count - 1);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { _error = ex.Message; }
+    }
+
+    private SwaptionSurface? _alternative;
+    private void ReviewSaved()
+    {
+        _source = "saved";
+        _index = 0;
+        ResetPreview();
+    }
+
+    private void LoadHistory(DateOnly? through = null)
+    {
+        _surfaces = [];
+        try
+        {
+            using var db = LoanDatabase.Open(Database, readOnly: true);
+            _surfaces = SwaptionSurface.History(db, through ?? AsOf);
+            if (Guided) _surfaces.RemoveAll(s => s.Rolling != null && s.Date != AsOf);
+            _index = 0;
+        }
         catch (Exception e) { _error = e.Message; }
     }
 
-    private Task Archive() => Store(() => SwaptionSurface.DownloadAsync(new Uri(SwaptionSurface.Archive), _stop.Token));
     private Task Latest() => Store(() => SwaptionSurface.DownloadAsync(new Uri(Feed!), _stop.Token));
     private Task Upload(InputFileChangeEventArgs e) => Store(async () =>
     {
@@ -132,21 +336,29 @@
             _stop.Token.ThrowIfCancellationRequested();
             using var db = LoanDatabase.Open(Database);
             surface.Save(db);
-            _surfaces = SwaptionSurface.History(db);
-            _index = Math.Max(0, _surfaces.FindIndex(s => s.Date == surface.Date && s.Source == surface.Source));
+            _surfaces = SwaptionSurface.History(db, AsOf);
+            _source = "saved";
+            _index = _surfaces.FindIndex(s => s.Date == surface.Date && s.Source == surface.Source);
+            if (_index < 0)
+            {
+                _index = 0;
+                _status = $"Saved {surface.Date:yyyy-MM-dd} outside the displayed valuation history. No quotes applied.";
+                return;
+            }
             _status = $"Stored {surface.Quotes.Count} {(surface.Quotes.Count == 1 ? "node" : "nodes")} from {surface.Source} dated {surface.Date:yyyy-MM-dd}.";
         }
         catch (Exception e) when (e is not OutOfMemoryException) { _error = e.Message; }
         finally { _busy = false; }
     }
 
-    private void Apply()
+    private async Task Apply()
     {
+        if (Current.Date > AsOf || (Current.Rolling != null && Current.Date != AsOf)) return;
         var model = Ws.Dto.Market.RateModel;
         if (model.Type.Equals("vasicekToy", StringComparison.OrdinalIgnoreCase)) model.Type = "hullWhite";
         model.Calibrate = CalibrationPanels.FromSurface(Current, model.Type.Equals("g2pp", StringComparison.OrdinalIgnoreCase));
-        Ws.MarkEdited();
-        _status = $"Applied {Current.Date:yyyy-MM-dd} · {model.Calibrate.Mode}. Re-price on the Pricer page.";
+        await Activate();
+        if (!Guided) _status = $"Applied {Current.Date:yyyy-MM-dd} · {Current.Source}. Review the fit on the Pricer page.";
     }
 
     public void Dispose() { _stop.Cancel(); _stop.Dispose(); }

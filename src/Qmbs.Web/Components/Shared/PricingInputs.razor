@@ -1,0 +1,463 @@
+@implements IDisposable
+@code { [CascadingParameter] public Workspace Ws { get; set; } = default!; }
+
+@if (Section is null or "Pool")
+{
+        <Card Title="@(Section is null ? "Deal" : "Security and valuation date")">
+            <PoolPicker />
+            @if (Ws.ActivePool is { } saved)
+            {
+                <p class="note">From @saved.Pool.Id · @saved.Definition.Month · revision @saved.Revision. Edits here apply to the ticket only.</p>
+            }
+            <details open="@(Section is null && Ws.ActivePool is null)">
+                <summary>Example templates</summary>
+            @if (Section is not null) { <p class="note">A new template replaces the current request. Keep the current template to edit it.</p> }
+            <label class="field wide">
+                <span>Template</span>
+                <select value="@Ws.TemplateName" @onchange="e => Ws.LoadTemplate(e.Value!.ToString()!)">
+                    @if (Ws.TemplateName is null)
+                    {
+                        <option value="">(custom)</option>
+                    }
+                    @foreach (var name in Ws.Templates.Keys)
+                    {
+                        <option value="@name">@name</option>
+                    }
+                </select>
+            </label>
+            </details>
+            <div class="grid2">
+                <label class="field">
+                    <span>Valuation date</span>
+                    <input type="date" value="@Dto.ValuationDate.ToString("yyyy-MM-dd")" @onchange="SetDate" />
+                </label>
+                <label class="field">
+                    <span>Structure</span>
+                    <input value="@StructureLabel" disabled title="Edit tranches on the Request JSON page" />
+                </label>
+            </div>
+        </Card>
+
+        @if (Section == "Pool" && Ws.ActivePool is null)
+        {
+            <SecuritySource />
+        }
+
+        <Card Title="Collateral">
+            <div class="btn-row">
+                <a class="btn" href="pools?dynamic=true">Set up Dynamic WAC pool</a>
+                <a href="frontend-guide.pdf#page=9" target="_blank" rel="noopener">Compare static and dynamic WAC ↗</a>
+            </div>
+            <label class="field check">
+                <span>Dynamic WAC (cohort projection)</span>
+                <input type="checkbox" disabled="@(!Dto.Collateral.DynamicWac && Dto.Collateral.FromDatabase is null && Dto.Collateral.Cohorts is not { Count: > 0 })" @bind="Dto.Collateral.DynamicWac" @bind:after="Edited" />
+            </label>
+            @if (!Dto.Collateral.DynamicWac && Dto.Collateral.FromDatabase is null && Dto.Collateral.Cohorts is not { Count: > 0 })
+            {
+                <p class="note">Only a pool average is loaded. Set up borrower groups or load a saved Dynamic WAC pool to enable projection.</p>
+            }
+            @if (Dto.Collateral.DynamicWac)
+            {
+                <p class="note">
+                    @if (Dto.Collateral.FromDatabase is not null)
+                    {
+                        <span>Groups surviving loans by coupon, remaining term and age.</span>
+                    }
+                    else if (Dto.Collateral.Cohorts is { Count: > 0 } cohorts)
+                    {
+                        <span>@cohorts.Count explicit cohorts; balance, WAC, WAM and WALA are derived from them. <a href="pools?copy=true">Copy groups to Pool manager</a> to edit them.</span>
+                    }
+                    else
+                    {
+                        <span>Uncheck Dynamic WAC to use the pool average, or set up a pool with borrower groups above.</span>
+                    }
+                </p>
+            }
+            @if (Dto.Collateral.FromDatabase is { } c)
+            {
+                <p class="note">Built from the loan database: @(c.Agency ?? "all agencies"), vintage @(c.Vintage?.ToString() ?? $"{c.VintageFrom}–{c.VintageTo}"). The numbers below are ignored; use <a href="data">Loan data</a> to fix the pool instead.</p>
+            }
+            <div class="grid2">
+                <label class="field"><span>Pool number / CUSIP</span><input value="@Dto.Collateral.Id" @onchange="SetPoolId" /></label>
+                <ScaledInput Label="Current pool balance" Disabled="@(Dto.Collateral.DynamicWac || Dto.Collateral.FromDatabase is not null)" Value="Dto.Collateral.Balance" ValueChanged="v => Set(() => Dto.Collateral.Balance = v ?? Dto.Collateral.Balance)" />
+                <ScaledInput Label="WAC" Disabled="@(Dto.Collateral.DynamicWac || Dto.Collateral.FromDatabase is not null)" Unit="%" Scale="100" Value="Dto.Collateral.Wac" ValueChanged="v => Set(() => Dto.Collateral.Wac = v ?? Dto.Collateral.Wac)" Hint="Gross weighted-average note rate paid by borrowers" />
+                <ScaledInput Label="Pass-through coupon" Disabled="@(Dto.Collateral.FromDatabase is not null)" Unit="%" Scale="100" Value="Dto.Collateral.NetCoupon" ValueChanged="v => Set(() => Dto.Collateral.NetCoupon = v ?? Dto.Collateral.NetCoupon)" Hint="Pass-through rate paid to investors" />
+                <label class="field"><span>WAM <em>months</em></span><input type="number" disabled="@(Dto.Collateral.DynamicWac || Dto.Collateral.FromDatabase is not null)" @bind="Dto.Collateral.Wam" @bind:after="Edited" /></label>
+                <label class="field"><span>WALA <em>months</em></span><input type="number" disabled="@(Dto.Collateral.DynamicWac || Dto.Collateral.FromDatabase is not null)" @bind="Dto.Collateral.Wala" @bind:after="Edited" /></label>
+                <label class="field"><span>Payment delay <em>days</em></span><input type="number" @bind="Dto.Collateral.PaymentDelayDays" @bind:after="Edited" title="UMBS 24, Ginnie I 14, Ginnie II 19" /></label>
+            </div>
+        </Card>
+}
+
+@if (Section is null or "Quote")
+{
+        <Card Title="Quote">
+            <p class="card-sub">Give a price to solve the OAS, or leave a security unquoted to price it at the OAS below.</p>
+            @foreach (var key in (Dto.MarketPrices ?? []).Keys.ToList())
+            {
+                <div class="row-inline">
+                    <ScaledInput Label="@($"Price {key}")" Value="Dto.MarketPrices![key]" ValueChanged="v => Set(() => { if (v is double p) Dto.MarketPrices![key] = p; })" />
+                    <span class="ticks">@Fmt.Ticks(Dto.MarketPrices![key])</span>
+                    <button class="btn ghost" title="Remove quote" @onclick="() => Set(() => Dto.MarketPrices!.Remove(key))">✕</button>
+                </div>
+            }
+            @if (Dto.Structure.Type.Equals("passThrough", StringComparison.OrdinalIgnoreCase) && !(Dto.MarketPrices?.ContainsKey(Dto.Collateral.Id) ?? false))
+            {
+                <button class="btn ghost" @onclick="AddCollateralQuote">+ Quote @Dto.Collateral.Id</button>
+            }
+            <ScaledInput Label="OAS for unquoted securities" Unit="bp" Scale="10000" Value="Dto.Oas" ValueChanged="v => Set(() => Dto.Oas = v ?? 0)" />
+        </Card>
+}
+
+@if (Section is null or "Curve")
+{
+        <Card Title="Curve">
+            <p class="card-sub">@CurveLabel</p>
+            @if (Dto.Market.Curve.Quotes is { } quotes)
+            {
+                <table class="mini">
+                    <thead><tr><th>Type</th><th>Tenor</th><th>Rate %</th></tr></thead>
+                    <tbody>
+                        @foreach (var q in quotes)
+                        {
+                            <tr>
+                                <td>@q.Type</td>
+                                <td>@q.Tenor</td>
+                                <td><input class="cell" type="number" step="any" value="@((q.Rate * 100).ToString("0.####", CultureInfo.InvariantCulture))" @onchange="e => SetRate(e, r => q.Rate = r)" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else if (Dto.Market.Curve.ZeroRates is { } zeros)
+            {
+                <table class="mini">
+                    <thead><tr><th>Tenor</th><th>Zero %</th></tr></thead>
+                    <tbody>
+                        @foreach (var z in zeros)
+                        {
+                            <tr>
+                                <td>@z.Tenor</td>
+                                <td><input class="cell" type="number" step="any" value="@((z.Rate * 100).ToString("0.####", CultureInfo.InvariantCulture))" @onchange="e => SetRate(e, r => z.Rate = r)" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else if (Dto.Market.Curve.FromDatabase is null)
+            {
+                <ScaledInput Label="Flat zero rate" Unit="%" Scale="100" Value="Dto.Market.Curve.FlatRate" ValueChanged="v => Set(() => Dto.Market.Curve.FlatRate = v)" />
+            }
+            @if (Dto.Market.Curve.FromDatabase is null)
+            {
+            <div class="btn-row">
+                <button class="btn ghost" @onclick="() => ShiftCurve(-0.0025)">−25bp</button>
+                <button class="btn ghost" @onclick="() => ShiftCurve(0.0025)">+25bp</button>
+            </div>
+            }
+        </Card>
+}
+
+@if (Section is null or "Rates")
+{
+        <Card Title="Rate model">
+            @if (Rate.Type != "vasicekToy")
+            {
+                <h3>1 · Choose swaption quotes</h3>
+                <SwaptionData Database="@Ws.DatabasePath" Guided="true" PendingChanged="ChooseSource" />
+            }
+            @if (_pending)
+            {
+                <p class="note">Load quotes above to continue, or return to the current selection to cancel.</p>
+            }
+            else if (Rate.Calibrate is { } cal)
+            {
+                var coverage = CalibrationPanels.Coverage(cal);
+                <p><strong>Active quotes</strong> · @(cal.Source ?? "Request quotes") @cal.QuoteDate?.ToString("yyyy-MM-dd") · @coverage?.Summary</p>
+
+                @if (cal.Rolling is { } rolling)
+                {
+                    <p class="note">Rolling DTCC estimate · @rolling.Lookback weekdays · half-life @rolling.HalfLife · observations @cal.Swaptions.Min(q => q.Observed)?.ToString("yyyy-MM-dd") to @cal.Swaptions.Max(q => q.Observed)?.ToString("yyyy-MM-dd")</p>
+                    @if (cal.QuoteDate != Dto.ValuationDate) { <p class="error">Rebuild the lookback for this valuation date.</p> }
+                }
+                else if (cal.QuoteDate is { } date && date != Dto.ValuationDate)
+                {
+                    <p class="alert warn">@(date > Dto.ValuationDate ? "Future quotes cannot be fitted. Choose a saved snapshot on or before valuation." : $"Active quotes are {Dto.ValuationDate.DayNumber - date.DayNumber} calendar days old. Check saved snapshots for a closer date.")</p>
+                }
+                <details><summary>Inspect or edit @cal.Swaptions.Count quotes</summary>
+                <table class="mini">
+                    <thead><tr><th>Expiry</th><th>Tenor</th><th>Normal vol bp</th>@if (cal.Rolling != null) { <th>Observed</th><th>Weight</th> }</tr></thead>
+                    <tbody>
+                        @foreach (var sw in cal.Swaptions)
+                        {
+                            <tr>
+                                <td>@sw.Expiry</td>
+                                <td>@sw.Tenor</td>
+                                <td><input class="cell" type="number" step="any" value="@sw.NormalVolBp.ToString(CultureInfo.InvariantCulture)" @onchange="e => SetRate(e, v => EditVol(cal, sw, v), 1)" /></td>
+                                @if (cal.Rolling != null) { <td>@sw.Observed?.ToString("yyyy-MM-dd")</td><td>@sw.Weight.ToString("P1")</td> }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                </details>
+            }
+            @if (!_pending)
+            {
+                <h3>@(Rate.Type == "vasicekToy" ? "Choose the rate model" : "2 · Choose the rate model")</h3>
+                <div class="grid2">
+                    <label class="field">
+                        <span>Model</span>
+                        <select @bind="Dto.Market.RateModel.Type" @bind:after="ChangeModel">
+                            <option value="hullWhite">Hull–White 1F</option>
+                            <option value="g2pp">Hull–White 2F (G2++)</option>
+                            @if (Rate.Calibrate is null) { <option value="vasicekToy">Vasicek (toy · fixed only)</option> }
+                        </select>
+                    </label>
+                    @if (Rate.Calibrate is { } panel)
+                    {
+                        var coverage = CalibrationPanels.Coverage(panel);
+                        <label class="field">
+                            <span>Parameters to fit</span>
+                            <select @bind="panel.Mode" @bind:after="Edited">
+                                <option value="sigma">σ only</option>
+                                <option value="kappaSigma" disabled="@(coverage is not { Nodes: >= 2 })">κ and σ</option>
+                                @if (Two) { <option value="all" disabled="@(coverage is not { SupportsFull: true })">All five parameters</option> }
+                            </select>
+                        </label>
+                    }
+                </div>
+                @if (Rate.Calibrate is { } selected)
+                {
+                    var coverage = CalibrationPanels.Coverage(selected);
+                    @if (coverage is not { Nodes: > 0 } c)
+                    {
+                        <p class="error">Load quotes with valid expiry and tenor values.</p>
+                    }
+                    else if (c.Nodes != selected.Swaptions.Count)
+                    {
+                        <p class="error">Duplicate expiry/tenor pairs. Load one volatility per pair.</p>
+                    }
+                    else if (Two && !c.SupportsFull)
+                    {
+                        <p class="note">@c.FullFitHelp</p>
+                    }
+                    else if (c.Nodes == 1)
+                    {
+                        <p class="note">One quote supports σ only. Load another distinct pair to fit κ too.</p>
+                    }
+                }
+                <details @key="(Rate.Calibrate is null)" open="@(Rate.Calibrate is null)">
+                    <summary>@(Rate.Calibrate is null ? "Fixed parameters" : "Starting values and fixed parameters")</summary>
+                    @if (Rate.Calibrate is { } fit)
+                    {
+                        <p class="note">Only the selected parameters change during fitting. @(Two && fit.Mode == "all" ? "Start with b > κ, η > 0 and |ρ| < 0.99." : "")</p>
+                    }
+                    <div class="grid2">
+                        <ScaledInput Label="κ mean reversion" Value="Dto.Market.RateModel.Kappa" ValueChanged="v => Set(() => Dto.Market.RateModel.Kappa = v ?? Dto.Market.RateModel.Kappa)" />
+                        <ScaledInput Label="σ" Unit="bp/√yr" Scale="10000" Value="Dto.Market.RateModel.Sigma" ValueChanged="v => Set(() => Dto.Market.RateModel.Sigma = v ?? Dto.Market.RateModel.Sigma)" Hint="First factor volatility or calibration starting value" />
+                        @if (Two)
+                        {
+                            <ScaledInput Label="b mean reversion" Value="Rate.B" ValueChanged="v => Set(() => Rate.B = v ?? Rate.B)" />
+                            <ScaledInput Label="η" Unit="bp/√yr" Scale="10000" Value="Rate.Eta" ValueChanged="v => Set(() => Rate.Eta = v ?? Rate.Eta)" />
+                            <ScaledInput Label="ρ correlation" Value="Rate.Rho" ValueChanged="v => Set(() => Rate.Rho = v ?? Rate.Rho)" />
+                        }
+                    </div>
+                </details>
+                @if (Rate.Type != "vasicekToy")
+                {
+                    <RateSetup Rate="Rate" OnFit="OnFit" />
+                }
+                <details>
+                    <summary>Mortgage rate for prepayment projections</summary>
+                    <div class="grid2">
+                        <label class="field">
+                            <span>Mortgage rate</span>
+                            <select @bind="Dto.Market.MortgageRate.Kind" @bind:after="Edited">
+                                <option value="tenorYield">Model yield + spread</option>
+                                <option value="shortRateProxy">Short rate + spread</option>
+                            </select>
+                        </label>
+                        <ScaledInput Label="Spread" Unit="bp" Scale="10000" Value="Dto.Market.MortgageRate.Spread" ValueChanged="v => Set(() => Dto.Market.MortgageRate.Spread = v ?? Dto.Market.MortgageRate.Spread)" Disabled="@(Dto.Market.MortgageRate.SpreadFromDatabase is not null)" />
+                        @if (Dto.Market.MortgageRate.Kind == "tenorYield")
+                        {
+                            <ScaledInput Label="Yield tenor" Unit="years" Value="Dto.Market.MortgageRate.TenorYears" ValueChanged="v => Set(() => Dto.Market.MortgageRate.TenorYears = v ?? 10)" />
+                        }
+                    </div>
+                </details>
+            }
+        </Card>
+}
+
+@if (Section is null or "Prepayment")
+{
+        <Card Title="Prepayment">
+            <label class="field wide">
+                <span>Model</span>
+                <select @bind="Dto.Prepayment.Type" @bind:after="Edited">
+                    <option value="refinance">Refinance S-curve (rate dependent)</option>
+                    <option value="psa">PSA</option>
+                    <option value="cpr">Constant CPR</option>
+                </select>
+            </label>
+            @switch (Dto.Prepayment.Type.ToLowerInvariant())
+            {
+                case "psa":
+                    <ScaledInput Label="Speed" Unit="% PSA" Value="Dto.Prepayment.Speed ?? 100" ValueChanged="v => Set(() => Dto.Prepayment.Speed = v)" />
+                    break;
+                case "cpr":
+                    <ScaledInput Label="CPR" Unit="%" Scale="100" Value="Dto.Prepayment.Cpr ?? 0.06" ValueChanged="v => Set(() => Dto.Prepayment.Cpr = v)" />
+                    break;
+                default:
+                    var d = new Qmbs.Prepayment.RefinanceModel();
+                    <div class="grid2">
+                        <ScaledInput Label="Turnover" Unit="% CPR" Scale="100" Value="Dto.Prepayment.TurnoverCpr ?? d.TurnoverCpr" ValueChanged="v => Set(() => Dto.Prepayment.TurnoverCpr = v)" Hint="Housing turnover: speed with no refinancing incentive" />
+                        <ScaledInput Label="Refi max" Unit="% CPR" Scale="100" Value="Dto.Prepayment.RefiMaxCpr ?? d.RefiMaxCpr" ValueChanged="v => Set(() => Dto.Prepayment.RefiMaxCpr = v)" Hint="Extra CPR when deep in the money" />
+                        <ScaledInput Label="Midpoint" Unit="bp" Scale="10000" Value="Dto.Prepayment.RefiMidpoint ?? d.RefiMidpoint" ValueChanged="v => Set(() => Dto.Prepayment.RefiMidpoint = v)" Hint="Incentive at which refinancing runs at half its maximum" />
+                        <ScaledInput Label="Slope" Value="Dto.Prepayment.RefiSlope ?? d.RefiSlope" ValueChanged="v => Set(() => Dto.Prepayment.RefiSlope = v)" Hint="Steepness of the S-curve per unit incentive" />
+                        <ScaledInput Label="Ramp" Unit="months" Value="Dto.Prepayment.RampMonths ?? d.RampMonths" ValueChanged="v => Set(() => Dto.Prepayment.RampMonths = v)" />
+                        @if (Dto.Collateral.DynamicWac && Dto.Collateral.Cohorts is { Count: > 0 })
+                        {
+                            <p class="note">Each borrower group has its own initial burnout. Edit these in <a href="pools?copy=true">Pool manager</a>.</p>
+                        }
+                        else
+                        {
+                        <ScaledInput Label="Initial burnout (rate-years)" Nullable="true" Hint="For a database cohort leave blank to reconstruct from PMMS. Use zero only for an intentional reset." Value="Dto.Collateral.InitialBurnout" ValueChanged="v => Set(() => Dto.Collateral.InitialBurnout = v)" />
+                        }
+                        <ScaledInput Label="Burnout β" Value="Dto.Prepayment.BurnoutBeta ?? d.BurnoutBeta" ValueChanged="v => Set(() => Dto.Prepayment.BurnoutBeta = v)" />
+                        <label class="field">
+                            <span>Seasonality</span>
+                            <select value="@(Dto.Prepayment.SeasonalityValues != null ? "custom" : Dto.Prepayment.Seasonality ?? "flat")" @onchange="SetSeasonality">
+                                @if (Dto.Prepayment.SeasonalityValues != null) { <option value="custom">Calibrated monthly factors</option> }
+                                <option value="flat">flat</option>
+                                <option value="typical">typical</option>
+                            </select>
+                        </label>
+                    </div>
+                    break;
+            }
+        </Card>
+}
+
+@if (Section is null or "Run")
+{
+        <Card Title="Simulation and risk">
+            <div class="grid2">
+                <label class="field"><span>Paths</span><input type="number" step="1024" @bind="Dto.Simulation.Paths" @bind:after="Edited" /></label>
+                <label class="field"><span>Seed</span><input type="number" @bind="Dto.Simulation.Seed" @bind:after="Edited" /></label>
+                <label class="field">
+                    <span>Discounting</span>
+                    <select @bind="Dto.Simulation.Discounting" @bind:after="Edited">
+                        <option value="continuous">continuous</option>
+                        <option value="simple">simple</option>
+                    </select>
+                </label>
+                <label class="field check"><input type="checkbox" @bind="Dto.Simulation.Antithetic" @bind:after="Edited" /> <span>antithetic paths</span></label>
+                <label class="field check"><input type="checkbox" @bind="Dto.Risk.Compute" @bind:after="Edited" /> <span>effective risk</span></label>
+                <ScaledInput Label="Risk shift" Unit="bp" Value="Dto.Risk.ShiftBp" ValueChanged="v => Set(() => Dto.Risk.ShiftBp = v ?? 25)" />
+                <label class="field wide"><span>Key rates <em>years</em></span><input value="@KeyRatesText" @onchange="SetKeyRates" placeholder="2, 5, 10, 30" /></label>
+            </div>
+        </Card>
+}
+@code {
+    private RateModelDto Rate => Dto.Market.RateModel;
+    private bool Two => Rate.Type.Equals("g2pp", StringComparison.OrdinalIgnoreCase);
+    [Parameter] public EventCallback<bool> PendingChanged { get; set; }
+    [Parameter] public EventCallback OnFit { get; set; }
+    private bool _pending;
+    private Task ChooseSource(bool pending)
+    {
+        _pending = pending;
+        return PendingChanged.InvokeAsync(pending);
+    }
+    private async Task ChangeModel()
+    {
+        if (Rate.Calibrate is { } panel)
+        {
+            var coverage = CalibrationPanels.Coverage(panel);
+            panel.Mode = Two && coverage is { SupportsFull: true } ? "all"
+                : coverage is { Nodes: >= 2 } ? "kappaSigma" : "sigma";
+        }
+        if (Rate.Type == "vasicekToy")
+        {
+            await ChooseSource(false);
+            Rate.Calibrate = null;
+            Dto.Market.MortgageRate.Kind = "shortRateProxy";
+            Dto.Market.MortgageRate.SpreadFromDatabase = null;
+        }
+        Edited();
+    }
+
+    private static void EditVol(CalibrationDto cal, SwaptionDto node, double value)
+    {
+        node.NormalVolBp = value;
+        cal.Source = "Edited quotes";
+    }
+
+    [Parameter] public string? Section { get; set; }
+    private RequestDto Dto => Ws.Dto;
+
+    protected override void OnInitialized() => Ws.Changed += Refresh;
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Ws.Changed -= Refresh;
+
+    private void Edited() => Ws.MarkEdited();
+    private void Set(Action change) { change(); Ws.MarkEdited(); }
+
+    private string StructureLabel => Dto.Structure.Type switch
+    {
+        "cmo" => $"CMO ({Dto.Structure.Tranches?.Count ?? 2} tranches)",
+        "strips" => "IO / PO strips",
+        _ => "Pass-through",
+    };
+
+    private string CurveLabel
+    {
+        get
+        {
+            var c = Dto.Market.Curve;
+            if (c.FromDatabase is not null) return $"Treasury CMT curve from the loan database on {Dto.ValuationDate:yyyy-MM-dd}.";
+            if (c.Quotes is { Count: > 0 } q) return $"Bootstrapped from {q.Count} deposit / par swap quotes.";
+            if (c.ZeroRates is { Count: > 0 } z) return $"{z.Count} zero rates, {c.Interpolation}.";
+            return "Flat continuously compounded zero rate.";
+        }
+    }
+
+    private void SetSeasonality(ChangeEventArgs e) =>
+        Set(() => { Dto.Prepayment.SeasonalityValues = null; Dto.Prepayment.Seasonality = e.Value?.ToString() == "typical" ? "typical" : null; });
+
+    private string KeyRatesText => string.Join(", ", Dto.Risk.KeyRateTenors ?? []);
+
+    private void SetKeyRates(ChangeEventArgs e) => Set(() =>
+    {
+        var list = Fmt.ParseList(e.Value?.ToString());
+        Dto.Risk.KeyRateTenors = list.Count > 0 ? list.Distinct().OrderBy(x => x).ToList() : null;
+    });
+
+    private void SetDate(ChangeEventArgs e)
+    {
+        if (DateOnly.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var d)) Set(() => Dto.ValuationDate = d);
+    }
+
+    private void SetPoolId(ChangeEventArgs e) => Set(() =>
+    {
+        string old = Dto.Collateral.Id, id = e.Value?.ToString()?.Trim() is { Length: > 0 } s ? s : old;
+        if (Dto.MarketPrices is { } mp && mp.Remove(old, out double p)) mp[id] = p;
+        Dto.Collateral.Id = id;
+    });
+
+    private void AddCollateralQuote() => Set(() => (Dto.MarketPrices ??= [])[Dto.Collateral.Id] = 100);
+
+    private void SetRate(ChangeEventArgs e, Action<double> apply, double scale = 100)
+    {
+        if (double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v)) Set(() => apply(v / scale));
+    }
+
+    private void ShiftCurve(double shift) => Set(() =>
+    {
+        var c = Dto.Market.Curve;
+        foreach (var q in c.Quotes ?? []) q.Rate += shift;
+        foreach (var z in c.ZeroRates ?? []) z.Rate += shift;
+        if (c.FlatRate is double f) c.FlatRate = f + shift;
+    });
+
+}

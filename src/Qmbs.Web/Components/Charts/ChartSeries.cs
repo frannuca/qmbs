@@ -11,6 +11,8 @@ public sealed record ChartSeries(string Name, double[] X, double[] Y, string Col
     public double[]? Y2 { get; init; }
     public bool Dashed { get; init; }
     public bool Markers { get; init; }
+    public double MarkerRadius { get; init; } = 3.2;
+    public IReadOnlyList<string>? PointTitles { get; init; }
     public double Width { get; init; } = 2;
     public bool ShowInLegend { get; init; } = true;
 }
