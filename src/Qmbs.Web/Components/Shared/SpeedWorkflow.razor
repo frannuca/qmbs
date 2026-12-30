@@ -1,0 +1,232 @@
+@using Qmbs.Data
+@implements IDisposable
+<Card Title="Prepayment model">
+    <div class="controls">
+        <button class="btn @(Mode == "saved" ? "primary" : "")" @onclick="ShowSaved">Load from database</button>
+        <button disabled="@(Mode == "new")" class="btn @(Mode == "new" ? "primary" : "")" @onclick="Start">Calibrate a new model</button>
+        @if (Mode != "")
+        {
+            <button class="btn small" @onclick="Cancel">Cancel selection</button>
+        }
+    </div>
+</Card>
+@if (Mode == "saved")
+{
+    <CalibrationTable Scope="CalibrationKind.Speeds" Loaded="Loaded" />
+}
+@if (Mode == "new")
+{
+    <Card Title="1 · Choose a method">
+        <label class="field">
+            <span>Prepayment method</span>
+            <select @bind="Method" @bind:after="Choose">
+                <option value="">Select a method…</option>
+                <option value="manual">User-defined S-curve</option>
+                <option value="history">Historical S-curve · monthly CPR</option>
+                <option value="loans">Historical S-curve · loan-level fit</option>
+                <option value="psa">PSA benchmark</option>
+                <option value="cpr">Constant CPR</option>
+            </select>
+        </label>
+        <p class="note">@Explanation</p>
+    </Card>
+    @if (Trial is { } trial)
+    {
+        <CascadingValue Value="trial" IsFixed="true" @key="trial">
+            @if (Review)
+            {
+                <Card Title="3 · Review and save">
+                    @Summary(trial.Dto.Prepayment)
+                    @if (Historical)
+                    {
+                        <p>Reference history · @(trial.ActivePool?.Definition.Filter.Describe() ?? trial.Study?.Filter.Describe())</p>
+                    }
+                    <p class="note">Only the prepayment model is saved. Your security, borrower groups and market inputs stay unchanged.</p>
+                    <label class="field"><span>Calibration name</span><input maxlength="120" @bind="Name" @bind:event="oninput" /></label>
+                    <div class="controls">
+                        <button class="btn" @onclick="() => Review = false">Back to inputs</button>
+                        <button class="btn primary" disabled="@string.IsNullOrWhiteSpace(Name)" @onclick="Save">@(InBuilder ? "Save and use calibration" : "Save calibration")</button>
+                    </div>
+                </Card>
+            }
+            else if (Historical)
+            {
+                <Card Title="2 · Model assumptions">
+                    <SpeedComponents @key="trial.Dto.Prepayment" P="trial.Dto.Prepayment" Options="Options" LoanLevel="@(Method == "loans")" OptionsChanged="ChangeOptions" />
+                </Card>
+                <Card Title="Select reference history">
+                    <PoolPicker ReferenceOnly="true" PendingChanged="v => PendingPool = v" />
+                    @if (trial.ActivePool is { } pool)
+                    {
+                        <p>@pool.Pool.Id · @pool.Definition.Month · revision @pool.Revision</p>
+                    }
+                    @if (!PendingPool && Filter == null)
+                    {
+                        <p>Load a loan-backed pool or analyse a cohort in <a href="data">Loan data &amp; speeds</a>.</p>
+                    }
+                </Card>
+                @if (!PendingPool && Filter is { } filter)
+                {
+                    @if (Method == "history")
+                    {
+                        <SpeedSetup @key="(trial.Dto.Collateral, Version)" Options="Options" Reviewed="ReviewModel" />
+                    }
+                    else
+                    {
+                        <p>@filter.Describe() · completed months through @YearMonth.Format(Through)</p>
+                        <PrepaymentCalibrationPanel @key="(trial.Dto.Collateral, Version)" Options="Options" Filter="filter" Through="Through" Reviewed="ReviewModel" />
+                    }
+                }
+            }
+            else
+            {
+                <h3>2 · Enter assumptions</h3>
+                <PricingInputs Section="Prepayment" />
+                <button class="btn primary" @onclick="ReviewModel">Review model →</button>
+            }
+        </CascadingValue>
+    }
+}
+@if (Error != null) { <p class="alert error">@Error</p> }
+@if (Mode == "" && Ws.SpeedChosen)
+{
+    <Card Title="Current prepayment model">
+        @if (Status != null) { <p role="status">@Status</p> }
+        @Summary(Ws.Dto.Prepayment)
+        @if (Ws.Dto.Prepayment.Type == "refinance")
+        {
+            <p class="note">Edits affect this draft. The saved calibration stays unchanged.</p>
+            <SpeedComponents @key="Ws.Dto.Prepayment" P="Ws.Dto.Prepayment" Changed="Override" />
+        }
+    </Card>
+    @if (InBuilder)
+    {
+        <PriorExposure />
+        <SpeedPreview />
+    }
+}
+
+@code {
+    [CascadingParameter] public Workspace Ws { get; set; } = default!;
+    [Parameter] public bool InBuilder { get; set; }
+    [Parameter] public EventCallback<bool> PendingChanged { get; set; }
+    private string Mode = "", Method = "", Name = "";
+    private string? Error, Status;
+    private Workspace? Trial;
+    private bool Review, PendingPool;
+    private CalibrationOptions Options = new();
+    private int Version;
+    private void Override()
+    {
+        Status = "Draft overrides applied.";
+        Ws.MarkEdited();
+    }
+    private void ChangeOptions(CalibrationOptions options)
+    {
+        Options = options;
+        Version++;
+        Trial!.Calibration = null;
+    }
+    private bool Historical => Method is "history" or "loans";
+    private Qmbs.Data.Analytics.CohortFilter? Filter => Trial?.ActivePool is { Definition.FromLoans: true } pool
+        ? pool.Definition.Filter : Trial?.Study?.Filter;
+    private int Through
+    {
+        get
+        {
+            var cutoff = Ws.Dto.ValuationDate.AddMonths(-1);
+            return YearMonth.Of(Trial?.ActivePool is { } pool && pool.AsOf < cutoff ? pool.AsOf : cutoff);
+        }
+    }
+    private string Explanation => Method switch
+    {
+        "manual" => "Enter turnover, refinancing response, ramp, burnout and seasonality directly.",
+        "history" => "Estimate selected S-curve parameters from balance-weighted monthly prepayment observations.",
+        "loans" => "Fit loan-month observations by incentive and age. Select the parameters to estimate and months to hold out.",
+        "psa" => "Set a percentage of the standard seasoning ramp. This model ignores refinancing incentives.",
+        "cpr" => "Set one annual prepayment rate for all months.",
+        _ => "Choose how to estimate or specify borrower speeds."
+    };
+    private RenderFragment<PrepaymentDto> Summary => model => @<div>
+        @if (model.Type == "refinance")
+        {
+            var defaults = new Qmbs.Prepayment.RefinanceModel();
+            <p><b>Refinance S-curve</b> · <CurveTerms Model="model" /></p>
+            <p>Ramp @(model.RampMonths ?? defaults.RampMonths) months · Burnout β @(model.BurnoutBeta ?? defaults.BurnoutBeta) · Seasonality @(model.SeasonalityValues != null ? "monthly factors" : model.Seasonality ?? "flat")</p>
+        }
+        else if (model.Type == "psa") { <p>@(model.Speed ?? 100)% PSA</p> }
+        else { <p>Constant CPR @Fmt.Pct(model.Cpr ?? .06)</p> }
+    </div>;
+    private async Task ShowSaved()
+    {
+        Clear();
+        Mode = "saved";
+        await PendingChanged.InvokeAsync(true);
+    }
+    private async Task Start()
+    {
+        Clear();
+        Name = "";
+        Mode = "new";
+        await PendingChanged.InvokeAsync(true);
+    }
+    private void Choose()
+    {
+        Dispose();
+        Review = PendingPool = false;
+        Error = null;
+        Trial = null;
+        if (Method == "") return;
+        Trial = Ws.CalibrationDraft();
+        Trial.Changed += Refresh;
+        if (Trial.ActivePool is { Definition.FromLoans: true }) Trial.Study = null;
+        var current = Trial.Dto.Prepayment;
+        Options = new() { FitTurnover = current.TurnoverCpr != 0, FitSCurve = current.RefiMaxCpr != 0 };
+        Trial.Dto.Prepayment = Method switch
+        {
+            "psa" => new PrepaymentDto { Type = "psa", Speed = current.Speed ?? 100 },
+            "cpr" => new PrepaymentDto { Type = "cpr", Cpr = current.Cpr ?? .06 },
+            _ => current.Type == "refinance" ? current : new PrepaymentDto()
+        };
+    }
+    private void ReviewModel()
+    {
+        Error = null;
+        try
+        {
+            RequestMapper.BuildPrepayment(Trial!.Dto).ToSpec(Ws.Dto.ValuationDate.Month % 12);
+            Review = true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+    }
+    private async Task Save()
+    {
+        if (Trial == null || !Review) return;
+        try
+        {
+            var id = CalibrationInput.Save(Ws.DatabasePath, Name, CalibrationKind.Speeds, Trial.Dto);
+            Ws.Dto.Prepayment = Trial.Dto.Prepayment;
+            await Loaded();
+            Status = $"Saved #{id} · {Name.Trim()}. " + (InBuilder ? "Applied to this configuration." : "Load it by name in the builder.");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+    }
+    private async Task Loaded()
+    {
+        Ws.SpeedChosen = true;
+        Clear();
+        Ws.MarkEdited();
+        await PendingChanged.InvokeAsync(false);
+    }
+    private void Refresh() => InvokeAsync(StateHasChanged);
+    private Task Cancel() { Clear(); return PendingChanged.InvokeAsync(false); }
+    private void Clear()
+    {
+        Dispose();
+        Trial = null;
+        Mode = Method = "";
+        Review = PendingPool = false;
+        Error = Status = null;
+    }
+    public void Dispose() { if (Trial != null) Trial.Changed -= Refresh; }
+}

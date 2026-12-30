@@ -1,0 +1,60 @@
+@using Qmbs.Prepayment
+@using Qmbs.Kernels
+<Card Title="Prepayment response">
+    @if (Response.Count > 0)
+    {
+        <Chart Title="Refinancing incentive sensitivity" Series="Response" IncludeZero="true"
+               XLabel="Pool WAC − mortgage rate (bp)" YLabel="Annual CPR (%)" />
+        <p class="note">The reference curve assumes full seasoning, neutral seasonality and zero burnout.
+            The month-one curve uses the next payment month's seasonal factor, borrower ages and initial burnout. Dynamic WAC weights group CPR by current balance.</p>
+    }
+    @if (Ages != null)
+    {
+        <Chart Title="Prepayment by loan age" Series="@(new[] { Ages })" IncludeZero="true" XLabel="Loan age (months)" YLabel="Annual CPR (%)" />
+    }
+    @if (Error != null) { <p class="note">@Error</p> }
+</Card>
+@code {
+    [CascadingParameter] public Workspace Ws { get; set; } = default!;
+    private readonly List<ChartSeries> Response = [];
+    private ChartSeries? Ages;
+    private string? Error;
+    protected override void OnParametersSet()
+    {
+        Response.Clear();
+        Ages = null;
+        Error = null;
+        try
+        {
+            var dto = Ws.Dto;
+            var model = RequestMapper.BuildPrepayment(dto);
+            int month = dto.ValuationDate.Month % 12;
+            var pp = model.ToSpec(month);
+            if (model is not RefinanceModel refinancing)
+            {
+                var ages = Enumerable.Range(1, 60).Select(i => (double)i).ToArray();
+                Ages = new ChartSeries(model.Name, ages, ages.Select(a => 100 * ManagedKernel.Cpr(pp, (int)a, month, 0, 0)).ToArray(), "var(--s1)");
+                return;
+            }
+            var x = Enumerable.Range(-40, 101).Select(i => i * 5d).ToArray();
+            Response.Add(new ChartSeries("Fully seasoned", x, x.Select(i => 100 * refinancing.CprAtIncentive(i / 10000)).ToArray(), "var(--s2)") { Dashed = true });
+            if (dto.Collateral.FromDatabase != null)
+            {
+                Error = "Load a saved pool snapshot to compare month-one CPR.";
+                return;
+            }
+            var pool = RequestMapper.BuildPool(dto);
+            pool.ToSpec().ValidateBurnout(pp);
+            double First(double bp)
+            {
+                double incentive = bp / 10000;
+                if (pool.Cohorts is not { Count: > 0 } groups)
+                    return ManagedKernel.Cpr(pp, pool.Wala + 1, month, incentive, pool.InitialBurnout ?? 0);
+                return groups.Sum(c => c.Balance * ManagedKernel.Cpr(pp, c.Age + 1, month,
+                    incentive + c.NoteRate - pool.Wac, c.InitialBurnout ?? 0)) / pool.Balance;
+            }
+            Response.Add(new ChartSeries("Month one", x, x.Select(i => 100 * First(i)).ToArray(), "var(--s1)"));
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { Error = e.Message; }
+    }
+}

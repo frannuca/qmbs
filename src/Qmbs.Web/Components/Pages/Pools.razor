@@ -14,10 +14,10 @@
         <h1>Pool manager</h1>
         <p>Save a pool once, then value any saved month with the market and model you choose.</p>
     </div>
-    @if (Draft is null)
+    @if (Draft is null && !LoadingPools)
     {
         <div class="btn-row">
-            <button class="btn" @onclick="FromTicket">Copy current ticket</button>
+            @if (Ws.HasPool) { <button class="btn" @onclick="FromTicket">Copy current ticket</button> }
             <button class="btn" @onclick="NewDynamic">+ Dynamic WAC pool</button>
             <button class="btn primary" @onclick="() => New(false)">+ Create pool</button>
         </div>
@@ -25,7 +25,11 @@
 </div>
 
 @if (Confirmation is not null) { <p class="note" role="status">@Confirmation</p> }
-@if (Draft is { } d)
+@if (LoadingPools)
+{
+    <PoolProgress Message="Loading saved pools and revisions…" />
+}
+else if (Draft is { } d)
 {
     @if (Previous > 0 && d.FromLoans && string.IsNullOrWhiteSpace(d.Month))
     {
@@ -154,6 +158,10 @@
                 <button class="btn @(d.FromLoans && d.DynamicWac && !PreviewMatches ? "" : "primary")" @onclick="Save">@(Busy ? "Working…" : Previous > 0 ? "Save new revision" : "Save to database")</button>
             </div>
             <small class="muted">SQLite · @Ws.DatabasePath</small>
+            @if (Busy)
+            {
+                <PoolProgress Message="@(Pending != null ? "Saving pool revision…" : d.FromLoans ? "Loading loans and building the pool…" : "Preparing pool…")" />
+            }
             @if (Pending is { } preview && PreviewMatches)
             {
                 <Card Title="@($"Check before saving · {preview.Definition.Month}")">
@@ -273,7 +281,7 @@ else
                 </Card>
             </div>
         }
-        else
+        else if (Ws.HasPool)
         {
             <Card Title="Current pricing ticket" Subtitle="Copy the active collateral to start a reusable manual definition. Verify its program, month and original term before saving.">
                 <h2>@Ws.Dto.Collateral.Id</h2>

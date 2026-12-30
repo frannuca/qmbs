@@ -12,8 +12,8 @@
         <select @bind="_source" @bind:after="SourceChanged" disabled="@_busy">
             @if (Guided)
             {
-                <option value="active">@(Rate.Calibrate is { } active ? $"Current · {active.Source ?? "Request quotes"}" : "Fixed parameters · no fit")</option>
-                @if (Rate.Calibrate != null) { <option value="fixed">Fixed parameters · no fit</option> }
+                <option value="active">@(Rate.Calibrate is { } active ? $"Current · {active.Source ?? "Request quotes"}" : "Select quote source…")</option>
+                @if (QuotesOnly) { <option value="named">Named swaption quotes · database</option> }
                 <option value="synthetic">Synthetic · model test</option>
             }
             <option value="saved">Saved snapshots · database</option>
@@ -24,7 +24,11 @@
             <option value="json">Import JSON file</option>
         </select>
     </label>
-    @if (_source == "synthetic")
+    @if (_source == "named")
+    {
+        <CalibrationPicker Kind="CalibrationKind.Swaptions" Loaded="Activate" ShowLink="false" />
+    }
+    else if (_source == "synthetic")
     {
         <label class="field"><span>Model generating the test quotes</span>
             <select @bind="_generator">
@@ -164,13 +168,6 @@
     {
         ResetPreview();
         _reportDate = Cutoff;
-        if (_source == "fixed" && Rate.Calibrate is { } panel)
-        {
-            Ws.SavedPanel = (Rate, panel);
-            Rate.Calibrate = null;
-            await Activate();
-            return;
-        }
         if (_source == "saved") LoadHistory();
         await PendingChanged.InvokeAsync(_source != "active");
     }
@@ -196,6 +193,7 @@
         Ws.MarkEdited();
     }
 
+    [Parameter] public bool QuotesOnly { get; set; }
     [Parameter] public bool Guided { get; set; }
     [Parameter, EditorRequired] public string Database { get; set; } = "";
     private readonly CancellationTokenSource _stop = new();

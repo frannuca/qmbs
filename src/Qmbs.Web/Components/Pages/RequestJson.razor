@@ -55,6 +55,7 @@
             // Build it once so mistakes show here rather than on the next Price.
             if (dto.Collateral.FromDatabase is null && dto.Market.Curve.FromDatabase is null && dto.Market.MortgageRate.SpreadFromDatabase is null)
                 RequestMapper.Build(dto, 2);
+            Ws.SpeedChosen = Ws.RateChosen = true;
             Ws.ReplaceRequest(dto);
             _ok = true;
             _message = "Applied. Review and save in the builder.";

@@ -15,15 +15,20 @@
     <Card Title="Calibration date">
         <label class="field"><span>Valuation date</span><input type="date" @bind="Draft.Dto.ValuationDate" @bind:after="Reset" /></label>
     </Card>
+    @if (Kind is CalibrationKind.Curve or CalibrationKind.Swaptions)
+    {
     <CalibrationTable Scope="Kind" Loaded="Reset" Deleted="AfterDelete" @key="(Kind, Revision)" />
-    @if (Kind is CalibrationKind.Rates or CalibrationKind.Swaptions)
+    }
+    @if (Kind == CalibrationKind.Swaptions)
     {
         <CalibrationPicker Kind="CalibrationKind.Curve" Loaded="Reset" />
+        @if (!Draft.HasCurve || Draft.Dto.Market.Curve.FlatRate.HasValue)
+        {
+            <p class="note">A yield curve is required for short-rate fitting and synthetic quotes. Load a saved curve above or enter a flat rate below.</p>
+            <PricingInputs Section="Curve" />
+        }
     }
-    @if (Kind == CalibrationKind.Rates)
-    {
-        <CalibrationPicker Kind="CalibrationKind.Swaptions" Loaded="Reset" />
-    }
+
     <div class="ticket" @key="Version">
     @switch (Kind)
     {
@@ -42,36 +47,25 @@
             </Card>
             break;
         case CalibrationKind.Rates:
-            <PricingInputs Section="Rates" PendingChanged="value => Pending = value" />
+            <RateWorkflow />
             break;
         case CalibrationKind.Speeds:
-            <Card Title="Reference pool">
-                <PoolPicker />
-                @if (Draft.ActivePool is { } pool)
-                {
-                    <p>@pool.Pool.Id · @pool.Definition.Month · revision @pool.Revision</p>
-                    <div class="tiles">
-                        <Tile Label="WAC" Value="@Fmt.Pct(pool.Pool.Wac, 3)" />
-                        <Tile Label="WAM / WALA" Value="@($"{pool.Pool.Wam} / {pool.Pool.Wala}")" Unit="months" />
-                        <Tile Label="Balance" Value="@Fmt.Money(pool.Pool.Balance)" />
-                    </div>
-                    <p>@(pool.Pool.Cohorts?.Count ?? 0) borrower groups · @pool.Definition.Program</p>
-                }
-                else { <p>Choose a saved revision or create one in <a href="pools">Pool manager</a>.</p> }
-            </Card>
-            @if (Kind == CalibrationKind.Speeds)
-            {
-                <SpeedSetup @key="Draft.Dto.Collateral" />
-                @if (Draft.Study is { } study)
-                {
-                    <details><summary>Advanced loan-level calibration through @HistoryThrough</summary><PrepaymentCalibrationPanel Filter="study.Filter" Through="HistoryThrough" /></details>
-                }
-            }
+            <SpeedWorkflow />
             break;
     }
     </div>
 </div>
 <aside class="ticket">
+    @if (Kind is CalibrationKind.Rates or CalibrationKind.Speeds)
+    {
+        <Card Title="Pricing configuration">
+            <p>Save here, then load by name in the builder’s @(Kind == CalibrationKind.Rates ? "Rate model" : "Prepayment") step.</p>
+            <p>To review or remove saved entries, choose <b>@(Kind == CalibrationKind.Rates ? "Use a saved calibration" : "Load from database")</b>.</p>
+            <a href="/">Return to builder</a>
+        </Card>
+    }
+    else
+    {
     <Card Title="Save a named version">
         <p>@Description</p>
         <label class="field"><span>Calibration name</span><input @bind="Name" maxlength="120" /></label>
@@ -81,6 +75,7 @@
         @if (Status != null) { <p role="status">@Status</p> }
         <p><a href="/">Return to builder</a> · <a href="calibrations">Manage versions</a></p>
     </Card>
+    }
 </aside>
 </div>
 </CascadingValue>
@@ -89,18 +84,14 @@
     [Parameter] public string Category { get; set; } = "";
     private CalibrationKind Kind;
     private Workspace Draft = default!;
-    private int HistoryThrough => Qmbs.Data.YearMonth.Of(Draft.ActivePool is { } pool && pool.AsOf < Draft.Dto.ValuationDate.AddMonths(-1)
-        ? pool.AsOf : Draft.Dto.ValuationDate.AddMonths(-1));
     private int Version, Revision;
     private string Name = "";
     private bool Pending;
     private string? Status, Error;
     private string Description => Kind switch
     {
-        CalibrationKind.Rates => "Fit first or enter fixed values. Saves the model parameters for use without refitting. Save quotes separately for recalibration.",
         CalibrationKind.Swaptions => "Save the active quotes. Undated test quotes use the valuation date.",
         CalibrationKind.Curve => "Freeze the current curve and mortgage spread. Future database changes will leave this version unchanged.",
-        CalibrationKind.Speeds => "Save the active prepayment parameters only. Apply any fit first. The pool stays separate.",
         _ => throw new ArgumentOutOfRangeException(nameof(Kind))
     };
     protected override void OnParametersSet()
@@ -131,8 +122,7 @@
         Status = Error = null;
         try
         {
-            var fit = Draft.RateFit is { } current && current.Stamp == DealTemplates.ToJson(Draft.Dto) ? current.Fit : null;
-            var id = CalibrationInput.Save(Draft.DatabasePath, Name, Kind, Draft.Dto, fit);
+            var id = CalibrationInput.Save(Draft.DatabasePath, Name, Kind, Draft.Dto);
             Status = $"Saved #{id} · {Name.Trim()}";
             Revision++;
         }

@@ -1,0 +1,200 @@
+@implements IDisposable
+@using Qmbs.Models
+
+<Card Title="Rate model">
+    <div class="controls">
+        <button class="btn @(Mode == "saved" ? "primary" : "")" aria-pressed="@(Mode == "saved" ? "true" : "false")" @onclick="ShowSaved">Use a saved calibration</button>
+        <button disabled="@(Mode == "new")" class="btn @(Mode == "new" ? "primary" : "")" aria-pressed="@(Mode == "new" ? "true" : "false")" @onclick="Start">Calibrate a new model</button>
+    </div>
+    @if (Mode == "new")
+    {
+        <p class="note">The fit uses a separate draft. Save it to apply the parameters.</p>
+    }
+    else if (Mode == "saved")
+    {
+        <p class="note">Load a model by name. Its parameters stay fixed on the selected yield curve.</p>
+    }
+    @if (Mode != "")
+    {
+        <button class="btn small" @onclick="Cancel">Cancel selection</button>
+    }
+</Card>
+
+@if (Mode == "saved")
+{
+    @if (InBuilder)
+    {
+        <CalibrationPicker Kind="CalibrationKind.Rates" Loaded="Applied" ShowLink="false" />
+    }
+    else
+    {
+        <CalibrationTable Scope="CalibrationKind.Rates" Loaded="Applied" />
+    }
+}
+@if (Mode == "new" && Trial is { } trial)
+{
+    <CascadingValue Value="trial" IsFixed="true" @key="trial">
+        @if (!InBuilder)
+        {
+            <CalibrationPicker Kind="CalibrationKind.Curve" Loaded="CurveChanged" />
+            @if (!trial.HasCurve || trial.Dto.Market.Curve.FlatRate.HasValue)
+            {
+                <PricingInputs Section="Curve" />
+            }
+        }
+        <nav class="guide-steps" style="grid-template-columns:repeat(4,1fr)" aria-label="Calibration steps">
+            @for (int i = 1; i <= 4; i++)
+            {
+                var n = i;
+                <button aria-current="@(Stage == n ? "step" : null)" disabled="@(n >= Stage)" @onclick="() => Back(n)"><b>@n</b> @Steps[n]</button>
+            }
+        </nav>
+        @if (!trial.HasCurve)
+        {
+            <p class="note">Load a curve or enter a flat rate to begin.</p>
+        }
+        else if (Stage == 1)
+        {
+            <PricingInputs Section="RateQuotes" PendingChanged="v => ChoosingQuotes = v" />
+            <button class="btn primary" disabled="@(ChoosingQuotes || !ValidQuotes)" @onclick="() => Stage = 2">Next · Model →</button>
+        }
+        else if (Panel is { } panel)
+        {
+            <p><b>@panel.Swaptions.Count quotes</b> · @(panel.Source ?? "Current request") · @panel.QuoteDate?.ToString("yyyy-MM-dd")</p>
+            @if (Stage == 2)
+            {
+                <PricingInputs Section="RateParameters" />
+                <button class="btn primary" @onclick="() => Stage = 3">Next · Fit →</button>
+            }
+            else
+            {
+                <Card Title="3 · Fit">
+                    <RateSetup Rate="trial.Dto.Market.RateModel" Fitted="FitComplete" />
+                </Card>
+                @if (Stage == 4 && Fit is { } fit)
+                {
+                    <Card Title="4 · Save">
+                        <p>@ModelName(trial.Dto.Market.RateModel) · @trial.Dto.ValuationDate.ToString("yyyy-MM-dd") · RMSE @Fmt.Num(fit.RmseBp, 3) bp</p>
+                        <label class="field"><span>Calibration name</span><input maxlength="120" @bind="Name" @bind:event="oninput" /></label>
+                        <button class="btn primary" disabled="@string.IsNullOrWhiteSpace(Name)" @onclick="Save">@(InBuilder ? "Save and use calibration" : "Save calibration")</button>
+                    </Card>
+                }
+            }
+        }
+    </CascadingValue>
+}
+@if (Error != null) { <p class="alert error">@Error</p> }
+@if (Mode == "")
+{
+    @if (Status != null) { <p role="status">@Status</p> }
+    @if (Ws.RateChosen)
+    {
+        var active = Ws.Dto.Market.RateModel;
+        <Card Title="@($"Current model · {ModelName(active)}")">
+            <p>κ @Fmt.Num(active.Kappa, 5) · σ @Fmt.Bp(active.Sigma, 2) bp
+            @if (active.Type == "g2pp") { <span> · b @Fmt.Num(active.B, 5) · η @Fmt.Bp(active.Eta, 2) bp · ρ @Fmt.Num(active.Rho, 4)</span> }</p>
+            <p class="note">@(active.Calibrate == null ? "Pricing uses fixed parameters." : $"This configuration refits {active.Calibrate.Swaptions.Count} quotes during pricing.")</p>
+            @if (InBuilder) { <RatePreview /> }
+        </Card>
+    }
+    @if (InBuilder)
+    {
+        @if (Ws.Dto.Market.RateModel.Calibrate == null)
+        {
+            <details>
+                <summary>Advanced · enter fixed parameters</summary>
+                <PricingInputs Section="RateParameters" />
+                @if (!Ws.RateChosen) { <button class="btn" @onclick="Applied">Use fixed parameters</button> }
+            </details>
+        }
+        <PricingInputs Section="Mortgage" />
+    }
+}
+@code {
+    [CascadingParameter] public Workspace Ws { get; set; } = default!;
+    [Parameter] public bool InBuilder { get; set; }
+    [Parameter] public EventCallback<bool> PendingChanged { get; set; }
+    private static readonly string[] Steps = ["", "Quotes", "Model", "Fit", "Save"];
+    private string Mode = "", Name = "";
+    private string? Error, Status;
+    private Workspace? Trial;
+    private int Stage;
+    private bool ChoosingQuotes;
+    private CalibrationDto? Panel => Trial?.Dto.Market.RateModel.Calibrate;
+    private bool ValidQuotes => Panel is { } p && CalibrationPanels.Coverage(p) is { Nodes: > 0 } c &&
+        c.Nodes == p.Swaptions.Count && !(p.QuoteDate > Trial!.Dto.ValuationDate) &&
+        (p.Rolling == null || p.QuoteDate == Trial.Dto.ValuationDate);
+    private HullWhiteCalibration? Fit => Trial?.RateFit is { } result && result.Stamp == DealTemplates.ToJson(Trial.Dto) ? result.Fit : null;
+    private static string ModelName(RateModelDto m) => m.Type.ToLowerInvariant() switch
+    {
+        "g2pp" => "Hull–White 2F (G2++)", "hullwhite" => "Hull–White 1F", _ => m.Type
+    };
+    private async Task ShowSaved()
+    {
+        ClearTrial();
+        Mode = "saved";
+        await PendingChanged.InvokeAsync(true);
+    }
+    private async Task Start()
+    {
+        ClearTrial();
+        Mode = "new";
+        Name = "";
+        Trial = Ws.CalibrationDraft();
+        if (Trial.Dto.Market.RateModel.Type == "vasicekToy") Trial.Dto.Market.RateModel = new();
+        Trial.Changed += Refresh;
+        Stage = 1;
+        await PendingChanged.InvokeAsync(true);
+    }
+    private void CurveChanged() => Back(1);
+    private void Back(int stage)
+    {
+        Trial!.RateFit = null;
+        Stage = stage;
+        Error = null;
+        ChoosingQuotes = false;
+    }
+    private void FitComplete()
+    {
+        if (Mode == "new" && Stage == 3 && Fit != null) Stage = 4;
+    }
+    private async Task Save()
+    {
+        if (Trial == null || Fit is not { } fit || Stage != 4) return;
+        try
+        {
+            long id = CalibrationInput.Save(Ws.DatabasePath, Name, CalibrationKind.Rates, Trial.Dto, fit);
+            var entry = new CalibrationEntry(id, CalibrationKind.Rates, Name.Trim(), Trial.Dto.ValuationDate, "");
+            var saved = CalibrationInput.Load(Ws.DatabasePath, entry, Ws.Dto.ValuationDate);
+            Ws.ApplyCalibration(saved);
+            Ws.MarkEdited();
+            await Applied();
+            Status = $"Saved #{id} · {entry.Name}. " + (InBuilder ? "Applied to this configuration." : "Load it by name in the builder.");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+    }
+    private async Task Applied()
+    {
+        Ws.RateChosen = true;
+        Ws.RateFit = null;
+        ClearTrial();
+        Status = InBuilder ? "Model applied to this configuration." : "Model loaded into this workspace.";
+        Ws.NotifyChanged();
+        await PendingChanged.InvokeAsync(false);
+    }
+    private Task Cancel() { ClearTrial(); return PendingChanged.InvokeAsync(false); }
+    private void Refresh() => InvokeAsync(() =>
+    {
+        if (Stage == 4 && Fit == null) Stage = 3;
+        StateHasChanged();
+    });
+    private void ClearTrial()
+    {
+        Dispose();
+        Trial = null;
+        Mode = "";
+        Status = Error = null;
+        ChoosingQuotes = false;
+    }
+    public void Dispose() { if (Trial != null) Trial.Changed -= Refresh; }
+}

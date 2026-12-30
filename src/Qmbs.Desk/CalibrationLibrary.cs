@@ -15,6 +15,10 @@ public sealed record CalibrationEntry(long Id, CalibrationKind Kind, string Name
 public sealed record CalibrationInput(CurveDto? Curve = null, MortgageRateDto? Mortgage = null,
     CalibrationDto? Quotes = null, RateModelDto? Rates = null, PrepaymentDto? Speeds = null)
 {
+    // Historical chart data only. Apply never attaches these quotes to the pricing request.
+    public CalibrationDto? FitPanel { get; init; }
+    public HullWhiteCalibration? SavedFit { get; init; }
+
     public static long Save(string path, string name, CalibrationKind kind, RequestDto source,
         HullWhiteCalibration? fit = null)
     {
@@ -63,7 +67,7 @@ public sealed record CalibrationInput(CurveDto? Curve = null, MortgageRateDto? M
                     model.Calibrate = null;
                 }
                 RequestMapper.BuildRateModel(dto, RequestMapper.BuildCurve(dto));
-                input = new(Rates: model);
+                input = new(Rates: model) { FitPanel = source.Market.RateModel.Calibrate, SavedFit = fit };
                 detail += $" · κ {model.Kappa:G5} · σ {model.Sigma * 10000:F2} bp";
                 break;
             case CalibrationKind.Speeds:

@@ -1,0 +1,8 @@
+<div role="status" class="progress-block">
+    <span>@Message</span>
+    <progress aria-label="@Message" style="display:block;width:100%;accent-color:var(--s1)"></progress>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Message { get; set; } = "";
+}

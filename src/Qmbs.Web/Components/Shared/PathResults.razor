@@ -1,0 +1,90 @@
+@{
+    var a = Analysis;
+    var deal = Deal;
+    double[] prices = a.PathPrices.OrderBy(p => p).ToArray();
+    double mean = a.PathPrices.Average();
+    double sd = Math.Sqrt(a.PathPrices.Sum(p => (p - mean) * (p - mean)) / Math.Max(1, prices.Length - 1));
+}
+<p class="note">The shaded range spans the 5th to 95th percentile at each month. The darker area covers the middle 50%. Sample lines follow individual simulations and can cross the boundaries.</p>
+<div class="tiles">
+    <Tile Label="Paths" Value="@a.Paths.ToString("N0", CultureInfo.InvariantCulture)" Sub="@($"{a.Months} months")" />
+    <Tile Label="Mean path price" Value="@Fmt.Num(mean, 3)" Sub="@a.Security" />
+    <Tile Label="Path price st.dev." Value="@Fmt.Num(sd, 2)" Sub="dispersion across paths" />
+    <Tile Label="5% / 95% path price" Value="@($"{Fmt.Num(PathStatistics.Quantile(prices, 0.05), 1)} / {Fmt.Num(PathStatistics.Quantile(prices, 0.95), 1)}")" />
+    <Tile Label="Avg. monthly median CPR · year 1" Value="@Fmt.Pct(a.Cpr.P50.Take(12).Average(), 1)" Sub="@($"5–95%: {Fmt.Pct(a.Cpr.P5.Take(12).Average(), 1)}–{Fmt.Pct(a.Cpr.P95.Take(12).Average(), 1)}")" />
+    <Tile Label="Median factor · up to 5y" Value="@Fmt.Num(a.BalanceFactor.P50[Math.Min(59, a.Months - 1)], 3)" Sub="remaining balance / today" />
+</div>
+<PathProfitLoss @key="a" Analysis="a" Face="@(Position ?? deal.Security(a.Security).Face)"
+                Quote="@(EntryPrice ?? deal.Security(a.Security).MarketPrice)" ModelPrice="deal.Security(a.Security).Price" />
+<div class="grid-charts">
+    <Card Title="Short rate">
+        <Chart Series="Fan(a.ShortRate, a, a.SampleShortRates)" XLabel="years" YFormat="Pct" />
+    </Card>
+    <Card Title="Mortgage rate" Subtitle="@($"Dashed: initial pool WAC {Fmt.Pct(deal.Market.Pool.Wac)}; below it borrowers have a refinancing incentive")">
+        <Chart Series="@(Fan(a.MortgageRate, a, a.SampleMortgageRates).Append(Flat("WAC", deal.Market.Pool.Wac, a)).ToList())" XLabel="years" YFormat="Pct" />
+    </Card>
+    @if (a.MeanWac is not null)
+    {
+        <Card Title="Surviving pool WAC" Subtitle="Mean opening WAC across paths with remaining collateral">
+            <Chart Series="WacSeries(a)" XLabel="years" YFormat="Pct" />
+        </Card>
+    }
+    <Card Title="Prepayment speed (CPR)" Subtitle="Annualized monthly speed per path">
+        <Chart Series="Fan(a.Cpr, a, a.SampleCpr)" XLabel="years" YFormat="Pct" />
+    </Card>
+    <Card Title="Pool factor" Subtitle="Remaining balance as a fraction of today's">
+        <Chart Series="Fan(a.BalanceFactor, a, a.SampleFactors)" XLabel="years" />
+    </Card>
+    <Card Title="Distribution of path prices" Subtitle="@($"{a.Security}: discounted path values per 100 at the deal’s OAS.")">
+        <Chart Series="Histogram(a)" XLabel="price" YLabel="paths" Markers="[mean]" />
+    </Card>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public PathAnalysis Analysis { get; set; } = default!;
+    [Parameter, EditorRequired] public PricedDeal Deal { get; set; } = default!;
+    [Parameter] public double? Position { get; set; }
+    [Parameter] public double? EntryPrice { get; set; }
+    [Parameter] public int Years { get; set; } = 30;
+    private static string Pct(double y) => (y * 100).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+
+    private int Months(PathAnalysis a) => Math.Clamp(Years * 12, Math.Min(12, a.Months), a.Months);
+
+    private List<ChartSeries> Fan(PercentileBand b, PathAnalysis a, double[][] samples)
+    {
+        int n = Months(a);
+        var x = Enumerable.Range(0, n).Select(i => i / 12.0).ToArray();
+        double[] Cut(double[] v) => v.Take(n).ToArray();
+        var list = new List<ChartSeries>
+        {
+            new("5–95%", x, Cut(b.P5), "var(--s1)", SeriesKind.Band) { Y2 = Cut(b.P95) },
+            new("25–75%", x, Cut(b.P25), "var(--s1)", SeriesKind.Band) { Y2 = Cut(b.P75), ShowInLegend = false },
+            new("5th percentile", x, Cut(b.P5), "var(--s3)") { Width = 1.6 },
+            new("95th percentile", x, Cut(b.P95), "var(--s4)") { Width = 1.6 },
+            new("median", x, Cut(b.P50), "var(--s1)"),
+            new("mean", x, Cut(b.Mean), "var(--s2)") { Dashed = true, Width = 1.5 },
+        };
+        list.InsertRange(2, samples.Take(3).Select((p, i) => new ChartSeries($"MC path {i + 1}", x, Cut(p), "var(--s6)") { Width = 1, Dashed = i == 1 }));
+        return list;
+    }
+
+    private ChartSeries Flat(string name, double level, PathAnalysis a)
+    {
+        double end = (Months(a) - 1) / 12.0;
+        return new ChartSeries(name, [0, end], [level, level], "var(--s4)") { Dashed = true };
+    }
+
+    private IReadOnlyList<ChartSeries> WacSeries(PathAnalysis a)
+    {
+        var points = a.MeanWac!.Take(Months(a)).Select((v, i) => (v, i)).Where(p => p.v.HasValue).ToArray();
+        return [new ChartSeries("WAC", points.Select(p => p.i / 12.0).ToArray(),
+            points.Select(p => p.v!.Value).ToArray(), "var(--s4)")];
+    }
+
+    private static IReadOnlyList<ChartSeries> Histogram(PathAnalysis a)
+    {
+        var h = a.PriceHistogram;
+        var mid = Enumerable.Range(0, h.Counts.Length).Select(i => (h.Edges[i] + h.Edges[i + 1]) / 2).ToArray();
+        return [new ChartSeries("paths", mid, h.Counts.Select(c => (double)c).ToArray(), "var(--s1)", SeriesKind.Bars)];
+    }
+}

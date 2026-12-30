@@ -1,0 +1,39 @@
+@using Qmbs.Prepayment
+@code { [CascadingParameter] public Workspace Ws { get; set; } = default!; }
+
+@if (Ws.Dto.Collateral is { Wala: > 0, DynamicWac: false, FromDatabase: null } pool && Ws.Dto.Prepayment.Type == "refinance")
+{
+    <Card Title="Prior refinancing exposure">
+        <p>Burnout measures past opportunities to refinance. Estimate from current WAC and the last @pool.Wala completed months of PMMS, or enter an estimate. Zero intentionally resets this history.</p>
+        <ScaledInput Label="Initial burnout (rate-years)" Nullable="true" Value="pool.InitialBurnout" ValueChanged="v => { pool.InitialBurnout = v; Ws.MarkEdited(); }" />
+        <button class="btn" @onclick="Estimate">Estimate from WAC and PMMS</button>
+        @if (pool.InitialBurnout is double b) { <span> @Fmt.Num(b, 5) rate-years</span> }
+        else { <p class="note">Required when refinancing and burnout are active.</p> }
+        @if (ExposureError is not null) { <p class="error">@ExposureError</p> }
+    </Card>
+}
+@code {
+    private string? ExposureError;
+    private void Estimate()
+    {
+        ExposureError = null;
+        try
+        {
+            using var db = Qmbs.Data.Storage.LoanDatabase.Open(Ws.DatabasePath, readOnly: true);
+            var rates = db.MonthlyAverages("MORTGAGE30US", Ws.Dto.ValuationDate);
+            var pool = Ws.Dto.Collateral;
+            double total = 0;
+            for (int i = 1; i <= pool.Wala; i++)
+            {
+                var month = Ws.Dto.ValuationDate.AddMonths(-i);
+                if (!rates.TryGetValue(Qmbs.Data.YearMonth.Of(month), out double rate))
+                    throw new InvalidDataException($"Download MORTGAGE30US for {month:yyyy-MM} in Loan data.");
+                total += Math.Max(0, pool.Wac - rate / 100) / 12;
+            }
+            pool.InitialBurnout = total;
+            Ws.MarkEdited();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { ExposureError = ex.Message; }
+    }
+
+}

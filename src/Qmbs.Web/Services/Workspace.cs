@@ -18,13 +18,19 @@ public sealed class Workspace
         _desk = desk;
         Paths = paths;
         DatabasePath = paths.Database;
-        var templates = DealTemplates.List(paths.Examples);
-        TemplateName = templates.ContainsKey("umbs30_hullwhite") ? "umbs30_hullwhite" : templates.Keys.FirstOrDefault();
-        Dto = TemplateName is null ? new RequestDto { ValuationDate = DateOnly.FromDateTime(DateTime.Today) } : RequestDto.Load(templates[TemplateName]);
+        Dto = BlankRequest();
     }
 
+    private static RequestDto BlankRequest() => new()
+    {
+        ValuationDate = DateOnly.FromDateTime(DateTime.Today),
+        Collateral = new() { Id = "", Balance = 0, Wam = 0 }
+    };
+
+    public bool HasPool => Dto.Collateral is { Balance: > 0 } or { FromDatabase: not null } or { Cohorts.Count: > 0 };
+    public bool HasCurve => Dto.Market.Curve is { FlatRate: not null } or { FromDatabase: not null }
+        or { Quotes.Count: > 0 } or { ZeroRates.Count: > 0 };
     public QmbsPaths Paths { get; }
-    public string? TemplateName { get; private set; }
     public RequestDto Dto { get; private set; }
     public PricedDeal? Deal { get; private set; }
     public bool Stale { get; private set; }
@@ -61,7 +67,6 @@ public sealed class Workspace
     /// <summary>Tells the pages that shared state changed without marking the deal as edited (e.g. a new rate fit).</summary>
     public void NotifyChanged() => Changed?.Invoke();
 
-    public IReadOnlyDictionary<string, string> Templates => DealTemplates.List(Paths.Examples);
 
     public DeskEngine Desk => _desk;
 
@@ -123,35 +128,42 @@ public sealed class Workspace
         Error = null;
         Stale = false;
         _results.Clear();
-        ReplaceRequest(dto);
+        ReplaceRequest(dto, AutomaticTenors);
     }
 
-    public void LoadTemplate(string name)
+    public void StartNew()
     {
-        InvalidTradePrice = false;
-        TemplateName = name;
-        Dto = RequestDto.Load(Templates[name]);
-        Deal = null;
-        GuidedResult = null;
+        _loadedPool = null;
+        GuidedStep = 1;
         GuidedSaved.Clear();
-        Stale = false;
-        _results.Clear();
+        GuidedStamp = null;
+        Guide = new(TradeQuestion.FairValue);
+        RateFit = null;
+        Study = null;
+        Fit = null;
+        Calibration = null;
         Error = null;
-        Changed?.Invoke();
+        SpeedChosen = RateChosen = false;
+        ReplaceRequest(BlankRequest(), true);
     }
 
-    /// <summary>Replaces the request with one that did not come from a template file.</summary>
-    public void ReplaceRequest(RequestDto dto)
+    public bool AutomaticTenors { get; set; } = true;
+    public int MaturityMonths => Dto.Collateral is { DynamicWac: true, Cohorts.Count: > 0 } c
+        ? c.Cohorts.Max(g => g.RemainingTerm) : Dto.Collateral.Wam;
+
+    public void ReplaceRequest(RequestDto dto, bool automaticTenors = false)
     {
+        AutomaticTenors = automaticTenors;
         Dto = dto;
         InvalidTradePrice = false;
-        TemplateName = null;
         MarkEdited();
     }
 
     /// <summary>Call after editing <see cref="Dto"/> in place.</summary>
     public void MarkEdited()
     {
+        if (AutomaticTenors)
+            Dto.Risk.KeyRateTenors = Dto.Risk.Compute && MaturityMonths > 0 ? Hedging.DefaultTenors(MaturityMonths) : null;
         GuidedResult = null;
         if (Deal is not null) Stale = true;
         Changed?.Invoke();
@@ -164,6 +176,7 @@ public sealed class Workspace
     public void LoadRun(PricingRun run)
     {
         var dto = DealTemplates.Clone(run.Inputs.Request);
+        SpeedChosen = RateChosen = true;
         _loadedPool = run.Inputs.Sources.Pool is { } pool ? (pool, dto.Collateral) : null;
         Guide = run.Inputs.ScenarioDefaults ?? run.Inputs.Analysis ?? new(TradeQuestion.FairValue);
         GuidedStep = run.Inputs.Analysis == null ? 0 : 1;
@@ -171,7 +184,6 @@ public sealed class Workspace
         GuidedStamp = null;
         Deal = null;
         RateFit = null;
-        SavedPanel = null;
         ArchivedId = null;
         ArchiveWarning = Error = null;
         Study = null;
@@ -182,6 +194,8 @@ public sealed class Workspace
         ReplaceRequest(dto);
     }
 
+    public bool SpeedChosen { get; set; }
+    public bool RateChosen { get; set; }
     public bool InvalidTradePrice { get; set; }
     public int GuidedStep { get; set; }
 
@@ -193,7 +207,14 @@ public sealed class Workspace
 
     /// <summary>The last rate-model fit and the request (as JSON) it was fitted for; shown while the request is unchanged.</summary>
     public (string Stamp, Qmbs.Models.HullWhiteCalibration Fit)? RateFit { get; set; }
-    public (RateModelDto Model, CalibrationDto Panel)? SavedPanel { get; set; }
+    public CalibrationInput? LoadedRates { get; private set; }
+
+    public void ApplyCalibration(CalibrationInput input)
+    {
+        input.Apply(Dto);
+        if (input.Rates != null) LoadedRates = input;
+    }
+
     public TradeAnalysis Guide { get; set; } = new(TradeQuestion.FairValue);
     public TradeResult? GuidedResult { get; private set; }
 

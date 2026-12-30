@@ -71,7 +71,7 @@
                 <tbody>
                     @foreach (var k in hedge.KeyRates)
                     {
-                        <tr><td>@k.Key</td><td>@Fmt.Num(k.Kr01)</td><td>@(k.PayFixedNotional >= 0 ? "Pay" : "Receive")</td><td>@Fmt.Money(Math.Abs(k.PayFixedNotional))</td></tr>
+                        <tr><td>@Hedging.TenorLabel(k.Tenor)</td><td>@Fmt.Num(k.Kr01)</td><td>@(k.PayFixedNotional >= 0 ? "Pay" : "Receive")</td><td>@Fmt.Money(Math.Abs(k.PayFixedNotional))</td></tr>
                     }
                 </tbody>
             </table>

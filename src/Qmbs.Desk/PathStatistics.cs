@@ -16,11 +16,34 @@ public sealed record PathAnalysis(
     int Paths, int Months, PercentileBand ShortRate, PercentileBand MortgageRate, PercentileBand Cpr,
     PercentileBand BalanceFactor, double[][] SampleShortRates, string Security, double[] PathPrices, Histogram PriceHistogram)
 {
+    public double[][] SampleMortgageRates { get; init; } = [];
+    public double[][] SampleCpr { get; init; } = [];
+    public double[][] SampleFactors { get; init; } = [];
     public double?[]? MeanWac { get; init; }
 }
 
+public sealed record PathPnl(double Mean, double LossFraction, double P05, double Median, double P95,
+    double WorstFivePercentMean, Histogram Distribution);
+
 public static class PathStatistics
 {
+    /// <summary>Lifetime discounted cash flows less entry cost for a long position, in dollars.</summary>
+    public static PathPnl ProfitLoss(double[] prices, double entry, double face)
+    {
+        if (prices.Length == 0) throw new ArgumentException("At least one path is required.");
+        if (!double.IsFinite(entry) || entry < 0) throw new ArgumentOutOfRangeException(nameof(entry));
+        if (!double.IsFinite(face) || face <= 0) throw new ArgumentOutOfRangeException(nameof(face));
+        var pnl = prices.Select(price => (price - entry) * face / 100).ToArray();
+        if (pnl.Any(v => !double.IsFinite(v))) throw new ArgumentException("Non-finite path P&L.");
+        Array.Sort(pnl);
+        // Weight the boundary observation fractionally for a tail of exactly 5% probability.
+        double mass = pnl.Length / 20d;
+        int whole = (int)mass;
+        double tail = (pnl.Take(whole).Sum() + (mass - whole) * pnl[whole]) / mass;
+        return new(pnl.Average(), pnl.Count(v => v < 0) / (double)pnl.Length, Quantile(pnl, .05),
+            Quantile(pnl, .50), Quantile(pnl, .95), tail, Bin(pnl, 40));
+    }
+
     public static PathAnalysis Analyze(Scenario scenario, double balance, string security, double[] pathPrices, int samples = 5)
     {
         var ps = scenario.Paths;
@@ -44,9 +67,13 @@ public static class PathStatistics
                 b -= ps.ScheduledPrincipal[k] + ps.Prepayment[k];
             }
         }
-        var sampleRates = Enumerable.Range(0, Math.Min(samples, n)).Select(p => ps.ShortRate.AsSpan(p * steps, steps).ToArray()).ToArray();
+        double[][] Sample(double[] values) => Enumerable.Range(0, Math.Min(samples, n)).Select(p => values.AsSpan(p * steps, steps).ToArray()).ToArray();
         return new PathAnalysis(n, steps, Band(ps.ShortRate, n, steps), Band(mortgage, n, steps), Band(cpr, n, steps),
-            Band(factor, n, steps), sampleRates, security, pathPrices, Bin(pathPrices, 40)) { MeanWac = ps.MeanWac() };
+            Band(factor, n, steps), Sample(ps.ShortRate), security, pathPrices, Bin(pathPrices, 40))
+        {
+            MeanWac = ps.MeanWac(), SampleMortgageRates = Sample(mortgage),
+            SampleCpr = Sample(cpr), SampleFactors = Sample(factor)
+        };
     }
 
     /// <summary>

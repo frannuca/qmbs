@@ -53,11 +53,10 @@
         {
             var entry = Rows.Single(row => row.Id == Id);
             var input = CalibrationInput.Load(Ws.DatabasePath, entry, Ws.Dto.ValuationDate);
-            input.Apply(Ws.Dto);
+            Ws.ApplyCalibration(input);
             if (Kind is CalibrationKind.Rates or CalibrationKind.Swaptions or CalibrationKind.Curve)
             {
                 Ws.RateFit = null;
-                Ws.SavedPanel = null;
             }
             Ws.MarkEdited();
             await Loaded.InvokeAsync();

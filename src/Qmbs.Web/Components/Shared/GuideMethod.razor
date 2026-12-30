@@ -22,7 +22,7 @@
                 <p>For each expiry and tenor, the newest observation within @rolling.Lookback weekdays is used. The weight halves every @rolling.HalfLife weekdays. Quoted durations stay fixed. This estimates a surface from observations made in different market conditions.</p>
                 <code>Weight = 2^(−age / half-life) · RMSE = √(Σ weight × error² / Σ weight)</code>
             }
-            <p>In fit mode the selected fields are starting guesses. To override, click Freeze fitted values and edit after fitting. Volatilities are in bp per square root year.</p>
+            <p>Saving fixes the fitted parameters. Changing the pricing curve keeps those parameters until you calibrate again. Volatilities are in bp per square root year.</p>
             break;
         case 4:
             <p>Refinancing incentive is borrower WAC minus the mortgage rate. At the midpoint the logistic response reaches half the maximum. Seasoning, burnout and seasonality modify projected speeds.</p>

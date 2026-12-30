@@ -8,6 +8,20 @@ namespace Qmbs.Tests;
 
 public class DeskTests
 {
+    [Fact]
+    public void PathPnlScalesByFaceAndWeightsFractionalTail()
+    {
+        var prices = Enumerable.Range(0, 30).Select(i => 90d + i).ToArray();
+        var pnl = PathStatistics.ProfitLoss(prices, 100, 1000);
+        Assert.Equal(45, pnl.Mean);
+        Assert.Equal(1d / 3, pnl.LossFraction);
+        Assert.Equal(-85.5, pnl.P05, 8);
+        Assert.Equal((-100 - 45) / 1.5, pnl.WorstFivePercentMean, 8);
+        Assert.Equal(30, pnl.Distribution.Counts.Sum());
+        Assert.Equal(0, PathStatistics.ProfitLoss([100], 100, 100).LossFraction);
+        Assert.Throws<ArgumentOutOfRangeException>(() => PathStatistics.ProfitLoss(prices, 100, -1));
+    }
+
     private static readonly DeskEngine Desk = new();
 
     /// <summary>The Sec. 12 pool on a flat 4% curve, quoted at 104.</summary>
@@ -184,6 +198,13 @@ public class DeskTests
         Assert.Equal(truth.RefiMidpoint, fit.Model.RefiMidpoint, 3);
         Assert.Equal(48, fit.Series.Count);
 
+        var fixedCurve = PrepaymentHistory.Fit(obs, truth with { TurnoverCpr = 0.03 }, 0, fitSCurve: false);
+        Assert.Equal(truth.TurnoverCpr, fixedCurve.Model.TurnoverCpr, 4);
+        Assert.Equal(truth, fixedCurve.Model with { TurnoverCpr = truth.TurnoverCpr });
+        var noTurnover = PrepaymentHistory.Fit(obs, truth with { TurnoverCpr = 0 }, fitTurnover: false);
+        Assert.Equal(0, noTurnover.Model.TurnoverCpr);
+        Assert.Throws<ArgumentException>(() => PrepaymentHistory.Fit(obs, truth, fitTurnover: false, fitSCurve: false));
+
         // History that never goes deep in the money cannot pin down the plateau: the prior keeps it near the start.
         var shallow = obs.Where(o => o.Incentive < 0.005).ToList();
         var start = new RefinanceModel();
@@ -202,6 +223,26 @@ public class DeskTests
         var back = DealTemplates.FromJson(DealTemplates.ToJson(dto));
         Assert.Equal(dto.Market.RateModel.Type, back.Market.RateModel.Type);
         Assert.Equal(104, back.MarketPrices!["TOY"]);
+    }
+
+    [Fact]
+    public void DefaultLadderCoversRemainingMonths()
+    {
+        foreach (int months in new[] { 1, 7, 10, 36, 178, 360 })
+        {
+            var ladder = Hedging.DefaultTenors(months);
+            Assert.Equal(Math.Min(10, months), ladder.Distinct().Count());
+            Assert.Equal(1d / 12, ladder.First());
+            Assert.Equal(months / 12d, ladder.Last());
+            Assert.Equal(ladder.Order().ToArray(), ladder.ToArray());
+        }
+        var dto = Toy(128);
+        dto.Risk.KeyRateTenors = Hedging.DefaultTenors(360);
+        var deal = Desk.Price(dto);
+        var hedge = Hedging.Build(deal, deal.Quoted.First(), 1000000);
+        Assert.Equal(10, hedge.KeyRates.Count);
+        Assert.Equal("1M", Hedging.TenorLabel(hedge.KeyRates[0].Tenor));
+        Assert.Equal(deal.Request.Market.Curve.DiscountFactor(1d / 12) / 12 * 1e-4, hedge.KeyRates[0].SwapDv01, 12);
     }
 
     [Fact]

@@ -6,9 +6,9 @@ Rates in JSON/SQL loan tables are decimals (6% = 0.06); FRED values are stored i
 
 ## Build once and run several analyses
 
-1. [Build configuration](http://localhost:5285/) opens a draft. Use **Next** to check Security, Curve, Rate model and Prepayment. In step 3 fit the selected quotes or choose fixed parameters. In step 4 a preview becomes active only when you click **Use this fit in configuration**. Check the values under **Current inputs**.
+1. [Build configuration](http://localhost:5285/) opens a blank draft dated today. Select **Saved pool**, choose **Pool revision**, and click **Load saved pool**. Create the pool in Pool Manager first if needed. **New configuration → Start blank** discards the current draft. Use **Next** to check Security and Curve. In steps 3 and 4, choose a saved calibration or create a new one. **Save and use calibration** stores the version in SQLite and applies it to this draft. Check **Current inputs** before continuing.
 2. In **Simulation & save**, set the quote, OAS, position, scenario sizes, simulation and risk settings. Name the configuration and click **Save configuration**. Only this final save writes the reusable snapshot to SQLite.
-3. Click **Choose analysis** or open [Run analysis](http://localhost:5285/analysis) and select the saved name. Choose a mode and run it. Switch modes to reuse the same inputs. Each result links back to the configuration ID.
+3. Click **Choose analysis** or open [Run analysis](http://localhost:5285/analysis) and select the saved name. Tick the calculations you need or click **Select all available**, then **Run selected**. The batch runs sequentially and saves each successful calculation separately. Each result links back to the configuration ID.
 4. **Edit a copy in builder** replaces the open draft. Saving creates another configuration. **Saved inputs & results** contains both configurations and completed runs. Only configurations appear in the run selector.
 
 ### Named calibrations and configuration flow
@@ -20,12 +20,12 @@ Open **Configuration flow · step by step** above the builder inputs for the sam
 | [Pool manager](http://localhost:5285/pools) | Save the pool once. In Security, select the pool ID, month and revision and click **Load saved pool**. Check the valuation date, balance, WAC, WAM, WALA and borrower groups. | FRE 2025 dynamic | 1 · Security |
 | [Yield curve](http://localhost:5285/calibrate/curve) | Load FRED or use manual quotes. Preview the zero rates. Saving freezes the curve inputs and mortgage spread. | USD Treasury June | 2 · Curve |
 | [Swaption quotes](http://localhost:5285/calibrate/swaptions) | Choose the source and apply the quotes. Inspect expiry, swap tenor and normal volatility. Synthetic quotes are for testing. | USD ATM June | 3 · Rate model, if fitting |
-| [Short rates](http://localhost:5285/calibrate/rates) | Load the named curve and quotes, choose Hull–White or G2++, fit and inspect residuals. Saving copies fixed parameters. | G2 June fit | 3 · Rate model, if using fixed values |
-| [Prepayment S-curve](http://localhost:5285/calibrate/speeds) | Load a reference pool, load pool history, fit and click **Use this fit in configuration**. Confirm the active parameters before saving. | FRE 2025 refinance | 4 · Prepayment |
+| [Short rates](http://localhost:5285/calibrate/rates) | Choose **Calibrate a new model**, load a curve, choose quotes, select Hull–White or G2++, fit and inspect residuals. Saving copies fixed parameters. | G2 June fit | 3 · Rate model, if using fixed values |
+| [Prepayment S-curve](http://localhost:5285/calibrate/speeds) | Choose **Calibrate a new model**, select the method, review inputs or fit history, then save. | FRE 2025 refinance | 4 · Prepayment |
 
 In the builder select each name and click **Load**. Loading a saved pool clears the old quote and position. The S-curve changes prepayment parameters only. A saved short-rate model keeps the builder’s yield curve and disables refitting. Loading quotes instead enables calibration. For a rolling panel, valuation must equal the panel date. Earlier fixed inputs can be reused with a date warning. Future inputs are rejected.
 
-At **5 · Simulation & save**, try a hypothetical offer of 100-16, comparable OAS of 120 bp, $10 million face, ±50 bp rate scenarios, 1.25× faster speed and 8,192 paths. Enable effective risk with 2, 5, 10 and 30 year key rates for hedging. Save as **FRE 2025 June base**, click **Choose analysis**, select **Relative value**, then click **Run Relative value**. Use the same configuration for the other modes.
+At **5 · Simulation & save**, try a hypothetical offer of 100-16, comparable OAS of 120 bp, $10 million face, ±50 bp rate scenarios, 1.25× faster speed and 8,192 paths. Keep effective risk enabled and review the default DV01 ladder. Save as **FRE 2025 June base**, click **Choose analysis**, check **Implied OAS and relative value** and any other calculations, then click **Run selected**.
 
 For a term-specific database pool, the original term must match and the current remaining months must be positive and no greater than the selected term. Some loan modifications extend maturity. The pool query excludes over-term balances before computing WAC, WAM, WALA and borrower groups. It leaves their reported maturities unchanged in loan history. For an older saved pool, use **Edit → Generate borrower groups → Save new revision** to rebuild the same month.
 
@@ -37,7 +37,7 @@ Each calibration page lists its saved versions from SQLite. **Load** copies one 
 
 [Manage calibrations](http://localhost:5285/calibrations) reads the active SQLite database. Choose named inputs, swaption source snapshots or combined collateral and prepayment versions. Filter by name or date, tick individual rows or **Select all** visible rows, then **Delete selected**. Review the exact list before **Confirm deletion**. Deleting a source snapshot may change future rolling estimates. Saved pricing configurations keep their inputs. Pool revisions and loan history are separate.
 
-For a static versus dynamic WAC test, choose **Security → Example templates → umbs30_dynamic_wac**. Keep Dynamic WAC checked. Run once, then open **Simulation paths → Simulate → Surviving pool WAC**. Return to Security, uncheck Dynamic WAC and repeat with the same terms. This example provides both aggregate and group inputs. A ticket containing only a pool average requires additional borrower data for dynamic projection.
+For a static versus dynamic WAC test, load a saved dynamic pool in **Security**. Expand **Review or override pool inputs** and keep Dynamic WAC checked. Run once, then open **Simulation paths → Simulate → Surviving pool WAC**. Return to Security, uncheck Dynamic WAC and repeat with the same terms. Use a revision containing both aggregate and group inputs. A ticket containing only a pool average requires additional borrower data for dynamic projection.
 
 ### Run the Dynamic WAC and Hull–White 2F pricing test
 
@@ -66,6 +66,29 @@ For explicit data, select **Grouping method → Manual groups · advanced**, sup
 For a live database request with `collateral.dynamicWac` enabled, set
 `collateral.fromDatabase.grouping` to `{"rateBp":25,"ageMonths":12,"termMonths":1}`.
 Omitting the object or an individual field retains its default. A blank interval in Pool Manager corresponds to an explicit JSON `null`. For example, `{"rateBp":25,"ageMonths":null,"termMonths":null}` groups only by rate. Disabled dimensions still contribute to weighted averages. Clearing all three produces one group with no borrower selection effect. Zero and negative intervals are invalid. **Reset intervals** restores the defaults. A request loaded from a saved pool contains the frozen cohorts.
+
+## DV01 ladder
+
+New builder configurations use ten key rates when effective risk is enabled. A 30-year pool uses 1M, 3M, 6M, 1Y, 2Y, 5Y, 7Y, 10Y, 20Y and 30Y. The final point uses remaining WAM for static pools or the longest remaining cohort term for dynamic WAC. Shorter pools drop points beyond maturity and split the widest gaps until ten distinct whole months are selected, or all remaining months if fewer than ten.
+
+In **Simulation & save**, enter custom tenors in months (M) or years (Y). Bare numbers are years. Clear the field to omit key rates. **Use default DV01 ladder** restores automatic selection and enables effective risk. Existing saved configurations retain their keys. Each tenor adds two repricings. Subannual swap hedge DV01 uses a single fixed payment at maturity.
+
+## Monte Carlo paths
+
+In **Run analysis**, leave **Monte Carlo paths and 5th–95th percentile bands** checked and run at least one calculation. The charts below the results use an additional simulation with the last successful calculation’s settings and OAS. They remain in the session. Open **Simulation paths** to change the display horizon or rerun with another path count.
+
+The boundaries are pointwise percentiles across simulated paths at each month. A single path may move outside them. The interval describes simulated outcomes and does not measure estimation error in the fair price.
+
+### Discounted P&L distribution
+
+For a long position, each simulated lifetime P&L is (discounted path value per 100 − entry price) × current face / 100. Run Analysis defaults to the configured quote if available, otherwise the model price. Change entry price or face to recompute the histogram without changing OAS. Loss frequency counts negative paths. The worst 5% average weights the boundary observation fractionally. These pricing-model outcomes exclude financing and hedges and do not represent a one-day trading loss forecast.
+
+## Inspect loaded models in Build configuration
+
+- **Security** plots explicit dynamic WAC cohorts by note rate. Switch the vertical axis between balance share, remaining term and age.
+- **Curve** plots continuously compounded zero rates through 30 years. Use **Preview zero rates** after editing quotes.
+- **Rate model** shows model-implied ATM normal volatility by expiry for 2Y, 5Y and 10Y swaps on the current curve. Newly saved named calibrations also display the original quoted and fitted nodes and RMSE when loaded by name. This comparison stays fixed. Older entries and standalone pricing configurations retain the pricing parameters without the original chart data.
+- **Prepayment** compares fully seasoned CPR with the first projected month's response. Each point varies the mortgage rate relative to pool WAC. For dynamic WAC, each cohort uses its own note rate, age and burnout. The chart averages CPR by current balance. PSA and constant CPR show speeds by age instead.
 
 ## What you are building
 
@@ -492,27 +515,28 @@ the input assumptions only. Imported filters are evaluated against the destinati
 
 Under **Price this snapshot**, select a valuation date on or after month end. Changing this
 date alone leaves the collateral fixed. Pass-throughs and strips open the same builder. Review the retained market and model settings.
-The prior quote and position are cleared. For a loan proxy, **Prepayment → Load pool history**
+The prior quote and position are cleared. For a loan proxy, **Prepayment → Calibrate a new model → Historical S-curve · monthly CPR → Load pool history**
 reads current performance rows through the snapshot month for an optional S-curve fit.
 To preserve the fitted parameters as well, export the resulting request.
 
 ### Pricing example for a trader
 
-1. **Security**. Open the builder and select the illustrative `umbs30_hullwhite` template. Confirm the pool and valuation date.
-2. **Curve**. Preview zero rates. Keep the illustrative template for this exercise.
+1. **Security**. Select a saved pool and its revision. Click **Load saved pool** and confirm the valuation date.
+2. **Curve**. Load a saved curve or enter a flat rate for an illustrative run. Preview zero rates.
    For historical work, load FRED from the database and check the observation dates.
    Copy the quotes and mortgage spread for editing to remove the live market link.
-3. **Rate model**. Choose **Swaption quote source** first.
-   Keep the current quotes, or choose **Saved snapshots · database**, check the date and click
-   **Use … quotes for calibration**. For a new DTCC report, follow the download steps below.
-   Select Hull–White 1F or G2++, check **Parameters to fit** and click **Fit**, for example **Fit Hull–White 1F to 6 quotes**.
-   A successful fit enables **Next · Prepayment**. Changing the inputs requires another fit.
-   To remove an old database snapshot, select it under **Saved snapshots · database**, click **Remove snapshot**, check the date and source and click **Confirm removal**. Existing requests retain their copied quotes. Removing a daily snapshot can affect future rolling estimates.
-   **Fit complete** shows parameter values and the volatility RMSE in basis points.
-   The chart plots quoted and fitted normal volatility in bp against option expiry. For multiple tenors, select a tenor heading in **Full surface** to change the chart. Switch **Surface values** between quoted, fitted and fitted minus quoted. Blank cells have no observation. Expand **Quote errors** for the numbers.
-   Pricing repeats the fit automatically. Choose **Freeze fitted values and edit** to fix the parameters instead.
-4. **Prepayment**. Keep the illustrative refinance model or fit the selected cohort’s
-   historical CPR, then select **Use this fit in configuration**. To reuse an existing calibration, expand **Import the model from a combined collateral and prepayment version**. Select a version and click **Use saved model in configuration**. This copies the four parameters plus ramp, burnout and seasonality, retaining the selected pool and market. The quick fit uses completed prior months.
+3. **Rate model**. Choose **Use a saved calibration** and load the model by name, or **Calibrate a new model**.
+   - **Quotes**. Choose named quotes, a dated source snapshot, a rolling estimate, an import or synthetic test data. Apply the selection, check coverage and click **Next · Model**.
+   - **Model**. Choose Hull–White 1F or Hull–White 2F (G2++), select the parameters to estimate and review starting values. Click **Next · Fit**.
+   - **Fit**. Click the fit button and compare quoted and fitted normal volatilities. Review RMSE and quote errors in basis points. Return to Quotes or Model to change assumptions and fit again.
+   - **Save**. Name the fit and click **Save and use calibration**. The builder uses the saved fixed parameters. **Advanced · enter fixed parameters** also permits manual values. The separate Short rates workspace saves a version without changing the builder.
+4. **Prepayment**. **Load from database** lets you load a named model or import the model alone from a combined version. For **Calibrate a new model**, choose a method first.
+   - **User-defined S-curve**. Enter turnover, refi maximum, midpoint, slope, ramp, burnout and seasonality. Click **Review model**.
+   - **Historical S-curve · monthly CPR**. Select a loan-backed reference pool, load history, fit and inspect the response and history charts. Click **Review fitted S-curve**.
+   - **Historical S-curve · loan-level fit**. Select fitted parameters, buckets and holdout months. Run **Calibrate**. Pricing requires convergence and zero incentive lag.
+   - **PSA benchmark** and **Constant CPR** take a single speed assumption.
+
+   Review the parameters and click **Save and use calibration**. The reference pool is only used for estimation. The pricing pool remains unchanged.
    For seasoned loans, check **Prior refinancing exposure**. The cohort preview replays
    monthly PMMS against active loans when history is complete. For a disclosed pool,
    **Estimate from WAC and PMMS** uses current WAC and WALA as proxies, summing
@@ -520,8 +544,7 @@ To preserve the fitted parameters as well, export the resulting request.
    Enter a manual estimate in rate-years to override this. Zero resets burnout.
    For a version with hold-out diagnostics use the data workflow below.
 5. **Simulation & save**. Enter an offer of `100-16` (100 + 16/32 = 100.50), comparable OAS of 120 bp and position face of $10 million. A blank position uses the whole pool. Enable effective risk and enter key rates for hedging. Save the configuration.
-6. **Run analysis**. Select the saved name, choose **Relative value** and click **Run Relative value**. The example implies about 127.9 bp OAS and a fair price of 100.8714.
-   The difference on $10 million is about $37,139 using unrounded prices, before costs.
+6. **Run analysis**. Select the saved name, check **Implied OAS and relative value** and click **Run selected**. The implied OAS and fair price depend on the selected pool, market and prepayment assumptions.
    Scenario and hedge sizes use position face. Open **Saved inputs & results** to inspect the stored inputs and results.
 
 For a **specified pool**, use its agency disclosure. Start a new pool with its number or CUSIP,
@@ -534,15 +557,26 @@ cash flows. These valuations exclude TBA allocation, delivery economics and sett
 
 ### Locate implied OAS
 
-Select **Relative value → Trade terms → Market price**. Enter the dealer offer, for example 100-16 (100.50). Supply an independent comparable spread. After **Run analysis**, look under **Results → Offer → Implied OAS**. In **Pricer → Quote**, add the security and enter a decimal price, then click **Price**. The OAS tile says **solved from price** when the model inferred the spread. Without a price the spread is an assumption.
+In builder step 5, set **Market price**. Enter the dealer offer, for example 100-16 (100.50). Supply an independent comparable spread. Save the configuration and open **Choose analysis**. Check **Implied OAS and relative value**, click **Run selected** and read the implied OAS under **Offer**. In **Pricer → Quote**, add the security and enter a decimal price, then click **Price**. The OAS tile says **solved from price** when the model inferred the spread. Without a price the spread is an assumption.
+
+### Choose the S-curve components
+
+In **Prepayment**, load a saved S-curve or choose a new S-curve method. **Use** switches each effect on for pricing. **Fit** chooses which enabled groups history estimates. Leave Fit unchecked to keep a value fixed. Edits to a loaded model affect the draft only. Save a new named calibration to reuse the changes.
+
+- Turnover sets the base CPR. Seasonality scales turnover using typical or fitted January–December factors.
+- Refinancing adds the incentive response. Its maximum, midpoint and slope fit together. Burnout reduces this response after prior refinancing opportunities. Enabling burnout from zero starts β at 15, an editable assumption.
+- Seasoning ramps both speeds with loan age. Turning it off applies the full response immediately.
+- Monthly CPR can fit turnover and refinancing. It uses fixed seasoning and seasonality and omits burnout from the historical fit. Pricing still uses enabled burnout. Loan-level calibration can estimate all five groups.
+
+Pool Manager and the pool history loader show an animated progress bar while reading data. The database does not provide a completion percentage.
 
 ### Check the S-curve before applying it
 
-The Current inputs label **refinance** identifies the model family. The volatility quote count belongs to rate calibration. To fit borrower behaviour open **Prepayment → Load pool history → Fit S-curve to history** for a saved database pool. At least four completed months with positive opening balance and known incentive are required. For a June 30 valuation the last eligible month is May.
+The Current inputs label **refinance** identifies the model family. The volatility quote count belongs to rate calibration. To fit borrower behaviour open **Prepayment → Calibrate a new model → Historical S-curve · monthly CPR → Load pool history → Fit S-curve to history** for a saved database pool. At least four completed months with positive opening balance and known incentive are required. For a June 30 valuation the last eligible month is May.
 
 - **Refinancing response** shows the starting and fitted curves for fully seasoned loans with neutral seasonality. Vertical lines bracket the observed incentives. The fit is less informative outside that range.
 - **Monthly prepayments** compares realized annualized CPR with predictions using historical incentives, ages and seasonal factors. The historical approximation omits burnout. Dynamic WAC pricing applies the same fitted function separately to each group using its own exposure.
-- **Use this fit in configuration** copies turnover, refinancing maximum, midpoint and slope. Verify these fields before saving. See pages 14–15 of the [frontend guide](docs/QMBS_Frontend_Guide.pdf).
+- **Review fitted S-curve** previews turnover, refinancing maximum, midpoint and slope. Verify these fields before saving. See pages 14–15 of the [frontend guide](docs/QMBS_Frontend_Guide.pdf).
 
 ### Reproduce the scenario comparison
 
@@ -568,7 +602,7 @@ database. If the write fails, the valuation stays on screen with a warning.
 
 1. Open **Saved inputs & results**, search by name, pool ID, model or date, then click **View**.
 2. **Choose analysis** opens the saved configuration. For a completed record, **Run again** repeats the original valuation and compares results. Calibration runs again if enabled. To keep fitted parameters fixed,
-   load the configuration, fit, then freeze the result in Rate model.
+   edit a copy, fit and click **Save and use calibration** in Rate model.
 3. **Duplicate run** creates a configuration without results. **Edit a copy** replaces
    the builder draft. Edit one assumption, save, then run again. Other stored records remain unchanged.
 4. To compare existing records, click **View** on the first and **Compare** on the second.
@@ -597,9 +631,9 @@ FROM pricing_run ORDER BY id DESC LIMIT 25;
 For a generic UMBS 30-year 5.5% pass-through, use the corresponding row on the
 [Mortgage News Daily MBS dashboard](https://www.mortgagenewsdaily.com/mbs).
 Record the delayed quote and timestamp together. For example, 96-24 means 96 + 24/32 = 96.75 per 100.
-In **Relative value**, set the same valuation date, enter the quote under **Trade terms → Market price**
+In the configuration builder, set the same valuation date, enter the quote under **Trade terms → Market price**
 and use an independently estimated **Comparable OAS**. Align the curve, swaption panel and collateral
-with that date. Run the analysis and calculate (fair price − market price) × 32 for the difference in ticks.
+with that date. Save the configuration, run **Implied OAS and relative value** and calculate (fair price − market price) × 32 for the difference in ticks.
 Solving for OAS from that same price and feeding it back into the valuation only checks the spread solver.
 
 A generic TBA is a rough check. For a specific pool, match the CUSIP, current factor, coupon, payment delay,
@@ -611,8 +645,7 @@ can provide a dated reference valuation. Use the individual holding, separate fr
 ### Database workflow
 
 Open [Loan data](http://localhost:5285/data). Keep the same browser tab so the workspace retains the
-current deal. Choose a starting template in **Pricer** before applying a saved version. Loading another
-template later can replace your edits.
+current draft. Choose the pool and valuation date in **Security** before loading market inputs.
 
 | Order | Screen and action | Check before continuing |
 |---|---|---|

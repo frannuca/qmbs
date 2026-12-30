@@ -1,3 +1,4 @@
+@implements IDisposable
 @using Qmbs.Data
 @using Qmbs.Data.Analytics
 @using Qmbs.Data.Storage
@@ -5,6 +6,8 @@
 @code { [CascadingParameter] public Workspace Ws { get; set; } = default!; }
 
 <Card Title="Calibrate the prepayment model to history" Subtitle="Maximum-likelihood fit of the pricer's prepayment model — the same formula the Monte Carlo kernel evaluates — to the cohort's loan-months, grouped by month, note rate and age so that each cell sits at one point of the S-curve. Parameters left unticked keep the pricer's values.">
+    @if (Options == null)
+    {
     <div class="controls">
         <label class="field check"><input type="checkbox" @bind="_turnover" /> turnover</label>
         <label class="field check"><input type="checkbox" @bind="_scurve" /> S-curve (max, midpoint, slope)</label>
@@ -12,6 +15,7 @@
         <label class="field check"><input type="checkbox" @bind="_burnout" /> burnout</label>
         <label class="field check"><input type="checkbox" @bind="_seasonality" /> seasonality</label>
     </div>
+    }
     <div class="controls">
         <label class="field"><span>Prior weight λ <em>(0 = pure likelihood)</em></span><input type="number" step="0.5" min="0" @bind="_prior" /></label>
         <label class="field"><span>Hold out last <em>months</em></span><input type="number" min="0" @bind="_holdout" /></label>
@@ -103,16 +107,19 @@
             {
                 <p>Pricing requires a converged fit with zero incentive lag.</p>
             }
-            <button class="btn primary" disabled="@(_busy || !cal.Converged || cal.IncentiveLagMonths != 0)" @onclick="Apply">Apply calibrated model to draft</button>
-            <span class="muted">Sets turnover, S-curve, ramp, burnout and seasonality of the deal's prepayment model. The pricer starts burnout at zero, so a seasoned pool with burnout fitted will prepay faster at first than the history suggests.</span>
+            <button class="btn primary" disabled="@(_busy || !cal.Converged || cal.IncentiveLagMonths != 0)" @onclick="Apply">@(Reviewed.HasDelegate ? "Review fitted S-curve →" : "Apply calibrated model to draft")</button>
+            <span class="muted">The fit supplies turnover, refinancing response, ramp, burnout and seasonality. Prior refinancing exposure comes from the pricing pool.</span>
         </div>
     }
 </Card>
 
 @code {
+    [Parameter] public EventCallback Reviewed { get; set; }
     [Parameter] public int? Through { get; set; }
     [Parameter, EditorRequired] public CohortFilter Filter { get; set; } = new();
 
+    [Parameter] public CalibrationOptions? Options { get; set; }
+    public void Dispose() => _cts?.Cancel();
     private bool _turnover = true, _scurve = true, _ramp, _burnout, _seasonality, _busy;
     private double _prior = 1;
     private int _holdout = 12, _lag, _ageBucket = 3;
@@ -169,32 +176,37 @@
 
     private async Task Run()
     {
+        Ws.Calibration = null;
         _busy = true;
         _error = null;
         _progress = null;
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
         var filter = Filter;
+        var through = Through;
         string path = Ws.DatabasePath;
         var start = StartModel();
         var cellOptions = new CellOptions { RateBucket = _rateBucketBp / 1e4, AgeBucketMonths = Math.Max(_ageBucket, 1), IncentiveLagMonths = Math.Max(_lag, 0) };
-        var options = new Qmbs.Desk.CalibrationOptions
+        var options = (Options ?? new Qmbs.Desk.CalibrationOptions
         {
             FitTurnover = _turnover, FitSCurve = _scurve, FitRamp = _ramp, FitBurnout = _burnout, FitSeasonality = _seasonality,
+        }) with
+        {
             PriorWeight = Math.Max(_prior, 0), HoldoutMonths = Math.Max(_holdout, 0),
         };
         try
         {
-            Ws.Calibration = await Task.Run(() =>
+            var result = await Task.Run(() =>
             {
                 using var db = LoanDatabase.Open(path, readOnly: true);
-                var cells = PrepaymentCells.Compute(db, filter, null, Through, cellOptions, p =>
+                var cells = PrepaymentCells.Compute(db, filter, null, through, cellOptions, p =>
                 {
                     _progress = p;
                     InvokeAsync(StateHasChanged);
                 }, token);
                 return Qmbs.Desk.PrepaymentCalibrator.Calibrate(cells, start, options) with { IncentiveLagMonths = cellOptions.IncentiveLagMonths };
             });
+            if (!token.IsCancellationRequested) Ws.Calibration = result;
         }
         catch (OperationCanceledException)
         {
@@ -211,7 +223,7 @@
         }
     }
 
-    private void Apply()
+    private async Task Apply()
     {
         if (Ws.Calibration is not { Converged: true, IncentiveLagMonths: 0 } cal) return;
         var m = cal.Model;
@@ -226,6 +238,8 @@
         p.BurnoutBeta = m.BurnoutBeta;
         p.Seasonality = null;
         p.SeasonalityValues = m.Seasonality.ToArray();
+        Ws.SpeedChosen = true;
         Ws.MarkEdited();
+        await Reviewed.InvokeAsync();
     }
 }

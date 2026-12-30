@@ -1,0 +1,103 @@
+@using Qmbs.Prepayment
+<h3>S-curve components</h3>
+<p class="note">Use includes a component in pricing. Uncheck it to switch that effect off.
+    @if (Options != null) { <span>Fit estimates the selected groups from history. Other enabled values stay fixed.</span> }
+</p>
+<div class="controls">
+    @foreach (var name in Names)
+    {
+        <label class="field check">
+            <input type="checkbox" checked="@On(name)" disabled="@Blocked(name)" @onchange="() => Toggle(name)" /> Use @name
+        </label>
+    }
+</div>
+<div class="grid2">
+    <ScaledInput Label="Turnover" Unit="% CPR" Scale="100" Value="P.TurnoverCpr ?? Defaults.TurnoverCpr" Disabled="@(!Turn)" ValueChanged="v => Edit(() => P.TurnoverCpr = v)" />
+    <ScaledInput Label="Refi max" Unit="% CPR" Scale="100" Value="P.RefiMaxCpr ?? Defaults.RefiMaxCpr" Disabled="@(!Refi)" ValueChanged="v => Edit(() => P.RefiMaxCpr = v)" />
+    <ScaledInput Label="Midpoint" Unit="bp" Scale="10000" Value="P.RefiMidpoint ?? Defaults.RefiMidpoint" Disabled="@(!Refi)" ValueChanged="v => Edit(() => P.RefiMidpoint = v)" />
+    <ScaledInput Label="Slope" Value="P.RefiSlope ?? Defaults.RefiSlope" Disabled="@(!Refi)" ValueChanged="v => Edit(() => P.RefiSlope = v)" />
+    <ScaledInput Label="Seasoning ramp" Unit="months" Value="P.RampMonths ?? Defaults.RampMonths" Disabled="@(!On(Ramp))" ValueChanged="v => Edit(() => P.RampMonths = v)" />
+    <ScaledInput Label="Burnout β" Value="P.BurnoutBeta ?? Defaults.BurnoutBeta" Disabled="@(!On(Burn))" ValueChanged="v => Edit(() => P.BurnoutBeta = v)" />
+</div>
+<p class="note">Seasoning scales both speeds as loans age. Burnout reduces refinancing after prior opportunities. Seasonality scales turnover.</p>
+@if (On(Season))
+{
+    <p>Seasonality · @(P.SeasonalityValues == null ? "Typical" : "Calibrated") · Jan–Dec
+        @string.Join(" · ", (P.SeasonalityValues ?? RefinanceModel.TypicalSeasonality).Select(v => v.ToString("0.###")))</p>
+}
+@if (Options is { } o)
+{
+    <div class="controls">
+        @foreach (var name in Names)
+        {
+            <label class="field check">
+                <input type="checkbox" disabled="@(!CanFit(name))" checked="@(CanFit(name) && Selected(o, name))"
+                       @onchange="e => Select(name, e.Value is true)" /> Fit @name
+            </label>
+        }
+    </div>
+    <p class="note">Refinancing fits the maximum, midpoint and slope together.
+        @if (!LoanLevel) { <span>Monthly CPR uses fixed seasoning and seasonal factors. Burnout applies only during pricing. Choose loan-level fitting to estimate these effects.</span> }
+    </p>
+}
+@code {
+    [Parameter, EditorRequired] public PrepaymentDto P { get; set; } = default!;
+    [Parameter] public CalibrationOptions? Options { get; set; }
+    [Parameter] public bool LoanLevel { get; set; }
+    [Parameter] public EventCallback<CalibrationOptions> OptionsChanged { get; set; }
+    [Parameter] public EventCallback Changed { get; set; }
+    private const string Base = "turnover", Curve = "refinancing", Ramp = "seasoning", Burn = "burnout", Season = "seasonality";
+    private static readonly string[] Names = [Base, Curve, Ramp, Burn, Season];
+    private static readonly RefinanceModel Defaults = new();
+    private readonly Dictionary<string, double> previous = new();
+    private double[]? factors;
+    private bool Turn => P.TurnoverCpr != 0;
+    private bool Refi => P.RefiMaxCpr != 0;
+    private bool Blocked(string name) => name == Burn && !Refi || name == Season && !Turn;
+    private bool On(string name) => !Blocked(name) && (name switch
+    {
+        Base => Turn, Curve => Refi, Ramp => P.RampMonths != 0, Burn => (P.BurnoutBeta ?? 0) != 0,
+        _ => P.SeasonalityValues?.Any(v => v != 1) ?? P.Seasonality == "typical"
+    });
+    private bool CanFit(string name) => On(name) && (LoanLevel || name is Base or Curve);
+    private Task Toggle(string name) => Edit(() =>
+    {
+        double Switch(double value, double fallback)
+        {
+            if (value == 0) return previous.GetValueOrDefault(name, fallback);
+            previous[name] = value;
+            return 0;
+        }
+        switch (name)
+        {
+            case Base: P.TurnoverCpr = Switch(P.TurnoverCpr ?? Defaults.TurnoverCpr, Defaults.TurnoverCpr); break;
+            case Curve: P.RefiMaxCpr = Switch(P.RefiMaxCpr ?? Defaults.RefiMaxCpr, Defaults.RefiMaxCpr); break;
+            case Ramp: P.RampMonths = Switch(P.RampMonths ?? Defaults.RampMonths, Defaults.RampMonths); break;
+            case Burn: P.BurnoutBeta = Switch(P.BurnoutBeta ?? 0, 15); break;
+            case Season:
+                if (On(Season)) { factors = P.SeasonalityValues; P.SeasonalityValues = null; P.Seasonality = null; }
+                else { P.SeasonalityValues = factors; P.Seasonality = factors == null ? "typical" : null; }
+                break;
+        }
+    });
+    private static bool Selected(CalibrationOptions o, string name) => name switch
+    {
+        Base => o.FitTurnover, Curve => o.FitSCurve, Ramp => o.FitRamp, Burn => o.FitBurnout, _ => o.FitSeasonality
+    };
+    private static CalibrationOptions Set(CalibrationOptions o, string name, bool value) => name switch
+    {
+        Base => o with { FitTurnover = value }, Curve => o with { FitSCurve = value },
+        Ramp => o with { FitRamp = value }, Burn => o with { FitBurnout = value }, _ => o with { FitSeasonality = value }
+    };
+    private Task Select(string name, bool value) => OptionsChanged.InvokeAsync(Set(Options!, name, value));
+    private async Task Edit(Action change)
+    {
+        change();
+        if (Options is { } o)
+        {
+            foreach (var name in Names.Where(n => !CanFit(n))) o = Set(o, name, false);
+            await OptionsChanged.InvokeAsync(o);
+        }
+        else await Changed.InvokeAsync();
+    }
+}

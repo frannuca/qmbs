@@ -11,9 +11,10 @@
         var ready = (panel.Rolling == null || panel.QuoteDate == Ws.Dto.ValuationDate) && !(panel.QuoteDate > Ws.Dto.ValuationDate) && coverage is { Nodes: > 0 } c && c.Nodes == count &&
             (panel.Mode.ToLowerInvariant() switch { "all" => c.SupportsFull, "kappasigma" => c.Nodes >= 2, _ => true });
         var modelName = Rate.Type == "g2pp" ? "G2++" : "Hull–White 1F";
-        <h3>3 · Fit the model</h3>
+
         <button class="btn primary" @onclick="Preview" disabled="@(Busy || !ready)">@(Busy ? "Fitting…" : $"Fit {modelName} to {count} {(count == 1 ? "quote" : "quotes")}")</button>
-        <p class="note">Fit @parameters. @(OnFit.HasDelegate ? "A successful fit saves this step and unlocks Next." : "") Pricing refits unless you freeze the result.</p>
+        @if (!ready) { <p class="alert warn">Return to Quotes or Model and check the dates, distinct nodes and selected parameters.</p> }
+        <p class="note">Fit @parameters against the selected curve and quotes. Review errors before saving.</p>
         @if (CurrentFit is { } f)
         {
             <p role="status"><strong>Fit complete</strong> · κ @Fmt.Num(f.Kappa, 5) · σ @Fmt.Bp(f.Sigma, 2) bp
@@ -42,30 +43,18 @@
                 <p class="alert warn">Correlation is near the ±0.99 calibration limit. The two factors may offset each other. Inspect quote errors and compare a κ and σ fit before using these parameters.</p>
             }
             <p class="note">RMSE is the typical difference between model and quoted volatility in basis points.</p>
-            <button class="btn" @onclick="Freeze">Freeze fitted values and edit</button>
-        }
-    }
-    else
-    {
-        <p>Fixed parameters. Pricing uses the values above without refitting.</p>
-        @if (Ws.SavedPanel is { } saved && saved.Model == Rate && Rate.Type != "vasicekToy")
-        {
-            <button class="btn" @onclick="Restore">Restore @saved.Panel.Swaptions.Count quotes for fitting</button>
         }
     }
     @if (Error is not null && Stamp == DealTemplates.ToJson(Ws.Dto)) { <p class="error">@Error</p> }
 </div>
 @code {
     [Parameter, EditorRequired] public RateModelDto Rate { get; set; } = default!;
-    [Parameter] public EventCallback OnFit { get; set; }
+    [Parameter] public EventCallback Fitted { get; set; }
     private bool Busy;
     private string? Error, Stamp;
 
-    /// <summary>The fit for the request as it stands now (the guided analysis's Save runs the same fit).</summary>
     private HullWhiteCalibration? CurrentFit => Ws.RateFit is { } r && r.Stamp == DealTemplates.ToJson(Ws.Dto) ? r.Fit : null;
-    private HullWhiteCalibration? Fit => CurrentFit;
 
-    /// <summary>Fits the rate model to the request's swaption quotes; shared with the guided analysis's Save step.</summary>
     public static async Task<HullWhiteCalibration?> FitAsync(Workspace ws)
     {
         var dto = DealTemplates.Clone(ws.Dto);
@@ -89,30 +78,10 @@
         try
         {
             Stamp = DealTemplates.ToJson(Ws.Dto);
-            if (OnFit.HasDelegate) await OnFit.InvokeAsync();
-            else await FitAsync(Ws);
+            if (await FitAsync(Ws) != null && CurrentFit != null) await Fitted.InvokeAsync();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
         finally { Busy = false; }
     }
 
-    private void Freeze()
-    {
-        if (Fit is not { } f || Rate.Calibrate is null) return;
-        Ws.SavedPanel = (Rate, Rate.Calibrate);
-        Rate.Kappa = f.Kappa;
-        Rate.Sigma = f.Sigma;
-        Rate.B = f.B ?? Rate.B;
-        Rate.Eta = f.Eta ?? Rate.Eta;
-        Rate.Rho = f.Rho ?? Rate.Rho;
-        Rate.Calibrate = null;
-        Ws.MarkEdited();
-    }
-
-    private void Restore()
-    {
-        Rate.Calibrate = Ws.SavedPanel!.Value.Panel;
-        if (Rate.Type != "g2pp" && Rate.Calibrate.Mode == "all") Rate.Calibrate.Mode = "kappaSigma";
-        Ws.MarkEdited();
-    }
 }

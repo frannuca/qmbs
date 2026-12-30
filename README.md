@@ -10,7 +10,7 @@ rebuild with `scripts/docs.sh`).
 
 ## Frontend guide
 
-[Follow the six-step pricing example](docs/QMBS_Frontend_Guide.pdf) from a 100-16 offer to implied OAS and dollar edge. Page 8 covers DTCC lookback and pages 9–10 compare static and dynamic WAC and show how to set up borrower groups in Pool manager. Open the PDF from the sidebar or use the link in each step’s Methodology panel. Rebuild with `scripts/frontend-guide.sh` after updating the screenshots in `docs/latex/frontend/`.
+Start with [the current builder workflow](run.md#build-once-and-run-several-analyses). The builder starts without a pool or curve. The [older illustrated pricing example](docs/QMBS_Frontend_Guide.pdf) goes from a 100-16 offer to implied OAS and dollar edge. Page 8 covers DTCC lookback and pages 9–10 compare static and dynamic WAC and show how to set up borrower groups in Pool manager. Open the PDF from the sidebar or use the link in each step’s Methodology panel. Rebuild with `scripts/frontend-guide.sh` after updating the screenshots in `docs/latex/frontend/`.
 
 ## Learn the methodology
 
@@ -18,7 +18,7 @@ Follow the [eight-stage learning plan](docs/METHODOLOGY.md) from a single mortga
 
 ## Compare the rate models
 
-Open **Pricer**, choose `umbs30_g2_synthetic` and press **Price**. Check **Vol calibration** for five-parameter recovery. Switch to Hull–White 1F and use **Swaption quote source → Synthetic · model test → Generate and use 20 test quotes** for a separate one-factor recovery test. To compare models on the same observations, keep the grid fixed and apply the same curve and valuation date.
+Open **Short rates → Calibrate a new model**, load a yield curve and choose **Synthetic · model test**. Generate G2++ quotes, click **Next · Model**, select G2++ and fit all five parameters. Check the fitted surface and errors. Switch to Hull–White 1F and use **Swaption quote source → Synthetic · model test → Generate and use 20 test quotes** for a separate one-factor recovery test. To compare models on the same observations, keep the grid fixed and apply the same curve and valuation date.
 
 Under **Loan data → USD swaption calibration**, select **CME Swap Data Repository · CSV or ZIP**. The report defaults to the valuation date capped at today (UTC). Click **Download rates report**, then **Choose CSV or ZIP to preview**. Save eligible paired-trade estimates or import a dated JSON snapshot. For newer quotes set `Qmbs__SwaptionFeed` to your direct HTTPS JSON endpoint before starting the server. **Update from feed** saves a snapshot. **Use in Pricer** applies it to the current request. Align the curve and valuation date and reprice.
 
@@ -55,7 +55,7 @@ the CLI in process. Each session has one working ticket. Successful guided and P
 
 | Page | What a trader gets |
 |---|---|
-| Build configuration | Select the pool, curve, rate model and prepayment assumptions. Apply the S-curve and save simulation, trade and risk inputs to SQLite. |
+| Build configuration | Select a pool and curve. For rates and prepayment, load an existing calibration or create one with **Save and use calibration**. Save the resulting pricing configuration with simulation, trade and risk inputs in SQLite. |
 | Run analysis | Select a saved configuration. Run fair value, relative value with implied OAS, rate risk, prepayment risk or hedging. Open detailed reports from the result. |
 | Calibrations | Prepare named yield curves, swaption quotes, short-rate models and prepayment curves independently. [Load them by step or remove selected versions](run.md#named-calibrations-and-configuration-flow). |
 | Pool manager | Inspect loan and PMMS coverage, build automatic or manual borrower groups, and save pool revisions. |

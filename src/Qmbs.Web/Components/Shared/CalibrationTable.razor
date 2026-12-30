@@ -99,7 +99,7 @@
             if (Database != Ws.DatabasePath) throw new InvalidOperationException("Database changed. Refresh the list.");
             var dto = Ws.Dto;
             if (row.Entry is { } entry)
-                CalibrationInput.Load(Database, entry, dto.ValuationDate).Apply(dto);
+                Ws.ApplyCalibration(CalibrationInput.Load(Database, entry, dto.ValuationDate));
             else if (row.Archive?.Surface is { } bytes)
             {
                 var surface = SwaptionSurface.Parse(bytes);
@@ -120,7 +120,6 @@
             if (Scope != CalibrationKind.Speeds)
             {
                 Ws.RateFit = null;
-                Ws.SavedPanel = null;
             }
             Ws.MarkEdited();
             await Loaded.InvokeAsync();

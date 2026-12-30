@@ -288,7 +288,10 @@ public sealed class DataTests : IDisposable
         var speed = rows.Single(r => r.Id == speeds);
         Assert.Throws<ArgumentException>(() => CalibrationInput.Load(DbPath, speed, date.AddDays(-1)));
         CalibrationInput.Load(DbPath, speed, date).Apply(target);
-        CalibrationInput.Load(DbPath, rows.Single(r => r.Id == rates), date).Apply(target);
+        var savedRate = CalibrationInput.Load(DbPath, rows.Single(r => r.Id == rates), date);
+        Assert.Equal(panel.Swaptions.Count, savedRate.FitPanel!.Swaptions.Count);
+        Assert.Equal(fit.ModelVols.ToArray(), savedRate.SavedFit!.ModelVols.ToArray());
+        savedRate.Apply(target);
         Assert.Equal(fit.Sigma, target.Market.RateModel.Sigma);
         Assert.Null(target.Market.RateModel.Calibrate);
         Assert.Equal(.03, target.Market.Curve.FlatRate);

@@ -4,8 +4,8 @@
 <PageTitle>Run analysis · qmbs</PageTitle>
 <div class="guide">
 <div class="page-head"><h1>Run analysis</h1>
-<p>Choose a saved configuration. Each run saves a separate result and keeps your builder draft intact.</p></div>
-<fieldset class="ticket" disabled="@Ws.Busy">
+<p>Choose a saved configuration. Select one or more calculations. Each result is saved separately against the same configuration.</p></div>
+<fieldset class="ticket" disabled="@(Running || Ws.Busy)">
 <Card Title="Saved configuration">
 <div class="controls">
 <label class="field" style="flex:1"><span>Configuration</span>
@@ -36,50 +36,109 @@
     }
     else
     {
-    <h2>Analysis mode</h2>
-    <div class="guide-options">
-    @foreach (var item in Modes)
-    {
-        <button class="guide-choice" aria-pressed="@(Mode == item.Key ? "true" : "false")" @onclick="() => Choose(item.Key)">
-            <span>@item.Title</span><strong>@item.Question</strong><small>@item.Output</small>
-        </button>
-    }
-    </div>
-    @if (Mode is { } question)
-    {
-        <GuideMethod Step="5" Question="question" />
-        @if (Blocked is { } reason) { <p class="alert warn">@reason</p> }
-        <button class="btn primary" disabled="@(Ws.Busy || Blocked != null)" @onclick="Run">@(Ws.Busy ? "Running…" : "Run " + Modes.Single(m => m.Key == question).Title)</button>
-        @if (Result is { } result)
-        {
-            <TradeOutput Result="result" Question="question" />
+        <Card Title="Calculations">
             <div class="controls">
-                <a href="pricer">Valuation details</a><a href="runs">History</a><a href="risk">Risk &amp; scenarios</a><a href="paths">Simulation paths</a>
+                <button class="btn small" @onclick="() => SelectAll(true)">Select all available</button>
+                <button class="btn small" @onclick="() => SelectAll(false)">Clear selection</button>
+                <span>@Chosen.Count selected</span>
+            </div>
+            @foreach (var item in Modes)
+            {
+                var reason = Blocked(item.Key);
+                <div class="analysis-row">
+                    <label>
+                        <input type="checkbox" disabled="@(reason != null)" checked="@Chosen.Contains(item.Key)"
+                               @onchange="e => Toggle(item.Key, e.Value is true)" />
+                        <b>@item.Title</b>
+                    </label>
+                    <div>@item.Output
+                        @if (reason != null) { <div class="note">@reason</div> }
+                        else
+                        {
+                            <details><summary>Methodology</summary><GuideMethod Step="5" Question="item.Key" /></details>
+                        }
+                    </div>
+                </div>
+            }
+            <label class="field check">
+                <input type="checkbox" @bind="ShowPaths" />
+                Monte Carlo paths, 5th–95th percentile bands and P&amp;L distribution
+            </label>
+            <p class="note">Adds one simulation using the last successful calculation's settings. Path charts are session-only.</p>
+            <button class="btn primary" disabled="@(Running || Ws.Busy || Chosen.Count == 0)" @onclick="Run">@(Running ? "Running…" : $"Run selected ({Chosen.Count})")</button>
+            @if (Running)
+            {
+                <div role="status" class="progress-block">
+                    @Current · @Completed of @Chosen.Count completed
+                    @if (Completed == Chosen.Count)
+                    {
+                        <progress aria-label="Simulating paths" style="width:100%"></progress>
+                    }
+                    else
+                    {
+                        <progress aria-label="Calculations completed" max="@Chosen.Count" value="@Completed" style="width:100%"></progress>
+                    }
+                </div>
+            }
+        </Card>
+        @foreach (var item in Modes)
+        {
+            @if (Results.TryGetValue(item.Key, out var outcome))
+            {
+                <section @key="item.Key">
+                    <h2>@item.Title</h2>
+                    @if (outcome.Message != null) { <p class="alert warn">@outcome.Message</p> }
+                    @if (outcome.Result is { } result)
+                    {
+                        @if (outcome.Id.HasValue) { <p class="note">Saved result #@outcome.Id</p> }
+                        <TradeOutput Result="result" Question="item.Key" />
+                    }
+                </section>
+            }
+        }
+        @if (!Running && Results.Values.Any(r => r.Result != null))
+        {
+            @if (ShowPaths && Paths is { } paths && PathDeal is { } deal)
+            {
+                <h2>Monte Carlo paths</h2>
+                <p>@Current · @Fmt.Bp(deal.Quoted.Single().Oas, 1) bp OAS</p>
+                var request = Selected.Inputs.Request;
+                var entry = request.MarketPrices?.TryGetValue(request.Collateral.Id, out var quote) == true ? quote : (double?)null;
+                <PathResults Position="Defaults.Position" EntryPrice="entry" Analysis="paths" Deal="deal" Years="@((paths.Months + 11) / 12)" />
+            }
+            <p>Open <a href="runs">Saved inputs &amp; results</a> for individual runs. Detail views use the last successful calculation.</p>
+            <div class="controls">
+                <a href="pricer">Valuation details</a><a href="risk">Risk &amp; scenarios</a><a href="paths">Simulation paths</a>
                 <a href="yield">Price / yield</a><a href="stack">Coupon stack</a><a href="hedge">Hedging</a>
             </div>
         }
-    }
     }
 }
 </fieldset>
 </div>
 @code {
-    private static readonly (TradeQuestion Key, string Title, string Question, string Output)[] Modes =
+    private static readonly (TradeQuestion Key, string Title, string Output)[] Modes =
     [
-        (TradeQuestion.FairValue, "Fair value", "What is this MBS worth?", "Price per 100 and dollar value at your assumed OAS."),
-        (TradeQuestion.RelativeValue, "Relative value", "Is the dealer offer cheap or expensive?", "Compare implied OAS and price with your benchmark spread."),
-        (TradeQuestion.Rates, "Interest rate risk", "What if rates move?", "Reprice up and down the curve and compare dollar P&L."),
-        (TradeQuestion.Prepayments, "Prepayment risk", "What if borrowers refinance faster?", "Stress prepayment speeds and compare CPR and price."),
-        (TradeQuestion.Hedge, "Hedging", "How can I hedge this position?", "Estimate DV01 and size a swap hedge by tenor.")
+        (TradeQuestion.FairValue, "Fair value at benchmark OAS", "Price per 100, position value and Monte Carlo standard error."),
+        (TradeQuestion.RelativeValue, "Implied OAS and relative value", "Market-implied spread, spread differential and dollar edge versus the offer."),
+        (TradeQuestion.Rates, "Parallel rate shocks", "Repriced cash flows, price and position P&L for up and down curve shifts."),
+        (TradeQuestion.Prepayments, "Prepayment speed sensitivity", "One-year CPR, price and P&L under slower and faster prepayments."),
+        (TradeQuestion.Hedge, "DV01 and key-rate hedging", "Dollar duration, key-rate exposures and swap hedge notionals by tenor.")
     ];
     [SupplyParameterFromQuery] public long? Id { get; set; }
     private List<RunSummary> Rows = [];
     private PricingRun? Selected;
-    private TradeQuestion? Mode;
-    private TradeResult? Result;
+    private readonly HashSet<TradeQuestion> Chosen = [];
+    private readonly Dictionary<TradeQuestion, (TradeResult? Result, long? Id, string? Message)> Results = [];
+    private bool ShowPaths = true;
+    private PathAnalysis? Paths;
+    private PricedDeal? PathDeal;
+    private bool Running;
+    private int Completed => Results.Count;
+    private string? Current;
     private string? Error;
     private TradeAnalysis Defaults => Selected!.Inputs.ScenarioDefaults ?? Selected.Inputs.Analysis ?? new(TradeQuestion.FairValue);
-    private string? Blocked => Mode switch
+    private string? Blocked(TradeQuestion mode) => mode switch
     {
         TradeQuestion.RelativeValue when Selected!.Inputs.Request.MarketPrices?.GetValueOrDefault(Selected.Inputs.Request.Collateral.Id) is not > 0 =>
             "Edit a copy and add a market price in step 5 for implied OAS.",
@@ -91,7 +150,8 @@
     {
         Selected = null;
         Error = null;
-        Choose(null);
+        Chosen.Clear();
+        Results.Clear();
         try
         {
             Rows = PricingRun.Search(Ws.DatabasePath, "", 0, -1, configurationsOnly: true);
@@ -100,12 +160,25 @@
             var saved = PricingRun.Load(Ws.DatabasePath, Id.Value);
 
             Selected = saved;
+            Chosen.Add(TradeQuestion.FairValue);
         }
         catch (Exception e) when (e is not OutOfMemoryException) { Error = e.Message; }
     }
     private void Select(ChangeEventArgs e) => Nav.NavigateTo(long.TryParse(e.Value?.ToString(), out long id) ? $"analysis?id={id}" : "analysis");
     private void Edit() { Ws.LoadRun(Selected!); Nav.NavigateTo("/"); }
-    private void Choose(TradeQuestion? mode) { Mode = mode; Result = null; }
+    private void SelectAll(bool include)
+    {
+        Results.Clear();
+        Chosen.Clear();
+        ShowPaths = include;
+        if (include) Chosen.UnionWith(Modes.Where(m => Blocked(m.Key) == null).Select(m => m.Key));
+    }
+    private void Toggle(TradeQuestion mode, bool include)
+    {
+        Results.Clear();
+        if (include && Blocked(mode) == null) Chosen.Add(mode);
+        else Chosen.Remove(mode);
+    }
     private async Task Full()
     {
         await Ws.AnalyzeSavedAsync(Selected!, Id!.Value, null);
@@ -113,10 +186,37 @@
     }
     private async Task Run()
     {
-        var saved = Selected;
-        var mode = Mode;
-        Result = null;
-        await Ws.AnalyzeSavedAsync(saved!, Id!.Value, Defaults with { Question = mode!.Value });
-        if (Ws.Error == null && Selected == saved && Mode == mode) Result = Ws.GuidedResult;
+        if (Running || Ws.Busy || Selected is not { } saved || Id is not long id) return;
+        var defaults = Defaults;
+        var queue = Modes.Where(m => Chosen.Contains(m.Key) && Blocked(m.Key) == null).ToArray();
+        Results.Clear();
+        Paths = null;
+        PathDeal = null;
+        Running = true;
+        try
+        {
+            foreach (var item in queue)
+            {
+                Current = item.Title;
+                StateHasChanged();
+                await Ws.AnalyzeSavedAsync(saved, id, defaults with { Question = item.Key });
+                if (!ReferenceEquals(Selected, saved)) break;
+                Results[item.Key] = Ws.Error == null
+                    ? (Ws.GuidedResult, Ws.ArchivedId, Ws.ArchiveWarning)
+                    : (null, null, Ws.Error);
+            }
+            if (ShowPaths && ReferenceEquals(Selected, saved) && Results.Values.Any(r => r.Result != null))
+            {
+                Current = "Simulating Monte Carlo paths";
+                StateHasChanged();
+                if (await Ws.RunAsync("paths", (desk, deal) => desk.Paths(deal)))
+                {
+                    Paths = Ws.Result<PathAnalysis>("paths");
+                    PathDeal = Ws.Deal;
+                    Current = Modes.Last(m => Results.TryGetValue(m.Key, out var r) && r.Result != null).Title;
+                }
+            }
+        }
+        finally { Running = false; }
     }
 }

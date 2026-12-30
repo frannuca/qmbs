@@ -1,0 +1,54 @@
+@using Qmbs.Models
+@using Qmbs.MarketData
+
+@if (Error != null) { <p class="note">@Error</p> }
+@if (Series.Count > 0)
+{
+    <Chart Title="ATM swaption volatility · current curve" Series="Series" XLabel="Option expiry (years)" YLabel="Normal volatility (bp)" />
+    <p class="note">Each line represents a swap tenor. Values use the current model parameters and yield curve.</p>
+}
+@if (Ws.LoadedRates is { FitPanel: { Swaptions.Count: > 0 } panel, SavedFit: { } fit } saved
+    && ReferenceEquals(saved.Rates, Ws.Dto.Market.RateModel) && panel.Swaptions.Count == fit.ModelVols.Count)
+{
+    <h3>Original calibration · RMSE @Fmt.Num(fit.RmseBp, 3) bp</h3>
+    <p class="note">@panel.Source @panel.QuoteDate · @panel.Swaptions.Count quotes. This snapshot stays fixed when you edit the draft.</p>
+    <VolatilityFit @key="fit" Panel="panel" Fit="fit" ModelName="Saved fit" />
+}
+
+@code {
+    [CascadingParameter] public Workspace Ws { get; set; } = default!;
+    private string? Stamp, Error;
+    private readonly List<ChartSeries> Series = [];
+    protected override void OnParametersSet()
+    {
+        var stamp = DealTemplates.ToJson(Ws.Dto);
+        if (stamp == Stamp) return;
+        Stamp = stamp;
+        Series.Clear();
+        Error = null;
+        try
+        {
+            var dto = DealTemplates.Clone(Ws.Dto);
+            var panel = dto.Market.RateModel.Calibrate;
+            dto.Market.RateModel.Calibrate = null;
+            var model = RequestMapper.BuildRateModel(dto, RequestMapper.BuildCurve(dto)).Model;
+            if (panel != null) Error = "Preview uses starting parameters before the pricing-time fit.";
+            double[] expiries = [1, 2, 3, 5, 7, 10, 15, 20];
+            foreach (int tenor in new[] { 2, 5, 10 })
+            {
+                double Vol(double expiry)
+                {
+                    var q = new SwaptionQuote(expiry, tenor, 0);
+                    return 10000 * (model switch
+                    {
+                        HullWhiteModel hw => HullWhiteCalibrator.ModelAtmVol(hw, q),
+                        G2Model g2 => G2Calibration.ModelAtmVol(g2, q),
+                        _ => throw new InvalidOperationException("Swaption preview requires Hull–White or G2++.")
+                    });
+                }
+                Series.Add(new ChartSeries($"{tenor}Y swap", expiries, expiries.Select(Vol).ToArray(), $"var(--s{Series.Count + 1})") { Markers = true });
+            }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { Series.Clear(); Error = e.Message; }
+    }
+}

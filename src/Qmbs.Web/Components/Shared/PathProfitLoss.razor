@@ -1,0 +1,37 @@
+<Card Title="Discounted P&amp;L distribution · USD" Subtitle="@($"{Analysis.Security} · long position · full remaining life")">
+    <div class="controls">
+        <ScaledInput Label="Entry price" Unit="per 100" Value="Entry" ValueChanged="v => Entry = v ?? Entry" />
+        <ScaledInput Label="Long face" Unit="USD" Value="Size" ValueChanged="v => Size = v ?? Size" />
+        <button class="btn small" @onclick="Reset">Reset to @(Quote.HasValue ? "market price" : "model price")</button>
+    </div>
+    @if (Entry >= 0 && Size > 0 && double.IsFinite(Entry) && double.IsFinite(Size))
+    {
+        var pnl = PathStatistics.ProfitLoss(Analysis.PathPrices, Entry, Size);
+        var h = pnl.Distribution;
+        var x = Enumerable.Range(0, h.Counts.Length).Select(i => (h.Edges[i] + h.Edges[i + 1]) / 2).ToArray();
+        var bars = new ChartSeries("Simulated paths", x, h.Counts.Select(n => (double)n).ToArray(), "var(--s1)", SeriesKind.Bars);
+        <Chart Title="Lifetime P&amp;L" Series="@(new[] { bars })" XLabel="Discounted P&amp;L (USD)" YLabel="Paths" Markers="[0]" />
+        <div class="tiles">
+            <Tile Label="Loss frequency" Value="@Fmt.Pct(pnl.LossFraction, 2)" Sub="Paths below entry cost" />
+            <Tile Label="Mean P&amp;L" Value="@Fmt.Signed(pnl.Mean, 2)" />
+            <Tile Label="Median P&amp;L" Value="@Fmt.Signed(pnl.Median, 2)" />
+            <Tile Label="5th percentile" Value="@Fmt.Signed(pnl.P05, 2)" />
+            <Tile Label="95th percentile" Value="@Fmt.Signed(pnl.P95, 2)" />
+            <Tile Label="Worst 5% · mean P&amp;L" Value="@Fmt.Signed(pnl.WorstFivePercentMean, 2)" />
+        </div>
+        <p class="note">Each path uses (discounted cash flows per 100 − entry price) × face / 100. Negative values are losses.
+            These frequencies reflect pricing simulations at fixed OAS. They exclude funding and hedges and do not estimate daily trading VaR.
+            Changing the entry price leaves the simulated cash flows and spread unchanged.</p>
+    }
+    else { <p class="alert warn">Enter a nonnegative price and positive face.</p> }
+</Card>
+
+@code {
+    [Parameter, EditorRequired] public PathAnalysis Analysis { get; set; } = default!;
+    [Parameter] public double Face { get; set; }
+    [Parameter] public double? Quote { get; set; }
+    [Parameter] public double ModelPrice { get; set; }
+    private double Entry, Size;
+    protected override void OnInitialized() => Reset();
+    private void Reset() { Entry = Quote ?? ModelPrice; Size = Face; }
+}

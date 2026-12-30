@@ -48,7 +48,7 @@
                         @foreach (var k in h.KeyRates)
                         {
                             <tr>
-                                <td>@k.Key</td>
+                                <td>@Hedging.TenorLabel(k.Tenor)</td>
                                 <td>@Fmt.Num(sec.KeyRateDurations?.GetValueOrDefault(k.Key))</td>
                                 <td>@Fmt.Money(k.Kr01)</td>
                                 <td>@Fmt.Money(k.SwapDv01 * 1e6)</td>

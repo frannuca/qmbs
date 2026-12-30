@@ -48,7 +48,7 @@ public partial class Pools
         ClearRemoval();
         if (e.Value is true) CheckedPools.UnionWith(Filtered.Select(row => row.Pool.Id));
     }
-    private void RemoveSelected()
+    private async Task RemoveSelected()
     {
         if (Removal is not { Count: > 0 } rows) return;
         Confirmation = null;
@@ -57,7 +57,7 @@ public partial class Pools
             if (CataloguePath != Ws.DatabasePath) throw new InvalidOperationException("Database changed. Reload the catalogue.");
             using (var db = LoanDatabase.Open(CataloguePath))
                 db.RemovePools(rows.Select(r => (r.Pool.Id, r.Revision)));
-            Reload();
+            await Reload();
             if (Error == null) Confirmation = $"Removed {rows.Count} pool(s) and all their revisions.";
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; ClearRemoval(); }
@@ -80,17 +80,19 @@ public partial class Pools
     private static string Download(PoolSnapshot s) =>
         "data:application/json;charset=utf-8," + Uri.EscapeDataString(JsonSerializer.Serialize(s.Definition, RequestDto.JsonOptions));
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
 
-        Reload();
+        await Reload();
         if (Copy && Error is null) FromTicket();
         else if (DynamicSetup && Error is null) NewDynamic();
     }
 
-    private void Reload()
+    private bool LoadingPools;
+    private async Task Reload()
     {
         ClearRemoval();
+        LoadingPools = true;
         CataloguePath = Ws.DatabasePath;
         Error = null;
         try
@@ -98,12 +100,17 @@ public partial class Pools
             Rows = [];
             if (File.Exists(Ws.DatabasePath))
             {
-                using var db = LoanDatabase.Open(Ws.DatabasePath, readOnly: true);
-                Rows = PoolSnapshot.List(db);
+                var path = CataloguePath;
+                Rows = await Task.Run(() =>
+                {
+                    using var db = LoanDatabase.Open(path, readOnly: true);
+                    return PoolSnapshot.List(db);
+                });
             }
             Select(Rows.FirstOrDefault(s => s.Pool.Id == Selected?.Pool.Id) ?? Rows.FirstOrDefault());
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+        finally { LoadingPools = false; }
     }
 
     private void Select(PoolSnapshot? s)
@@ -286,7 +293,7 @@ public partial class Pools
             var saved = Selected;
             Search = "";
             Cancel();
-            Reload();
+            await Reload();
             if (Error is null && !Rows.Any(s => s.Pool.Id == saved.Pool.Id && s.Revision == saved.Revision))
                 Error = "Could not confirm the saved revision. Check the selected SQLite file and reload.";
             if (Error is null)

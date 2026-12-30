@@ -18,6 +18,9 @@
                 <Tile Label="@($"{t}Y zero")" Value="@Fmt.Pct(curve.ZeroRate(t), 3)" />
             }
         </div>
+        var terms = Enumerable.Range(1, 120).Select(i => i / 4d).ToArray();
+        <Chart Title="Zero curve" Series="@([new ChartSeries("Zero rate", terms, terms.Select(t => 100 * curve.ZeroRate(t)).ToArray(), "var(--s1)")])"
+               XLabel="Maturity (years)" YLabel="Zero rate (%)" />
     }
     @if (Snapshot is { } snap)
     {
@@ -33,9 +36,9 @@
     private IDiscountCurve? PreviewCurve;
     private string? Error, Stamp;
 
-    protected override void OnInitialized()
+    protected override void OnParametersSet()
     {
-        if (Ws.Dto.Market.Curve.FromDatabase == "treasury") Preview();
+        if (Ws.HasCurve && Stamp != DealTemplates.ToJson(Ws.Dto)) Preview();
     }
 
     private void Preview()

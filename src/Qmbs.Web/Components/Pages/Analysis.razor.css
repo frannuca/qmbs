@@ -1,0 +1,14 @@
+.analysis-row {
+    display: grid;
+    grid-template-columns: minmax(15rem, 35%) 1fr;
+    gap: .6rem 1rem;
+    padding: 1rem 0;
+    border-top: 1px solid var(--line);
+}
+.analysis-row label { display: flex; align-items: baseline; gap: .65rem; cursor: pointer; }
+.analysis-row label:has(:disabled) { color: var(--ink-2); cursor: default; }
+.analysis-row input { accent-color: var(--accent); }
+.analysis-row summary { cursor: pointer; color: var(--accent); margin-top: .4rem; font-size: .85rem; }
+@media (max-width: 760px) {
+    .analysis-row { grid-template-columns: 1fr; }
+}
