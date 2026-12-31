@@ -310,7 +310,7 @@ else
 
     private RenderFragment<PoolSnapshot> Summary => s => @<div>
         <div class="tiles">
-            <Tile Label="Current face · USD" Value="@Fmt.Money(s.Pool.Balance)" />
+            <Tile Label="Current face · USD" Value="@Fmt.Money(s.Pool.Balance)" Hint="@Fmt.Num(s.Pool.Balance, 2)" />
             <Tile Label="Investor coupon" Value="@Fmt.Pct(s.Pool.NetCoupon, 3)" />
             <Tile Label="WAC" Value="@Fmt.Pct(s.Pool.Wac, 3)" />
             <Tile Label="WAM / WALA" Value="@($"{s.Pool.Wam} / {s.Pool.Wala}")" Unit="mo" />
@@ -349,7 +349,7 @@ else
                                     var share = balance / s.Pool.Balance;
                                     <tr>
                                         <td>@Fmt.Pct(band.Key * width / 10000.0) – &lt;@Fmt.Pct((band.Key + 1) * width / 10000.0)</td>
-                                        <td>@Fmt.Money(balance)</td><td>@Fmt.Pct(share, 1)</td>
+                                        <td title="@Fmt.Num(balance, 2)">@Fmt.Money(balance)</td><td>@Fmt.Pct(share, 1)</td>
                                         <td style="width:28%"><div style="background:var(--s1);height:10px;width:@Fmt.Pct(share, 2)"></div></td>
                                     </tr>
                                 }
@@ -367,7 +367,7 @@ else
                         <tbody>
                         @foreach (var (index, group) in groups.Index())
                         {
-                            <tr><td>#@(index + 1)</td><td>@Fmt.Money(group.Balance)</td><td>@Fmt.Pct(group.Balance / s.Pool.Balance, 2)</td>
+                            <tr><td>#@(index + 1)</td><td title="@Fmt.Num(group.Balance, 2)">@Fmt.Money(group.Balance)</td><td>@Fmt.Pct(group.Balance / s.Pool.Balance, 2)</td>
                             <td>@Fmt.Pct(group.NoteRate, 3)</td><td>@group.RemainingTerm</td><td>@group.Age</td><td>@Fmt.Num(group.InitialBurnout, 5)</td></tr>
                         }
                         </tbody>

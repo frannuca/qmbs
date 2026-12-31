@@ -15,6 +15,25 @@ public class G2Tests
     private static readonly G2Model Model = new(Fixtures.UpwardCurve, 0.045, 0.012, 0.4, 0.008, -0.55);
 
     [Fact]
+    public void RefitMovesOnlyFreeParameters()
+    {
+        var curve = Fixtures.UpwardCurve;
+        var panel = CalibrationPanels.Synthetic(curve, true);
+        var start = new HullWhiteCalibration(.06, .012, 0, []) { B = .4, Eta = .008, Rho = -.55 };
+        var refit = CalibrationPanels.Refit(curve, panel, start, RateParameter.Kappa);
+        Assert.Equal(.045, refit.Kappa, 5);
+        Assert.Equal(start.Sigma, refit.Sigma);
+        Assert.Equal(start.B, refit.B);
+        Assert.Equal(start.Eta, refit.Eta);
+        Assert.Equal(start.Rho, refit.Rho);
+        var hw = CalibrationPanels.Synthetic(curve, false);
+        var fixedSigma = CalibrationPanels.Refit(curve, hw, new(.08, .012, 0, []), RateParameter.Kappa);
+        Assert.Equal(.045, fixedSigma.Kappa, 5);
+        Assert.Equal(.012, fixedSigma.Sigma);
+        Assert.Throws<ArgumentException>(() => CalibrationPanels.Refit(curve, panel, start, RateParameter.None));
+    }
+
+    [Fact]
     public void Full_fit_checks_distinct_expiries_and_tenors_before_optimizing()
     {
         var panel = new CalibrationDto();

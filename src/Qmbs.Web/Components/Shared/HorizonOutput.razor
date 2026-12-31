@@ -1,0 +1,26 @@
+@{
+    var h = Risk.Distribution;
+    var x = Enumerable.Range(0, h.Counts.Length).Select(i => (h.Edges[i] + h.Edges[i + 1]) / 2).ToArray();
+    var bars = new ChartSeries("Simulated paths", x, h.Counts.Select(n => (double)n).ToArray(), "var(--s1)", SeriesKind.Bars);
+    var level = Fmt.Pct(Risk.Confidence, 1);
+}
+<Card Title="@($"Mark-to-market P&L · {Risk.Months}M · USD")" Subtitle="@($"{Risk.Paths:N0} paths · entry {Risk.Entry:N4} per 100 · long position")">
+    <div class="tiles">
+        <Tile Label="@($"VaR · {level}")" Value="@Fmt.Money(Risk.VaR)" Hint="@Fmt.Num(Risk.VaR, 2)" Sub="Loss quantile" />
+        <Tile Label="Expected shortfall" Value="@Fmt.Money(Risk.ExpectedShortfall)" Hint="@Fmt.Num(Risk.ExpectedShortfall, 2)" Sub="Mean loss in the tail" />
+        <Tile Label="Horizon loss frequency" Value="@Fmt.Pct(Risk.LossFraction, 2)" />
+        <Tile Label="Average cash received" Value="@Fmt.Money(Risk.MeanCash)" Hint="@Fmt.Num(Risk.MeanCash, 2)" />
+        <Tile Label="Average remaining value" Value="@Fmt.Money(Risk.MeanMark)" Hint="@Fmt.Num(Risk.MeanMark, 2)" />
+        <Tile Label="Mean P&L" Value="@Fmt.SignedMoney(Risk.MeanPnl)" Hint="@Fmt.Num(Risk.MeanPnl, 2)" />
+    </div>
+    <Chart Title="Horizon P&L" Series="@(new[] { bars })" XFormat="Fmt.MoneyAxis" XLabel="Total P&L (USD)" YLabel="Paths" Markers="[0, -Risk.VaR]" />
+    <p class="note">The tail cutoff is @Fmt.SignedMoney(-Risk.VaR) USD of P&amp;L. Positive VaR denotes a loss. Negative VaR indicates a gain at the cutoff.
+        This is a fixed-OAS pricing-model estimate. It excludes spread shocks, funding, reinvestment and hedges.</p>
+    @if (Risk.Paths * (1 - Risk.Confidence) < 30)
+    {
+        <p class="alert warn">Fewer than 30 simulated outcomes in the tail. Increase the path count before relying on the tail estimate.</p>
+    }
+</Card>
+@code {
+    [Parameter, EditorRequired] public HorizonRisk Risk { get; set; } = default!;
+}

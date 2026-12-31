@@ -69,9 +69,9 @@
             else
             {
                 <Card Title="3 · Fit">
-                    <RateSetup Rate="trial.Dto.Market.RateModel" Fitted="FitComplete" />
+                    <RateSetup Rate="trial.Dto.Market.RateModel" Fitted="FitComplete" SavedReview="@(Stage == 3 && Fit != null)" PendingChanged="v => PendingRefit = v" />
                 </Card>
-                @if (Stage == 4 && Fit is { } fit)
+                @if (Stage == 4 && !PendingRefit && Fit is { } fit)
                 {
                     <Card Title="4 · Save">
                         <p>@ModelName(trial.Dto.Market.RateModel) · @trial.Dto.ValuationDate.ToString("yyyy-MM-dd") · RMSE @Fmt.Num(fit.RmseBp, 3) bp</p>
@@ -95,6 +95,17 @@
             @if (active.Type == "g2pp") { <span> · b @Fmt.Num(active.B, 5) · η @Fmt.Bp(active.Eta, 2) bp · ρ @Fmt.Num(active.Rho, 4)</span> }</p>
             <p class="note">@(active.Calibrate == null ? "Pricing uses fixed parameters." : $"This configuration refits {active.Calibrate.Swaptions.Count} quotes during pricing.")</p>
             @if (InBuilder) { <RatePreview /> }
+            @if (Ws.LoadedRates is { SavedFit: { } fit, FitPanel: { } panel } source && ReferenceEquals(source.Rates, active))
+            {
+                @if (panel.Rolling != null && panel.QuoteDate != Ws.Dto.ValuationDate || panel.QuoteDate > Ws.Dto.ValuationDate)
+                {
+                    <p class="note">Choose a new quote panel for the current valuation date to refit.</p>
+                }
+                else
+                {
+                    <button class="btn" @onclick="() => ReviewSaved(panel, fit)">Review and refit saved parameters</button>
+                }
+            }
         </Card>
     }
     @if (InBuilder)
@@ -146,9 +157,20 @@
         Stage = 1;
         await PendingChanged.InvokeAsync(true);
     }
+    private async Task ReviewSaved(CalibrationDto panel, HullWhiteCalibration fit)
+    {
+        await Start();
+        var draft = Trial!;
+        draft.Dto.Market.RateModel.Calibrate = panel;
+        draft.Dto.Market.RateModel = DealTemplates.Clone(draft.Dto).Market.RateModel;
+        draft.RateFit = (DealTemplates.ToJson(draft.Dto), fit);
+        Stage = 3;
+    }
     private void CurveChanged() => Back(1);
+    private bool PendingRefit;
     private void Back(int stage)
     {
+        PendingRefit = false;
         Trial!.RateFit = null;
         Stage = stage;
         Error = null;
@@ -191,6 +213,7 @@
     private void ClearTrial()
     {
         Dispose();
+        PendingRefit = false;
         Trial = null;
         Mode = "";
         Status = Error = null;

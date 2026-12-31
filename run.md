@@ -67,6 +67,26 @@ For a live database request with `collateral.dynamicWac` enabled, set
 `collateral.fromDatabase.grouping` to `{"rateBp":25,"ageMonths":12,"termMonths":1}`.
 Omitting the object or an individual field retains its default. A blank interval in Pool Manager corresponds to an explicit JSON `null`. For example, `{"rateBp":25,"ageMonths":null,"termMonths":null}` groups only by rate. Disabled dimensions still contribute to weighted averages. Clearing all three produces one group with no borrower selection effect. Zero and negative intervals are invalid. **Reset intervals** restores the defaults. A request loaded from a saved pool contains the frozen cohorts.
 
+## Mark-to-market P&L and VaR
+
+In **Run analysis**, select **Mark-to-market P&L and VaR**, choose a whole number of months from 1 to the final projected month and select 95%, 97.5% or 99%. Click **Run selected**. The saved result includes the horizon, confidence, histogram and tail statistics. This calculation runs independently of the optional lifetime cash-flow charts. Use at least 128 paths. Check tail stability by increasing paths and varying the seed. At 99%, 128 paths give only 1.28 observations of tail mass.
+
+For original pool face B, long position face F and initial price P per 100, each simulated dollar outcome is
+
+    P&L(h) = F / B × (cash paid through h + pending remittances valued at h + remaining MBS mark at h) − F × P / 100.
+
+P is the market quote when available, otherwise the model price. OAS remains at the solved or assumed level. Cash received earns no reinvestment return. Pending payments use the original period's rate plus spread for the remaining delay. After collateral maturity only delayed payments can remain.
+
+The remaining mark is an approximation to conditional value. Discount future payments back to h along each pricing path, divide by surviving face, and regress on horizon short and mortgage rates, their squares and product, balance factor, surviving WAC and average past short rate. The two folds keep antithetic pairs together. Each fold predicts the other using standardized features and a ridge penalty of 0.00001 times the training count. Multiply the nonnegative prediction by surviving face. Borrower composition and burnout are summarized approximately, so compare estimates across seeds and horizons.
+
+VaR at confidence c is minus the interpolated (1 − c) quantile of P&L. Expected shortfall averages losses in the worst (1 − c) fraction with fractional weighting at the cutoff. Positive values mean losses. These pricing-measure scenarios exclude changes in OAS, hedges and funding. They are unsuitable as a standalone estimate of real-world daily trading VaR.
+
+## Review and refit short-rate parameters
+
+After fitting swaptions, review the **Fitted** column and edit **Next value** if needed. Volatilities σ and η are in basis points. Mean reversions are annual and ρ is a correlation. Tick **Lock** for parameters to freeze, then **Refit free parameters**. Compare previous and current weighted RMSE and inspect quote residuals before saving. **Discard edits** returns to the last completed fit. For a named model with its quote panel available, **Review and refit saved parameters** opens the original fit as a starting point on the current curve. Save under a new name to keep the original easy to locate.
+
+For example, lock G2++ b and ρ and leave κ, σ and η free. The optimizer minimizes the weighted squared differences between model and quoted normal volatilities using only the free coordinates. A locked b stays fixed even if κ moves. When b is free, its positive gap above κ is optimized. Hull–White 1F supports either parameter alone or both together. At least one parameter must remain free, with at least as many distinct quotes as free parameters. Saving applies fixed parameters to pricing.
+
 ## DV01 ladder
 
 New builder configurations use ten key rates when effective risk is enabled. A 30-year pool uses 1M, 3M, 6M, 1Y, 2Y, 5Y, 7Y, 10Y, 20Y and 30Y. The final point uses remaining WAM for static pools or the longest remaining cohort term for dynamic WAC. Shorter pools drop points beyond maturity and split the widest gaps until ten distinct whole months are selected, or all remaining months if fewer than ten.

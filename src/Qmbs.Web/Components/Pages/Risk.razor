@@ -61,7 +61,7 @@
                                     <td>@Fmt.Num(r.Prices[n], 3)</td>
                                     <td class="@(r.Prices[n] >= baseRow.Prices[n] ? "pos" : "neg")">@Fmt.Signed(r.Prices[n] - baseRow.Prices[n], 3)</td>
                                 }
-                                <td class="@(pnl >= 0 ? "pos" : "neg")">@Fmt.Signed(pnl, 0)</td>
+                                <td class="@(pnl >= 0 ? "pos" : "neg")">@Fmt.SignedMoney(pnl)</td>
                                 <td>@Fmt.Num(LocalDuration(shocks, i, names[0]))</td>
                                 <td>@Fmt.Num(LocalConvexity(shocks, i, names[0]))</td>
                             </tr>

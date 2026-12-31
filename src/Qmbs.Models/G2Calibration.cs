@@ -5,6 +5,9 @@ using Qmbs.Solvers;
 
 namespace Qmbs.Models;
 
+[Flags]
+public enum RateParameter { None = 0, Sigma = 1, Kappa = 2, B = 4, Eta = 8, Rho = 16, All = 31 }
+
 public static class G2Calibration
 {
     // Positive half of 16-point Gauss-Hermite for a standard normal (weights sum to 1/2).
@@ -82,28 +85,42 @@ public static class G2Calibration
 
     public static HullWhiteCalibration Fit(G2Model start, IReadOnlyList<SwaptionQuote> quotes, string mode)
     {
-        HullWhiteCalibrator.Validate(quotes);
-        int n = mode.ToLowerInvariant() switch
+        return Fit(start, quotes, mode.ToLowerInvariant() switch
         {
-            "sigma" => 1, "kappasigma" => 2, "all" => 5,
+            "sigma" => RateParameter.Sigma, "kappasigma" => RateParameter.Kappa | RateParameter.Sigma,
+            "all" => RateParameter.All,
             _ => throw new ArgumentException("G2++ mode must be sigma, kappaSigma or all.")
-        };
+        });
+    }
+
+    public static HullWhiteCalibration Fit(G2Model start, IReadOnlyList<SwaptionQuote> quotes, RateParameter free)
+    {
+        HullWhiteCalibrator.Validate(quotes);
+        if (free == RateParameter.None || (free & ~RateParameter.All) != 0)
+            throw new ArgumentException("Choose at least one free parameter.");
+        int[] indices = Enumerable.Range(0, 5).Where(i => ((int)free & (1 << i)) != 0).ToArray();
+        int n = indices.Length;
         var coverage = SwaptionCoverage.Measure(quotes);
         if (n == 5 && !coverage.SupportsFull)
             throw new ArgumentException($"{coverage.Summary}. {coverage.FullFitHelp}");
         if (coverage.Nodes < n)
-            throw new ArgumentException("Fitting κ and σ needs two distinct expiry/tenor pairs. Choose σ only for one quote.");
+            throw new ArgumentException($"Fit requires {n} distinct expiry/tenor pairs. Lock more parameters or add quotes.");
         foreach (var q in quotes) Guard.Positive(q.NormalVol);
-        if (n == 5 && (start.B <= start.Kappa || start.Eta <= 0 || Math.Abs(start.Rho) >= 0.99))
-            throw new ArgumentException("Full fit requires b > a, positive η and |ρ| < 0.99.");
-        double[] initial = [Math.Log(Guard.Positive(start.Sigma)), Math.Log(start.Kappa),
-            Math.Log(start.B - start.Kappa), Math.Log(start.Eta), Math.Atanh(start.Rho / 0.99)];
+        bool moveB = free.HasFlag(RateParameter.B);
+        if (moveB && start.B <= start.Kappa) throw new ArgumentException("Fitting b requires b > κ.");
+        if (free.HasFlag(RateParameter.Rho) && Math.Abs(start.Rho) >= .99)
+            throw new ArgumentException("Free correlation must start inside ±0.99.");
+        double[] initial = [Math.Log(start.Sigma), Math.Log(start.Kappa),
+            moveB ? Math.Log(start.B - start.Kappa) : 0, Math.Log(start.Eta),
+            free.HasFlag(RateParameter.Rho) ? Math.Atanh(start.Rho / .99) : 0];
         double[] steps = [0.15, 0.35, 0.3, 0.2, 0.25];
         G2Model Model(double[] x)
         {
-            double a = n >= 2 ? Math.Exp(x[1]) : start.Kappa;
-            return new G2Model(start.Curve, a, Math.Exp(x[0]), n == 5 ? a + Math.Exp(x[2]) : start.B,
-                n == 5 ? Math.Exp(x[3]) : start.Eta, n == 5 ? 0.99 * Math.Tanh(x[4]) : start.Rho);
+            double[] v = [start.Sigma, start.Kappa, start.B, start.Eta, start.Rho];
+            for (int i = 0; i < n; i++)
+                v[indices[i]] = indices[i] == 4 ? .99 * Math.Tanh(x[i]) : Math.Exp(x[i]);
+            // When b is locked it stays absolute, even if κ moves.
+            return new G2Model(start.Curve, v[1], v[0], moveB ? v[1] + v[2] : v[2], v[3], v[4]);
         }
         double scale = quotes.Count / quotes.Sum(q => q.Weight);
         double Loss(double[] x)
@@ -114,8 +131,9 @@ public static class G2Calibration
             double loss = scale * quotes.Sum(q => q.Weight * Math.Pow(1e4 * (ModelAtmVol(m, q) - q.NormalVol), 2));
             return loss < 1e-16 ? 0 : loss;
         }
-        if (Loss(initial[..n]) >= 1e15) throw new ArgumentException("G2++ initial parameters outside calibration range.");
-        var fit = NelderMead.Minimize(Loss, initial[..n], steps[..n], 1e-9, 2500);
+        var seed = indices.Select(i => initial[i]).ToArray();
+        if (Loss(seed) >= 1e15) throw new ArgumentException("G2++ initial parameters outside calibration range.");
+        var fit = NelderMead.Minimize(Loss, seed, indices.Select(i => steps[i]).ToArray(), 1e-9, 2500);
         if (!fit.Converged || !double.IsFinite(fit.Value) || fit.Value >= 1e15) throw new InvalidOperationException("G2++ fit did not converge. Try different initial parameters.");
         var model = Model(fit.Arguments);
         var vols = quotes.Select(q => ModelAtmVol(model, q)).ToArray();

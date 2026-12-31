@@ -30,6 +30,21 @@ public static class CalibrationPanels
         catch (Exception e) when (e is ArgumentException or FormatException) { return null; }
     }
 
+    public static HullWhiteCalibration Refit(IDiscountCurve curve, CalibrationDto panel,
+        HullWhiteCalibration start, RateParameter free)
+    {
+        var quotes = Quotes(panel);
+        if (start.B is double b && start.Eta is double eta && start.Rho is double rho)
+            return G2Calibration.Fit(new G2Model(curve, start.Kappa, start.Sigma, b, eta, rho), quotes, free);
+        return free switch
+        {
+            RateParameter.Kappa => HullWhiteCalibrator.CalibrateKappa(curve, start.Sigma, quotes),
+            RateParameter.Sigma => HullWhiteCalibrator.CalibrateSigma(curve, start.Kappa, quotes),
+            RateParameter.Kappa | RateParameter.Sigma => HullWhiteCalibrator.CalibrateKappaSigma(curve, quotes, start.Kappa, start.Sigma),
+            _ => throw new ArgumentException("Choose κ, σ or both for Hull–White 1F.")
+        };
+    }
+
     public static CalibrationDto Synthetic(IDiscountCurve curve, bool twoFactor)
     {
         var g2 = new G2Model(curve, 0.045, 0.012, 0.4, 0.008, -0.55);

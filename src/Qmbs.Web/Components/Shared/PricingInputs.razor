@@ -25,7 +25,7 @@
                 <p class="note">@saved.Pool.Id · @saved.Definition.Program · @saved.Definition.Month · revision @saved.Revision</p>
             }
             <div class="tiles">
-                <Tile Label="Current face · USD" Value="@Fmt.Money(Dto.Collateral.Balance)" />
+                <Tile Label="Current face · USD" Value="@Fmt.Money(Dto.Collateral.Balance)" Hint="@Fmt.Num(Dto.Collateral.Balance, 2)" />
                 <Tile Label="Investor coupon" Value="@Fmt.Pct(Dto.Collateral.NetCoupon, 3)" />
                 <Tile Label="WAC" Value="@Fmt.Pct(Dto.Collateral.Wac, 3)" />
                 <Tile Label="WAM / WALA" Value="@($"{Dto.Collateral.Wam} / {Dto.Collateral.Wala}")" Unit="months" />

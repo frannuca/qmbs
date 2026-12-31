@@ -8,12 +8,12 @@
         @if (Result.FairPrice is double fair)
         {
             <Tile Label="Fair price" Value="@Fmt.Num(fair, 4)" Sub="@($"At {Fmt.Bp(deal.Request.Oas, 1)} bp OAS")" />
-            <Tile Label="Fair value · USD" Value="@Fmt.Money(fair * face / 100)" />
+            <Tile Label="Fair value · USD" Value="@Fmt.Money(fair * face / 100)" Hint="@Fmt.Num(fair * face / 100, 2)" />
             @if (s.MarketPrice is double offer)
             {
                 var edge = fair - offer;
                 <Tile Label="Offer" Value="@Fmt.Num(offer, 4)" Sub="@($"Implied OAS {Fmt.Bp(s.Oas, 1)} bp")" />
-                <Tile Label="Edge · USD" Value="@Fmt.Signed(edge * face / 100, 0)" Sub="@($"{Fmt.Signed((s.Oas - deal.Request.Oas) * 10000, 1)} bp vs benchmark")" />
+                <Tile Label="Edge · USD" Value="@Fmt.SignedMoney(edge * face / 100)" Hint="@Fmt.Num(edge * face / 100, 2)" Sub="@($"{Fmt.Signed((s.Oas - deal.Request.Oas) * 10000, 1)} bp vs benchmark")" />
             }
             else
             {
@@ -27,8 +27,8 @@
         }
         @if (Result.Hedge is { } h)
         {
-            <Tile Label="DV01 · USD" Value="@Fmt.Money(h.Dv01)" />
-            <Tile Label="Market value · USD" Value="@Fmt.Money(h.MarketValue)" />
+            <Tile Label="DV01 · USD" Value="@Fmt.Money(h.Dv01)" Hint="@Fmt.Num(h.Dv01, 2)" />
+            <Tile Label="Market value · USD" Value="@Fmt.Money(h.MarketValue)" Hint="@Fmt.Num(h.MarketValue, 2)" />
         }
         <Tile Label="WAL" Value="@Fmt.Num(s.WeightedAverageLife)" Unit="yr" />
         @if (s.EffectiveDuration.HasValue)
@@ -42,6 +42,7 @@
         <p>@(Result.FairPrice > s.MarketPrice ? "Offer below model value" : Result.FairPrice < s.MarketPrice ? "Offer above model value" : "Offer at model value") at your benchmark OAS. Base risk uses the implied OAS.</p>
     }
 </Card>
+@if (Result.Horizon is { } risk) { <HorizonOutput Risk="risk" /> }
 @if (Result.Scenarios is { } rows)
 {
     bool rates = Question == TradeQuestion.Rates;
@@ -54,7 +55,7 @@
                 <tbody>
                     @for (int i = 0; i < rows.Count; i++)
                     {
-                        <tr class="@(i == 1 ? "base" : "")"><td>@Fmt.Num(rows[i].Parameter, 3)</td><td>@Fmt.Pct(rows[i].Cpr1y)</td><td>@Fmt.Num(prices[i], 4)</td><td>@Fmt.Signed((prices[i] - prices[1]) * face / 100, 0)</td></tr>
+                        <tr class="@(i == 1 ? "base" : "")"><td>@Fmt.Num(rows[i].Parameter, 3)</td><td>@Fmt.Pct(rows[i].Cpr1y)</td><td>@Fmt.Num(prices[i], 4)</td><td title="@Fmt.Num((prices[i] - prices[1]) * face / 100, 2)">@Fmt.SignedMoney((prices[i] - prices[1]) * face / 100)</td></tr>
                     }
                 </tbody>
             </table>
@@ -71,7 +72,7 @@
                 <tbody>
                     @foreach (var k in hedge.KeyRates)
                     {
-                        <tr><td>@Hedging.TenorLabel(k.Tenor)</td><td>@Fmt.Num(k.Kr01)</td><td>@(k.PayFixedNotional >= 0 ? "Pay" : "Receive")</td><td>@Fmt.Money(Math.Abs(k.PayFixedNotional))</td></tr>
+                        <tr><td>@Hedging.TenorLabel(k.Tenor)</td><td title="@Fmt.Num(k.Kr01, 2)">@Fmt.Money(k.Kr01)</td><td>@(k.PayFixedNotional >= 0 ? "Pay" : "Receive")</td><td title="@Fmt.Num(Math.Abs(k.PayFixedNotional), 2)">@Fmt.Money(Math.Abs(k.PayFixedNotional))</td></tr>
                     }
                 </tbody>
             </table>

@@ -12,14 +12,40 @@
             (panel.Mode.ToLowerInvariant() switch { "all" => c.SupportsFull, "kappasigma" => c.Nodes >= 2, _ => true });
         var modelName = Rate.Type == "g2pp" ? "G2++" : "Hull–White 1F";
 
+        @if (CurrentFit == null)
+        {
         <button class="btn primary" @onclick="Preview" disabled="@(Busy || !ready)">@(Busy ? "Fitting…" : $"Fit {modelName} to {count} {(count == 1 ? "quote" : "quotes")}")</button>
         @if (!ready) { <p class="alert warn">Return to Quotes or Model and check the dates, distinct nodes and selected parameters.</p> }
         <p class="note">Fit @parameters against the selected curve and quotes. Review errors before saving.</p>
+        }
         @if (CurrentFit is { } f)
         {
-            <p role="status"><strong>Fit complete</strong> · κ @Fmt.Num(f.Kappa, 5) · σ @Fmt.Bp(f.Sigma, 2) bp
+            <p role="status"><strong>@(SavedReview ? "Saved fit · refit on the current curve before saving" : "Fit complete")</strong> · κ @Fmt.Num(f.Kappa, 5) · σ @Fmt.Bp(f.Sigma, 2) bp
             @if (f.B is { } b) { <span> · b @Fmt.Num(b, 5) · η @Fmt.Bp(f.Eta, 2) bp · ρ @Fmt.Num(f.Rho, 4)</span> }
             · @(panel.Rolling == null ? "RMSE" : "Weighted RMSE") @Fmt.Num(f.RmseBp, 3) bp</p>
+            <h3>Review parameters and refit</h3>
+            <p class="note">Lock a value to hold it fixed. Edit the starting values if needed. The next fit uses the same quotes and curve.</p>
+            <fieldset class="ticket" disabled="@Busy">
+                <table class="mini">
+                    <thead><tr><th>Parameter</th><th>Fitted</th><th>Next value</th><th>Lock</th></tr></thead>
+                    <tbody>
+                    @foreach (var (key, label, value, scale) in Parameters(f))
+                    {
+                        <tr>
+                            <td>@label</td><td>@Fmt.Num(value * scale, 6)</td>
+                            <td><input type="number" step="any" aria-label="@($"Next {label}")" value="@(Edited.GetValueOrDefault(key, value) * scale)"
+                                       @onchange="e => ChangeValue(key, e, scale)" /></td>
+                            <td><input type="checkbox" aria-label="@($"Lock {label}")" checked="@(!Free.HasFlag(key))"
+                                       @onchange="e => ChangeLock(key, e.Value is true)" /></td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+                <button class="btn primary" disabled="@(Free == RateParameter.None)" @onclick="Refit">@(Busy ? "Optimizing…" : "Refit free parameters")</button>
+                @if (Dirty) { <button class="btn" @onclick="Discard">Discard edits</button> }
+                @if (Free == RateParameter.None) { <p>Unlock at least one parameter to refit.</p> }
+                @if (Previous != null) { <p>Previous RMSE @Fmt.Num(Previous.RmseBp, 4) bp · Current RMSE @Fmt.Num(f.RmseBp, 4) bp</p> }
+            </fieldset>
             @if (count > 0 && f.ModelVols.Count == panel.Swaptions.Count)
             {
                 <VolatilityFit @key="f" Panel="panel" Fit="f" ModelName="@modelName" />
@@ -50,7 +76,73 @@
 @code {
     [Parameter, EditorRequired] public RateModelDto Rate { get; set; } = default!;
     [Parameter] public EventCallback Fitted { get; set; }
-    private bool Busy;
+    [Parameter] public bool SavedReview { get; set; }
+    [Parameter] public EventCallback<bool> PendingChanged { get; set; }
+    private bool Busy, Dirty;
+    private RateParameter Free, LastFree;
+    private HullWhiteCalibration? Previous;
+    private readonly Dictionary<RateParameter, double> Edited = [];
+    private static IEnumerable<(RateParameter, string, double, double)> Parameters(HullWhiteCalibration f)
+    {
+        yield return (RateParameter.Kappa, "κ · mean reversion", f.Kappa, 1);
+        yield return (RateParameter.Sigma, "σ · bp", f.Sigma, 10000);
+        if (f.B is double b)
+        {
+            yield return (RateParameter.B, "b · mean reversion", b, 1);
+            yield return (RateParameter.Eta, "η · bp", f.Eta!.Value, 10000);
+            yield return (RateParameter.Rho, "ρ · correlation", f.Rho!.Value, 1);
+        }
+    }
+    private Task ChangeLock(RateParameter parameter, bool locked)
+    {
+        Free = locked ? Free & ~parameter : Free | parameter;
+        return PendingChanged.InvokeAsync(Dirty = true);
+    }
+    private Task ChangeValue(RateParameter key, ChangeEventArgs e, double scale)
+    {
+        if (double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var x) && double.IsFinite(x))
+            Edited[key] = x / scale;
+        return PendingChanged.InvokeAsync(Dirty = true);
+    }
+    private Task Discard()
+    {
+        Edited.Clear();
+        Free = LastFree;
+        Error = null;
+        return PendingChanged.InvokeAsync(Dirty = false);
+    }
+    private async Task Refit()
+    {
+        if (CurrentFit is not { } f || Free == RateParameter.None || Busy) return;
+        Busy = true;
+        Error = null;
+        Stamp = DealTemplates.ToJson(Ws.Dto);
+        await PendingChanged.InvokeAsync(true);
+        try
+        {
+            var dto = DealTemplates.Clone(Ws.Dto);
+            var free = Free;
+            var start = f with {
+                Kappa = Edited.GetValueOrDefault(RateParameter.Kappa, f.Kappa),
+                Sigma = Edited.GetValueOrDefault(RateParameter.Sigma, f.Sigma),
+                B = Edited.TryGetValue(RateParameter.B, out var b) ? b : f.B,
+                Eta = Edited.TryGetValue(RateParameter.Eta, out var eta) ? eta : f.Eta,
+                Rho = Edited.TryGetValue(RateParameter.Rho, out var rho) ? rho : f.Rho
+            };
+            var next = await Task.Run(() => CalibrationPanels.Refit(RequestMapper.BuildCurve(dto),
+                dto.Market.RateModel.Calibrate!, start, free));
+            if (Stamp != DealTemplates.ToJson(Ws.Dto) || CurrentFit != f) return;
+            Previous = f;
+            Ws.RateFit = (Stamp, next);
+            LastFree = free;
+            Edited.Clear();
+            Dirty = false;
+            Ws.NotifyChanged();
+            await Fitted.InvokeAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
+        finally { Busy = false; await PendingChanged.InvokeAsync(Dirty); }
+    }
     private string? Error, Stamp;
 
     private HullWhiteCalibration? CurrentFit => Ws.RateFit is { } r && r.Stamp == DealTemplates.ToJson(Ws.Dto) ? r.Fit : null;
@@ -68,7 +160,21 @@
         return fit;
     }
 
-    protected override void OnInitialized() => Ws.Changed += Refresh;
+    private void InitializeLocks()
+    {
+        Previous = null;
+        Dirty = false;
+        Edited.Clear();
+        LastFree = Free = Rate.Calibrate?.Mode.ToLowerInvariant() switch
+        {
+            "all" => RateParameter.All, "kappasigma" => RateParameter.Sigma | RateParameter.Kappa, _ => RateParameter.Sigma
+        };
+    }
+    protected override void OnInitialized()
+    {
+        Ws.Changed += Refresh;
+        InitializeLocks();
+    }
     private void Refresh() => InvokeAsync(StateHasChanged);
     public void Dispose() => Ws.Changed -= Refresh;
     private async Task Preview()
@@ -78,7 +184,12 @@
         try
         {
             Stamp = DealTemplates.ToJson(Ws.Dto);
-            if (await FitAsync(Ws) != null && CurrentFit != null) await Fitted.InvokeAsync();
+            if (await FitAsync(Ws) != null && CurrentFit != null)
+            {
+                InitializeLocks();
+                await PendingChanged.InvokeAsync(false);
+                await Fitted.InvokeAsync();
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { Error = ex.Message; }
         finally { Busy = false; }

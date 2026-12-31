@@ -72,10 +72,10 @@ public sealed record RunInputs(RequestDto Request, TradeAnalysis? Analysis, RunS
 }
 
 public sealed record RunOutput(ValuationReport Report, HullWhiteCalibration? Calibration,
-    double? FairPrice, double? PositionFace, IReadOnlyList<ScenarioRow>? Scenarios, HedgeSummary? Hedge)
+    double? FairPrice, double? PositionFace, IReadOnlyList<ScenarioRow>? Scenarios, HedgeSummary? Hedge, HorizonRisk? Horizon = null)
 {
     public static RunOutput From(PricedDeal deal, TradeResult? result) =>
-        new(deal.Report, deal.Calibration, result?.FairPrice, result?.Face, result?.Scenarios, result?.Hedge);
+        new(deal.Report, deal.Calibration, result?.FairPrice, result?.Face, result?.Scenarios, result?.Hedge, result?.Horizon);
 }
 
 public sealed record RunSummary(long Id, string CreatedUtc, string Name, string AsOf, string Pool,

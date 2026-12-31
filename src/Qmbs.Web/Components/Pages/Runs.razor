@@ -122,13 +122,14 @@
         <RunComparison A="run" B="Other" FirstId="Selected" SecondId="OtherId" />
         @if (run.Output is { } output)
         {
+            @if (output.Horizon is { } risk) { <HorizonOutput Risk="risk" /> }
             <details>
                 <summary>All securities · @output.Report.Securities.Count</summary>
                 <div class="table-wrap"><table class="data">
                     <thead><tr><th>Security</th><th>Face</th><th>Base price</th><th>OAS bp</th><th>WAL</th><th>Duration</th><th>Convexity</th></tr></thead>
                     <tbody>@foreach (var s in output.Report.Securities)
                     {
-                        <tr><td>@s.Name</td><td>@Fmt.Money(s.Face)</td><td>@Fmt.Num(s.Price, 4)</td><td>@Fmt.Bp(s.Oas, 2)</td><td>@Fmt.Num(s.WeightedAverageLife)</td><td>@Fmt.Num(s.EffectiveDuration)</td><td>@Fmt.Num(s.EffectiveConvexity)</td></tr>
+                        <tr><td>@s.Name</td><td title="@Fmt.Num(s.Face, 2)">@Fmt.Money(s.Face)</td><td>@Fmt.Num(s.Price, 4)</td><td>@Fmt.Bp(s.Oas, 2)</td><td>@Fmt.Num(s.WeightedAverageLife)</td><td>@Fmt.Num(s.EffectiveDuration)</td><td>@Fmt.Num(s.EffectiveConvexity)</td></tr>
                     }</tbody>
                 </table></div>
             </details>

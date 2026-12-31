@@ -23,7 +23,7 @@
 {
     <p><b>@dto.Collateral.Id</b> · @dto.ValuationDate.ToString("yyyy-MM-dd") · @dto.Market.RateModel.Type · @dto.Simulation.Paths.ToString("N0") paths · OAS @Fmt.Bp(dto.Oas) bp · @(dto.MarketPrices?.TryGetValue(dto.Collateral.Id, out var price) == true ? $"Price {price}" : "No market quote")</p>
     <p>@dto.Prepayment.Type · @if (dto.Prepayment.Type == "refinance") { <CurveTerms Model="dto.Prepayment" /> }</p>
-    <p>Position @(Defaults.Position?.ToString("N0") ?? "pool face") · Rates ±@Defaults.ShiftBp bp · Faster speed @Defaults.Speed×</p>
+    <p>Position @(Defaults.Position.HasValue ? Fmt.Money(Defaults.Position) : "pool face") · Rates ±@Defaults.ShiftBp bp · Faster speed @Defaults.Speed×</p>
     <button class="btn" @onclick="Edit">Edit a copy in builder</button>
 }
 </Card>
@@ -52,6 +52,20 @@
                         <b>@item.Title</b>
                     </label>
                     <div>@item.Output
+                        @if (item.Key == TradeQuestion.MarkToMarket && Chosen.Contains(item.Key))
+                        {
+                            <div class="controls">
+                                <label class="field"><span>VaR horizon · months</span>
+                                    <input type="number" min="1" max="@LastMonth" @bind="Months" @bind:after="Results.Clear" />
+                                </label>
+                                <label class="field"><span>VaR confidence</span>
+                                    <select @bind="Confidence" @bind:after="Results.Clear">
+                                        <option value="0.95">95%</option><option value="0.975">97.5%</option><option value="0.99">99%</option>
+                                    </select>
+                                </label>
+                            </div>
+                            @if (InvalidHorizon) { <p class="error">Enter 1 to @LastMonth months.</p> }
+                        }
                         @if (reason != null) { <div class="note">@reason</div> }
                         else
                         {
@@ -65,7 +79,7 @@
                 Monte Carlo paths, 5th–95th percentile bands and P&amp;L distribution
             </label>
             <p class="note">Adds one simulation using the last successful calculation's settings. Path charts are session-only.</p>
-            <button class="btn primary" disabled="@(Running || Ws.Busy || Chosen.Count == 0)" @onclick="Run">@(Running ? "Running…" : $"Run selected ({Chosen.Count})")</button>
+            <button class="btn primary" disabled="@(Running || Ws.Busy || Chosen.Count == 0 || InvalidHorizon)" @onclick="Run">@(Running ? "Running…" : $"Run selected ({Chosen.Count})")</button>
             @if (Running)
             {
                 <div role="status" class="progress-block">
@@ -123,6 +137,7 @@
         (TradeQuestion.RelativeValue, "Implied OAS and relative value", "Market-implied spread, spread differential and dollar edge versus the offer."),
         (TradeQuestion.Rates, "Parallel rate shocks", "Repriced cash flows, price and position P&L for up and down curve shifts."),
         (TradeQuestion.Prepayments, "Prepayment speed sensitivity", "One-year CPR, price and P&L under slower and faster prepayments."),
+        (TradeQuestion.MarkToMarket, "Mark-to-market P&L and VaR", "Cash received plus estimated remaining value less entry cost. Monthly horizon, fixed OAS and pricing-model scenarios."),
         (TradeQuestion.Hedge, "DV01 and key-rate hedging", "Dollar duration, key-rate exposures and swap hedge notionals by tenor.")
     ];
     [SupplyParameterFromQuery] public long? Id { get; set; }
@@ -130,6 +145,11 @@
     private PricingRun? Selected;
     private readonly HashSet<TradeQuestion> Chosen = [];
     private readonly Dictionary<TradeQuestion, (TradeResult? Result, long? Id, string? Message)> Results = [];
+    private int Months = 1;
+    private double Confidence = .95;
+    private int LastMonth => Selected!.Inputs.Request.Collateral is { DynamicWac: true, Cohorts.Count: > 0 } pool
+        ? pool.Cohorts!.Max(c => c.RemainingTerm) : Selected.Inputs.Request.Collateral.Wam;
+    private bool InvalidHorizon => Chosen.Contains(TradeQuestion.MarkToMarket) && (Months < 1 || Months > LastMonth);
     private bool ShowPaths = true;
     private PathAnalysis? Paths;
     private PricedDeal? PathDeal;
@@ -142,6 +162,8 @@
     {
         TradeQuestion.RelativeValue when Selected!.Inputs.Request.MarketPrices?.GetValueOrDefault(Selected.Inputs.Request.Collateral.Id) is not > 0 =>
             "Edit a copy and add a market price in step 5 for implied OAS.",
+        TradeQuestion.MarkToMarket when Selected!.Inputs.Request.Simulation.Paths < 128 =>
+            "Select at least 128 paths in step 5 for the continuation regression.",
         TradeQuestion.Hedge when Selected!.Inputs.Request.Risk is not { Compute: true, KeyRateTenors.Count: > 0 } =>
             "Edit a copy and enable effective risk with key rates in step 5.",
         _ => null
@@ -160,6 +182,8 @@
             var saved = PricingRun.Load(Ws.DatabasePath, Id.Value);
 
             Selected = saved;
+            Months = 1;
+            Confidence = .95;
             Chosen.Add(TradeQuestion.FairValue);
         }
         catch (Exception e) when (e is not OutOfMemoryException) { Error = e.Message; }
@@ -199,7 +223,9 @@
             {
                 Current = item.Title;
                 StateHasChanged();
-                await Ws.AnalyzeSavedAsync(saved, id, defaults with { Question = item.Key });
+                await Ws.AnalyzeSavedAsync(saved, id, item.Key == TradeQuestion.MarkToMarket
+                    ? defaults with { Question = item.Key, HorizonMonths = Months, Confidence = Confidence }
+                    : defaults with { Question = item.Key });
                 if (!ReferenceEquals(Selected, saved)) break;
                 Results[item.Key] = Ws.Error == null
                     ? (Ws.GuidedResult, Ws.ArchivedId, Ws.ArchiveWarning)

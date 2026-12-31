@@ -1,4 +1,4 @@
-<Card Title="Discounted P&amp;L distribution · USD" Subtitle="@($"{Analysis.Security} · long position · full remaining life")">
+<Card Title="Discounted P&L distribution · USD" Subtitle="@($"{Analysis.Security} · long position · full remaining life")">
     <div class="controls">
         <ScaledInput Label="Entry price" Unit="per 100" Value="Entry" ValueChanged="v => Entry = v ?? Entry" />
         <ScaledInput Label="Long face" Unit="USD" Value="Size" ValueChanged="v => Size = v ?? Size" />
@@ -10,14 +10,14 @@
         var h = pnl.Distribution;
         var x = Enumerable.Range(0, h.Counts.Length).Select(i => (h.Edges[i] + h.Edges[i + 1]) / 2).ToArray();
         var bars = new ChartSeries("Simulated paths", x, h.Counts.Select(n => (double)n).ToArray(), "var(--s1)", SeriesKind.Bars);
-        <Chart Title="Lifetime P&amp;L" Series="@(new[] { bars })" XLabel="Discounted P&amp;L (USD)" YLabel="Paths" Markers="[0]" />
+        <Chart Title="Lifetime P&L" Series="@(new[] { bars })" XFormat="Fmt.MoneyAxis" XLabel="Discounted P&L (USD)" YLabel="Paths" Markers="[0]" />
         <div class="tiles">
             <Tile Label="Loss frequency" Value="@Fmt.Pct(pnl.LossFraction, 2)" Sub="Paths below entry cost" />
-            <Tile Label="Mean P&amp;L" Value="@Fmt.Signed(pnl.Mean, 2)" />
-            <Tile Label="Median P&amp;L" Value="@Fmt.Signed(pnl.Median, 2)" />
-            <Tile Label="5th percentile" Value="@Fmt.Signed(pnl.P05, 2)" />
-            <Tile Label="95th percentile" Value="@Fmt.Signed(pnl.P95, 2)" />
-            <Tile Label="Worst 5% · mean P&amp;L" Value="@Fmt.Signed(pnl.WorstFivePercentMean, 2)" />
+            <Tile Label="Mean P&L" Value="@Fmt.SignedMoney(pnl.Mean)" Hint="@Fmt.Num(pnl.Mean, 2)" />
+            <Tile Label="Median P&L" Value="@Fmt.SignedMoney(pnl.Median)" Hint="@Fmt.Num(pnl.Median, 2)" />
+            <Tile Label="5th percentile" Value="@Fmt.SignedMoney(pnl.P05)" Hint="@Fmt.Num(pnl.P05, 2)" />
+            <Tile Label="95th percentile" Value="@Fmt.SignedMoney(pnl.P95)" Hint="@Fmt.Num(pnl.P95, 2)" />
+            <Tile Label="Worst 5% · mean P&L" Value="@Fmt.SignedMoney(pnl.WorstFivePercentMean)" Hint="@Fmt.Num(pnl.WorstFivePercentMean, 2)" />
         </div>
         <p class="note">Each path uses (discounted cash flows per 100 − entry price) × face / 100. Negative values are losses.
             These frequencies reflect pricing simulations at fixed OAS. They exclude funding and hedges and do not estimate daily trading VaR.

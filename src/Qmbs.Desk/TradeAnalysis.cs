@@ -2,13 +2,14 @@ using Qmbs.Requests;
 
 namespace Qmbs.Desk;
 
-public enum TradeQuestion { FairValue, RelativeValue, Rates, Prepayments, Hedge }
+public enum TradeQuestion { FairValue, RelativeValue, Rates, Prepayments, Hedge, MarkToMarket }
 
 public sealed record TradeResult(PricedDeal Deal, double Face, double? FairPrice = null,
-    IReadOnlyList<ScenarioRow>? Scenarios = null, HedgeSummary? Hedge = null);
+    IReadOnlyList<ScenarioRow>? Scenarios = null, HedgeSummary? Hedge = null, HorizonRisk? Horizon = null);
 
 /// <summary>Run a pass-through analysis on a private copy and keep the exact priced inputs for export.</summary>
-public sealed record TradeAnalysis(TradeQuestion Question, double? Position = null, double ShiftBp = 50, double Speed = 1.25)
+public sealed record TradeAnalysis(TradeQuestion Question, double? Position = null, double ShiftBp = 50, double Speed = 1.25,
+    int HorizonMonths = 1, double Confidence = .95)
 {
     public TradeResult Run(DeskEngine desk, RequestDto inputs)
     {
@@ -39,6 +40,7 @@ public sealed record TradeAnalysis(TradeQuestion Question, double? Position = nu
                 .Securities.Single().Price },
             TradeQuestion.Rates => result with { Scenarios = desk.RateShocks(deal, [-ShiftBp, 0, ShiftBp]) },
             TradeQuestion.Prepayments => result with { Scenarios = desk.PrepaymentScan(deal, [1 / Speed, 1, Speed]) },
+            TradeQuestion.MarkToMarket => result with { Horizon = HorizonRisk.Calculate(desk, deal, face, HorizonMonths, Confidence) },
             TradeQuestion.Hedge => result with { Hedge = Hedging.Build(deal, security, face) },
             _ => throw new ArgumentOutOfRangeException(nameof(Question))
         };

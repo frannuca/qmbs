@@ -43,6 +43,14 @@ public static class HullWhiteCalibrator
         return Result(curve, Math.Exp(res.Arguments[0]), Math.Exp(res.Arguments[1]), quotes, fixedFrequency);
     }
 
+    public static HullWhiteCalibration CalibrateKappa(IDiscountCurve curve, double sigma, IReadOnlyList<SwaptionQuote> quotes)
+    {
+        Validate(quotes);
+        var fit = BrentMinimizer.Minimize(a => Objective(curve, a, sigma, quotes, 1), 1e-5, 4.99999, 1e-10, 400);
+        CheckFit(fit);
+        return Result(curve, fit.Arguments[0], sigma, quotes, 1);
+    }
+
     /// <summary>Model ATM normal vol of a swaption.</summary>
     public static double ModelAtmVol(HullWhiteModel model, SwaptionQuote q, int fixedFrequency = 1)
     {

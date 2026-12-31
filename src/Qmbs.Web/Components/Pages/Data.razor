@@ -285,7 +285,7 @@
             <ChildContent>
                 <div class="tiles">
                     <Tile Label="Active loans" Value="@cp.Loans.ToString("N0", CultureInfo.InvariantCulture)" />
-                    <Tile Label="Balance" Value="@Fmt.Money(p.Balance)" Sub="@($"factor {p.Balance / cp.OriginalBalance:F4}")" />
+                    <Tile Label="Balance" Value="@Fmt.Money(p.Balance)" Hint="@Fmt.Num(p.Balance, 2)" Sub="@($"factor {p.Balance / cp.OriginalBalance:F4}")" />
                     <Tile Label="WAC" Value="@Fmt.Pct(p.Wac, 3)" Sub="@($"net coupon {Fmt.Pct(p.NetCoupon, 3)}")" />
                     <Tile Label="WAM / WALA" Value="@($"{p.Wam} / {p.Wala}")" Unit="months" />
                     <Tile Label="WA FICO" Value="@Fmt.Num(cp.WaCreditScore, 0)" />
@@ -346,7 +346,7 @@
                     <tbody>
                         @foreach (var o in st.Speeds.TakeLast(24).Reverse())
                         {
-                            <tr><td>@YearMonth.Format(o.Period)</td><td>@o.Loans.ToString("N0", CultureInfo.InvariantCulture)</td><td>@Fmt.Money(o.StartBalance)</td><td>@Fmt.Pct(o.Cpr, 1)</td><td>@o.Payoffs</td><td>@Fmt.Money(o.Curtailments)</td><td>@Fmt.Pct(o.Wac, 3)</td><td>@Fmt.Num(o.Wala, 0)</td><td>@Fmt.Pct(o.MarketRate)</td><td>@Fmt.Bp(o.Incentive)</td></tr>
+                            <tr><td>@YearMonth.Format(o.Period)</td><td>@o.Loans.ToString("N0", CultureInfo.InvariantCulture)</td><td title="@Fmt.Num(o.StartBalance, 2)">@Fmt.Money(o.StartBalance)</td><td>@Fmt.Pct(o.Cpr, 1)</td><td>@o.Payoffs</td><td title="@Fmt.Num(o.Curtailments, 2)">@Fmt.Money(o.Curtailments)</td><td>@Fmt.Pct(o.Wac, 3)</td><td>@Fmt.Num(o.Wala, 0)</td><td>@Fmt.Pct(o.MarketRate)</td><td>@Fmt.Bp(o.Incentive)</td></tr>
                         }
                     </tbody>
                 </table>

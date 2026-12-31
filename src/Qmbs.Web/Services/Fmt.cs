@@ -25,7 +25,26 @@ public static class Fmt
         _ => bytes.ToString(Inv) + " B",
     };
 
-    public static string Money(double? v) => v is double x && double.IsFinite(x) ? x.ToString("N0", Inv) : "–";
+    public static string Money(double? value) => Compact(value, false);
+    public static string SignedMoney(double? value) => Compact(value, true);
+    public static string MoneyAxis(double value) => Money(value);
+
+    private static string Compact(double? value, bool signed)
+    {
+        if (value is not double x || !double.IsFinite(x)) return "–";
+        double magnitude = Math.Abs(x);
+        int unit = 0;
+        // Promote after rounding too, so 999,999 reads 1.00M instead of 1000.00K.
+        while (unit < 3 && Math.Round(magnitude, 2, MidpointRounding.AwayFromZero) >= 1000)
+        {
+            magnitude /= 1000;
+            unit++;
+        }
+        double rounded = Math.Round(magnitude, 2, MidpointRounding.AwayFromZero);
+        string sign = rounded == 0 ? "" : x < 0 ? "-" : signed ? "+" : "";
+        string suffix = unit switch { 1 => "K", 2 => "M", 3 => "B", _ => "" };
+        return sign + rounded.ToString("F2", Inv) + suffix;
+    }
 
     /// <summary>
     /// Price in 32nds as quoted for agency MBS: 100.515625 → "100-16+" (16.5/32). A trailing "+" is half a 32nd and a

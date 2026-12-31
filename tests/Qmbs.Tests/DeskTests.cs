@@ -9,6 +9,33 @@ namespace Qmbs.Tests;
 public class DeskTests
 {
     [Fact]
+    public void HorizonRiskUsesCashAndConditionalMarkAndScalesWithFace()
+    {
+        var dto = Toy(512);
+        dto.Risk.Compute = false;
+        var run = new TradeAnalysis(TradeQuestion.MarkToMarket, 10000, HorizonMonths: 6, Confidence: .99);
+        var risk = run.Run(Desk, dto).Horizon!;
+        Assert.Equal(6, risk.Months);
+        Assert.Equal(512, risk.Distribution.Counts.Sum());
+        Assert.Equal(risk.MeanCash + risk.MeanMark - 10400, risk.MeanPnl, 7);
+        Assert.True(risk.MeanMark > 0 && risk.MeanCash > 0);
+        Assert.True(risk.ExpectedShortfall >= risk.VaR);
+        var twice = (run with { Position = 20000 }).Run(Desk, dto).Horizon!;
+        Assert.Equal(2 * risk.VaR, twice.VaR, 7);
+        Assert.Throws<ArgumentException>(() => (run with { HorizonMonths = 361 }).Run(Desk, dto));
+        dto.Collateral.Wam = 6;
+        dto.MarketPrices = null;
+        dto.Prepayment = new() { Type = "cpr", Cpr = 0 };
+        var final = run.Run(Desk, dto).Horizon!;
+        Assert.Equal(0, final.MeanMark);
+        Assert.Equal(final.MeanCash - 100 * final.Entry, final.MeanPnl, 7);
+        Assert.Equal(-final.MeanPnl, final.VaR, 7);
+        dto.Collateral.PaymentDelayDays = 20;
+        var delayed = run.Run(Desk, dto).Horizon!;
+        Assert.True(delayed.MeanMark > 0 && delayed.MeanCash < final.MeanCash);
+    }
+
+    [Fact]
     public void PathPnlScalesByFaceAndWeightsFractionalTail()
     {
         var prices = Enumerable.Range(0, 30).Select(i => 90d + i).ToArray();

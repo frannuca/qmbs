@@ -50,7 +50,7 @@
                             {
                                 <tr class="@(s.Name == _selected ? "sel" : "")" @onclick="() => _selected = s.Name">
                                     <td>@s.Name</td>
-                                    <td>@Fmt.Money(s.Face)</td>
+                                    <td title="@Fmt.Num(s.Face, 2)">@Fmt.Money(s.Face)</td>
                                     @if (s.Face > 0)
                                     {
                                         <td>@Fmt.Num(s.Price, 3)</td><td>@Fmt.Ticks(s.Price)</td><td>@Fmt.Num(s.StdError, 3)</td>

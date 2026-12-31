@@ -33,10 +33,10 @@
         <div class="alert warn">The valuation has no effective risk. Turn on "effective risk" and key rates on the Pricer page and re-price.</div>
     }
     <div class="tiles">
-        <Tile Label="Market value" Value="@Fmt.Money(h.MarketValue)" Sub="@($"{Fmt.Money(h.Face)} face at {Fmt.Num(sec.Price, 3)}")" />
-        <Tile Label="DV01" Value="@Fmt.Money(h.Dv01)" Sub="per 1bp parallel fall in rates" />
-        <Tile Label="Σ KR01" Value="@Fmt.Money(h.KeyRates.Sum(k => k.Kr01))" Sub="sum of key-rate DV01s" />
-        <Tile Label="Convexity cost" Value="@Fmt.Money(ConvexityPnl(sec, h, 50))" Sub="P&L from convexity alone for a 50bp move, either direction" Tone="@(sec.EffectiveConvexity < 0 ? "bad" : "good")" />
+        <Tile Label="Market value" Value="@Fmt.Money(h.MarketValue)" Hint="@Fmt.Num(h.MarketValue, 2)" Sub="@($"{Fmt.Money(h.Face)} face at {Fmt.Num(sec.Price, 3)}")" />
+        <Tile Label="DV01" Value="@Fmt.Money(h.Dv01)" Hint="@Fmt.Num(h.Dv01, 2)" Sub="per 1bp parallel fall in rates" />
+        <Tile Label="Σ KR01" Value="@Fmt.Money(h.KeyRates.Sum(k => k.Kr01))" Hint="@Fmt.Num(h.KeyRates.Sum(k => k.Kr01), 2)" Sub="sum of key-rate DV01s" />
+        <Tile Label="Convexity cost" Value="@Fmt.Money(ConvexityPnl(sec, h, 50))" Hint="@Fmt.Num(ConvexityPnl(sec, h, 50), 2)" Sub="P&L from convexity alone for a 50bp move, either direction" Tone="@(sec.EffectiveConvexity < 0 ? "bad" : "good")" />
     </div>
     @if (h.KeyRates.Count > 0)
     {
@@ -50,9 +50,9 @@
                             <tr>
                                 <td>@Hedging.TenorLabel(k.Tenor)</td>
                                 <td>@Fmt.Num(sec.KeyRateDurations?.GetValueOrDefault(k.Key))</td>
-                                <td>@Fmt.Money(k.Kr01)</td>
-                                <td>@Fmt.Money(k.SwapDv01 * 1e6)</td>
-                                <td>@Fmt.Money(k.PayFixedNotional)</td>
+                                <td title="@Fmt.Num(k.Kr01, 2)">@Fmt.Money(k.Kr01)</td>
+                                <td title="@Fmt.Num(k.SwapDv01 * 1e6, 2)">@Fmt.Money(k.SwapDv01 * 1e6)</td>
+                                <td title="@Fmt.Num(k.PayFixedNotional, 2)">@Fmt.Money(k.PayFixedNotional)</td>
                             </tr>
                         }
                         <tr class="base"><td>Total</td><td>@Fmt.Num(sec.KeyRateDurations?.Values.Sum())</td><td>@Fmt.Money(h.KeyRates.Sum(k => k.Kr01))</td><td></td><td>@Fmt.Money(h.KeyRates.Sum(k => k.PayFixedNotional))</td></tr>

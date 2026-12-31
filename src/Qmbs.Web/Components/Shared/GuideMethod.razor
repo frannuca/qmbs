@@ -48,6 +48,9 @@
                 case TradeQuestion.Prepayments:
                     <p>Reprice at the faster multiplier and its reciprocal with OAS fixed. The refinance model scales turnover and maximum refinancing together. PSA and constant CPR scale their respective speed inputs.</p>
                     break;
+                case TradeQuestion.MarkToMarket:
+                    <p>At the selected month, add cash already received to the estimated value of unpaid cash flows. Subtract today's market value or, without a quote, the model value. A two-fold regression estimates continuation from rates, remaining balance and borrower state. VaR is the selected percentile of losses under the pricing model.</p>
+                    break;
                 case TradeQuestion.Hedge:
                     <code>DV01 = duration × market value × 0.0001</code>
                     <p>Divide each key-rate dollar exposure by the swap annuity times one basis point. Positive notionals pay fixed, negative receive fixed. This local hedge ignores cross-tenor exposure, basis and future changes in convexity.</p>
